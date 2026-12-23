@@ -11,6 +11,8 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
 
 ### Added
 
+- **Daily mentions pane example** in `examples/daily-mentions/`: a `ChartPlugin` that draws daily mention
+  counts from the AssetFeed API as bars under daily candles, coloured by the sentiment index label.
 - **Documentation site** at `/docs/` on the website: eight pages (overview, getting started, chart types,
   datafeeds, indicators, speed and offline, how it works, reference) with live charts next to the code, rendered
   diagrams, a chart type playground, an indicator playground with generated props, a datafeed call inspector, a
