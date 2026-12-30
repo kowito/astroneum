@@ -112,7 +112,7 @@ export default function HowItWorksPage() {
       <Diagram
         doc="architecture.md"
         id="release-pipeline"
-        label="Flow: open a pull request; if it touches src, package.json or the lockfile the Benchmark check runs. Merge to main. Auto Version Bump runs lint, typecheck, build and test, picks the next beta number, publishes to npm with the beta tag, then commits and tags the version. If demo or src changed, the demo site is built and deployed to GitHub Pages."
+        label="Flow: open a pull request; the CI check runs lint, typecheck, build and test, and if the change touches src, package.json or the lockfile the Benchmark check runs too. Merge to main. Auto Version Bump picks the next beta number, runs lint, typecheck, build and test, builds and packs the npm package, publishes it to npm with the beta tag, then commits and tags the version. If demo or src changed, the demo site is built and deployed to GitHub Pages."
       />
       <table>
         <thead><tr><th>Bump type</th><th>Example: from <code>0.4.1-beta.7</code></th><th>Use it for</th></tr></thead>

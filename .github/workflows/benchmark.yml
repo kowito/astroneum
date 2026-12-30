@@ -28,9 +28,6 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Audit dependencies
-        run: pnpm audit --audit-level moderate 2>&1 | true
-
       - name: Build
         run: pnpm build
 

@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  pull_request:
+  # The release workflows call this file, so a release passes the same checks as a pull request.
+  workflow_call:
+
+# This job runs code from the pull request: keep it read-only and without secrets.
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Shows a failed step when there are advisories, without blocking the job.
+      - name: Audit dependencies
+        continue-on-error: true
+        run: pnpm audit --audit-level moderate
+
+      - name: Verify package
+        run: pnpm verify

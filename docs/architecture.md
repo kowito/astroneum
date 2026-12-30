@@ -330,19 +330,28 @@ Merging to `main` does the work; nobody runs a release by hand for a beta.
 ```mermaid
 %% diagram: release-pipeline
 flowchart TD
-    A["Open a pull request"] --> B{"Touches src, package.json<br/>or the lockfile?"}
+    A["Open a pull request"] --> V["CI check runs<br/>lint, typecheck, build, test"]
+    A --> B{"Touches src, package.json<br/>or the lockfile?"}
+    V --> D
     B -->|"Yes"| C["Benchmark check runs<br/>install, build, size, speed tests"]
     B -->|"No"| D
     C --> D["Merge to main"]
     D --> E["Auto Version Bump"]
     D --> F{"demo/ or src/ changed?"}
-    E --> E1["lint, typecheck, build, test"]
-    E1 --> E2["next beta number"]
-    E2 --> E3["publish to npm<br/>(tag: beta)"]
+    E --> E2["next beta number"]
+    E2 --> E1["lint, typecheck, build, test"]
+    E2 --> P["build and pack<br/>the npm package"]
+    E1 --> E3["publish to npm<br/>(tag: beta)"]
+    P --> E3
     E3 --> E4["commit the new version<br/>and tag it"]
     F -->|"Yes"| G["Deploy demo to GitHub Pages"]
     G --> G1["build library, build site,<br/>publish it"]
 ```
+
+The npm token exists only in the first job, which checks it, and in the publish job. Neither
+one runs code from the repository: no install, no build, no tests, no lifecycle scripts. Keep it
+that way when you edit the release workflows, because any test or dependency that runs next to
+the token can read it.
 
 ### Cutting a stable release
 
