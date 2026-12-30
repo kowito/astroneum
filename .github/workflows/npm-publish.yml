@@ -11,20 +11,70 @@ on:
         required: false
         type: string
 
+# Tests, builds and dependencies run in jobs without the npm token.
+# Only `publish` can create provenance, and it runs no code from the repository.
 permissions:
   contents: read
-  id-token: write
 
 jobs:
-  publish-npm:
+  prepare:
     if: github.event_name == 'workflow_dispatch' || github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      dist_tag: ${{ steps.version.outputs.dist_tag }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          registry-url: https://registry.npmjs.org/
+
+      # Fail fast with a clear cause: an expired/revoked NPM_TOKEN otherwise only
+      # surfaces as an opaque "404 Not Found - PUT" after the full verify run.
+      # Runs outside the checkout so that a .npmrc in the repository cannot redirect the token.
+      - name: Check npm credentials
+        working-directory: ${{ runner.temp }}
+        run: |
+          if ! npm whoami; then
+            echo "::error title=npm authentication failed::NPM_TOKEN is missing, expired or revoked. Create a granular access token with read and write access to the astroneum package (bypass 2FA) and update the NPM_TOKEN repository secret."
+            exit 1
+          fi
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Determine version and npm dist-tag
+        id: version
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [[ "$VERSION" == *-* ]]; then
+            DIST_TAG=$(echo "$VERSION" | sed -E 's/^[^-]+-([^.]+).*/\1/')
+          else
+            DIST_TAG=latest
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "dist_tag=$DIST_TAG" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: prepare
+    uses: ./.github/workflows/ci.yml
+
+  # Separate from `verify` so that a test cannot change the files that get published.
+  pack:
+    needs: prepare
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -34,45 +84,54 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
-          registry-url: https://registry.npmjs.org/
-
-      # Fail fast with a clear cause: an expired/revoked NPM_TOKEN otherwise only
-      # surfaces as an opaque "404 Not Found - PUT" after the full verify run.
-      - name: Check npm credentials
-        run: |
-          if ! npm whoami; then
-            echo "::error title=npm authentication failed::NPM_TOKEN is missing, expired or revoked. Create a granular access token with read and write access to the astroneum package (bypass 2FA) and update the NPM_TOKEN repository secret."
-            exit 1
-          fi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Audit dependencies
-        run: pnpm audit --audit-level moderate 2>&1 | true
-
-      - name: Verify package
-        run: pnpm verify
-
-      - name: Determine npm dist-tag
-        id: npm_tag
+      - name: Build and pack
         run: |
-          VERSION=$(node -p "require('./package.json').version")
-          if [[ "$VERSION" == *-* ]]; then
-            DIST_TAG=$(echo "$VERSION" | sed -E 's/^[^-]+-([^.]+).*/\1/')
-          else
-            DIST_TAG=latest
-          fi
-          echo "dist_tag=$DIST_TAG" >> "$GITHUB_OUTPUT"
+          pnpm build
+          mkdir -p "$RUNNER_TEMP/package"
+          pnpm pack --pack-destination "$RUNNER_TEMP/package"
 
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/package/*.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, verify, pack]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org/
+
+      - name: Download package
+        uses: actions/download-artifact@v4
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/package
+
+      # Publishes the finished tarball with no checkout: no lifecycle script and
+      # no .npmrc from the repository can reach the token.
       - name: Publish package
+        working-directory: ${{ runner.temp }}/package
         run: |
-          OTP_FLAG=""
-          if [ -n "${{ inputs.otp }}" ]; then
-            OTP_FLAG="--otp=${{ inputs.otp }}"
+          OTP_FLAG=()
+          if [ -n "$OTP" ]; then
+            OTP_FLAG=("--otp=$OTP")
           fi
-          pnpm publish --no-git-checks --access public --tag "${{ steps.npm_tag.outputs.dist_tag }}" --provenance $OTP_FLAG
+          npm publish "./astroneum-$VERSION.tgz" --ignore-scripts --access public --tag "$DIST_TAG" --provenance "${OTP_FLAG[@]}"
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          OTP: ${{ inputs.otp }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          DIST_TAG: ${{ needs.prepare.outputs.dist_tag }}
