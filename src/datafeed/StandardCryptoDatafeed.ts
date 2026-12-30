@@ -129,9 +129,8 @@ const BINANCE_WS_BASE_URL = 'wss://fstream.binance.com/market/ws'
 const BINANCE_REST_BASE_URL = 'https://fapi.binance.com/fapi/v1'
 const BITGET_WS_BASE_URL = 'wss://ws.bitget.com/v2/ws/public'
 const BITGET_REST_BASE_URL = 'https://api.bitget.com/api/v2/mix/market'
-// OKX WSS runs on port 8443 (non-standard). Some restrictive corporate firewalls
-// block non-standard ports — consumers behind such networks may need a proxy.
-const OKX_WS_BASE_URL = 'wss://ws.okx.com:8443/ws/v5/public'
+// OKX serves the candle channels only on /business; /public rejects them with code 60018.
+const OKX_WS_BASE_URL = 'wss://ws.okx.com/ws/v5/business'
 const OKX_REST_BASE_URL = 'https://www.okx.com/api/v5/market'
 
 const MIN_WARMUP_BARS = 120
@@ -631,10 +630,16 @@ export const OkxAdapter: ExchangeAdapter = {
     }))
   },
 
-  parseMessage(event) {
+  parseMessage(event, symbol, period) {
     const payload = parseJson(event.data)
     if (!payload || typeof payload !== 'object') return null
-    const dataRows = (payload as { data?: unknown }).data
+    const frame = payload as { event?: unknown; code?: unknown; msg?: unknown; data?: unknown }
+    // OKX keeps the socket open after rejecting a subscribe, so no close or reconnect reveals it.
+    if (frame.event === 'error') {
+      emitDatafeedError(symbol, period, 'subscription-failed', `OKX rejected the subscription (code ${String(frame.code)}): ${String(frame.msg)}`)
+      return null
+    }
+    const dataRows = frame.data
     if (!Array.isArray(dataRows)) return null
     const parsed = parseOkxRows(dataRows)
     return parsed.length > 0 ? parsed[parsed.length - 1] : null

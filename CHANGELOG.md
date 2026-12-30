@@ -48,6 +48,12 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
 - GPU lines are drawn at full strength: a 1px line was faded to about 84% by the edge
   anti-aliasing.
 - Each pane no longer pre-allocates 131 072 bar objects (about 10 MB) it will mostly never use.
+- **OKX symbols update live again.** `OkxAdapter` subscribed to candles on `/ws/v5/public`, where
+  OKX rejects them, so charts kept their history and never ticked. It now uses `/ws/v5/business`
+  on the default port; OKX closes port 8443 on 11 January 2027. Thanks to @harbourlark for the
+  report (#14).
+- A subscription that OKX rejects is now reported through `DATAFEED_ERROR_EVENT` as
+  `subscription-failed` instead of being dropped silently.
 
 ## [0.5.0] — 2026-10-05
 
