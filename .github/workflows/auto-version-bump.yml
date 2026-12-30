@@ -162,5 +162,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add package.json
           git commit -m "chore(release): bump version to v${VERSION} [skip ci]"
-          git tag "v${VERSION}"
+          # Annotated: --follow-tags does not push lightweight tags.
+          git tag -a "v${VERSION}" -m "v${VERSION}"
           git push origin "HEAD:${BRANCH}" --follow-tags
