@@ -65,8 +65,8 @@ Thank you for helping keep Astroneum users safe.
 - The npm token is only available to workflow jobs that run no code from the
   repository. Tests, builds and dependencies run in separate read-only jobs.
 - CI runs `pnpm audit --audit-level moderate` on every pull request and release.
-  Advisories mark the audit step as failed but do not block the job, so review
-  its output periodically to catch known CVEs in the dependency tree.
+  Advisories put a warning on the run but do not block it, so review the audit
+  output periodically to catch known CVEs in the dependency tree.
 - The `.gitignore` includes `.env` — never commit API keys or secrets. If
   a secret was ever committed, rotate it immediately and purge from git
   history with `git filter-repo` or `BFG Repo-Cleaner`.

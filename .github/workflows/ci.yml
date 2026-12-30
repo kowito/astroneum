@@ -31,10 +31,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # Shows a failed step when there are advisories, without blocking the job.
+      # Advisories put a warning on the run, without blocking the job.
       - name: Audit dependencies
-        continue-on-error: true
-        run: pnpm audit --audit-level moderate
+        run: |
+          pnpm audit --audit-level moderate ||
+            echo "::warning title=Dependency audit::pnpm audit found advisories or could not run. See the Audit dependencies step."
 
       - name: Verify package
         run: pnpm verify
