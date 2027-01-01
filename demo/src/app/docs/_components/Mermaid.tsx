@@ -50,7 +50,7 @@ async function render(id: string, code: string): Promise<string> {
       securityLevel: 'strict',
       theme: 'base',
       themeVariables: THEME,
-      flowchart: { curve: 'basis', padding: 12, htmlLabels: true },
+      flowchart: { curve: 'basis', padding: 12 },
       sequence: { mirrorActors: false, actorMargin: 40 },
     })
     const { svg } = await mermaid.render(id, code)
