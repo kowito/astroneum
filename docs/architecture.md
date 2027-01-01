@@ -340,7 +340,8 @@ flowchart LR
 | `src/widget` | the UI around the canvas: period bar, drawing bar, dialogs |
 | `src/datafeed` | the built-in datafeeds, the binary codec, the history cache |
 | `src/extension` | the drawing tools (Fibonacci, Gann, pitchforks, and more) |
-| `src/entries` | one tiny file per subpath import such as `astroneum/replay` |
+| `src/scripting` | the script engine (Pine Script and JavaScript); its code loads when a script is first used |
+| `src/entries` | one tiny file per subpath import such as `astroneum/replay`, and `tools.ts`, which holds what only `astroneum` itself exports |
 | `src/__tests__` | tests; run them with `pnpm test` |
 | `demo/` | the website and the live demo (a Next.js app) |
 

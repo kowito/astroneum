@@ -68,6 +68,13 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
   contexts per page. Every indicator pane used to have its own, and browsers take contexts away
   from charts when a page has more than about 16. A tick also leaves the canvases alone that look the
   same afterwards: the grid, the time axis, and layers that are empty.
+- **Apps load 38% less code for a chart.** The script engine, with its editor, settings and report, loads when it
+  is first used. An app with one chart starts with 101 KB (brotli, without React) instead of 164 KB when it is
+  built with Vite or webpack, and the demo's chart page, built with Next.js, with 912 KB of JavaScript instead of
+  1152 KB (uncompressed). esbuild on its own still loads the engine up front.
+- Dates on the time axis and in the legend are formatted once instead of in every frame. With 16 charts, a frame
+  with live ticks takes about 12% less time. `formatPrice`, `formatVolume` and `formatPercent` are about 35 times
+  faster.
 - **Long Pine scripts no longer freeze the page.** They run in slices of about 10 ms.
 - When the panes under the candles don't fit, they shrink together and the candles keep at least
   40% of the height. They grow back with the chart.
@@ -87,8 +94,10 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
   longer redraws every pane.
 - `ASTRONEUM_MINIFY=0 pnpm build` produces an unminified bundle for profiling.
 - `pnpm size` measures every entry in full. It used to drop the exports and check next to nothing.
-  The budgets of `astroneum/multichart` (175 KB, it contains the chart) and `astroneum/script`
+  The budgets of `astroneum/multichart` (115 KB, it contains the chart) and `astroneum/script`
   (90 KB, it contains the Pine Script interpreter) follow their real sizes; both were 15 KB.
+  An app that shows one chart has a budget too (110 KB).
+- Development uses Node.js 26, pnpm 12, ESLint 10 and Sass 2. The package itself still works with Node.js 22.
 - **RSI uses Wilder's averages**, as other charting tools do, so its values differ from earlier
   versions. The same goes for `ta.rsi` in scripts.
 - **OKX derivatives report volume in the base currency** instead of contracts, like spot and like the
@@ -116,6 +125,12 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
 
 ### Fixed
 
+- **20 of the 35 drawing tools were missing in apps built with Vite or webpack**, among them arrows, rectangles,
+  Gann tools, pitchforks and waves. The main entry registered them, and bundlers skip what an entry does when the
+  app only imports from it.
+- **A chart with live data no longer uses more and more memory**, over 100 MB per hour at 60 ticks a second. It
+  recorded two performance marks in every frame, and browsers keep those until they are cleared.
+- The types of `astroneum/datafeeds/webtransport` work with TypeScript before 5.7 and `skipLibCheck: false`.
 - The GPU line and rect renderers packed instances 4 bytes short of the stride the shaders
   read, so every instance after the first was drawn from garbage. This is why GPU indicator
   lines were switched off in 0.4.0 ("sporadic diagonal artifacts"); they are back on.
