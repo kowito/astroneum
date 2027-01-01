@@ -323,7 +323,7 @@ export class HistoryCache {
     await this._write(key, BarsCodec.encode(series))
   }
 
-  private async _write (key: string, data: Uint8Array<ArrayBuffer>): Promise<void> {
+  private async _write (key: string, data: Uint8Array & { buffer: ArrayBuffer }): Promise<void> {
     try {
       await this._store.write(key, data)
     } catch (e) {
