@@ -348,10 +348,14 @@ flowchart TD
     G --> G1["build library, build site,<br/>publish it"]
 ```
 
-The npm token exists only in the first job, which checks it, and in the publish job. Neither
-one runs code from the repository: no install, no build, no tests, no lifecycle scripts. Keep it
-that way when you edit the release workflows, because any test or dependency that runs next to
-the token can read it.
+There is no stored npm token. The publish job uses npm
+[trusted publishing](https://docs.npmjs.com/trusted-publishers): npm checks that the request comes
+from `auto-version-bump.yml` in this repository and returns a short-lived credential. If you rename
+that file, update the trusted publisher on npmjs.com too, or releases fail.
+
+In that workflow, only the publish job has the `id-token: write` permission, and it runs no code
+from the repository: no install, no build, no tests, no lifecycle scripts. Keep it that way when you
+edit the workflow, because any test or dependency that runs in that job could publish to npm.
 
 ### Cutting a stable release
 
