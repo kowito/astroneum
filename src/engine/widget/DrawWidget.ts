@@ -31,7 +31,7 @@ export default abstract class DrawWidget<P extends DrawPane = DrawPane> extends 
       boxSizing: 'border-box'
     }, () => {
       this.updateMain(this._mainCanvas.getContext())
-    }, this.getMainContent?.bind(this))
+    }, this.getMainContent?.bind(this), pane.getChart())
     this._overlayCanvas = new Canvas({
       position: 'absolute',
       top: '0',
@@ -40,7 +40,7 @@ export default abstract class DrawWidget<P extends DrawPane = DrawPane> extends 
       boxSizing: 'border-box'
     }, () => {
       this.updateOverlay(this._overlayCanvas.getContext())
-    })
+    }, undefined, pane.getChart())
     container.appendChild(this._mainCanvas.getElement())
     container.appendChild(this._overlayCanvas.getElement())
   }

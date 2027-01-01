@@ -2,7 +2,7 @@ import type Nullable from './Nullable'
 import { getPixelRatio } from './utils/canvas'
 import { createDom } from './utils/dom'
 import { isValid } from './utils/typeChecks'
-import { requestAnimationFrame, DEFAULT_REQUEST_ID } from './utils/compatible'
+import { cancelDraw, requestDraw } from './frame'
 
 type DrawListener = () => void
 
@@ -45,7 +45,8 @@ export default class Canvas {
   private _nextPixelWidth = 0
   private _nextPixelHeight = 0
 
-  private _requestAnimationId = DEFAULT_REQUEST_ID
+  /** The chart that the canvas belongs to. They are drawn in the same frame. */
+  private readonly _owner: object
   private _resizePending = false
   private _destroyed = false
 
@@ -62,7 +63,8 @@ export default class Canvas {
    * description stays the same, so does the canvas: a live price redraws a pane many
    * times a second, and each canvas that is touched goes through the GPU again.
    */
-  constructor (style: Partial<CSSStyleDeclaration>, listener: DrawListener, getContent?: () => string) {
+  constructor (style: Partial<CSSStyleDeclaration>, listener: DrawListener, getContent?: () => string, owner?: object) {
+    this._owner = owner ?? this
     this._listener = listener
     this._getContent = getContent
     this._element = createDom('canvas', style)
@@ -130,25 +132,26 @@ export default class Canvas {
   }
 
   private _executeListener (): void {
-    if (this._destroyed || this._requestAnimationId !== DEFAULT_REQUEST_ID) return
-    this._requestAnimationId = requestAnimationFrame(() => {
-      // First, so that a listener that throws costs one frame and not all later ones
-      this._requestAnimationId = DEFAULT_REQUEST_ID
-      // A flag rather than an argument: a resize may come in while a redraw is already scheduled
-      if (this._resizePending) {
-        this._resizePending = false
-        this._content = null
-        this._resize()
-      }
-      const content = this._getContent?.() ?? null
-      if (content !== null && content === this._content) return
-      if (!this._blank) {
-        this._ctx.clearRect(0, 0, this._width, this._height)
-        this._blank = true
-      }
-      this._listener()
-      this._content = content
-    })
+    if (this._destroyed) return
+    // The ResizeObserver tells the new size after the frame in which the canvas gets it.
+    requestDraw(this._owner, this._draw, this._resizePending && this._supportedDevicePixelContentBox)
+  }
+
+  private readonly _draw = (): void => {
+    // A flag rather than an argument: a resize may come in while a redraw is already scheduled
+    if (this._resizePending) {
+      this._resizePending = false
+      this._content = null
+      this._resize()
+    }
+    const content = this._getContent?.() ?? null
+    if (content !== null && content === this._content) return
+    if (!this._blank) {
+      this._ctx.clearRect(0, 0, this._width, this._height)
+      this._blank = true
+    }
+    this._listener()
+    this._content = content
   }
 
   update (width: number, height: number): void {
@@ -183,9 +186,7 @@ export default class Canvas {
 
   destroy (): void {
     this._destroyed = true
-    if (this._requestAnimationId !== DEFAULT_REQUEST_ID) {
-      cancelAnimationFrame(this._requestAnimationId)
-    }
+    cancelDraw(this._owner, this._draw)
     if (isValid(this._resizeObserver)) {
       this._resizeObserver.unobserve(this._element)
     }

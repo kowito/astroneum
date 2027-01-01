@@ -1,7 +1,7 @@
 import type Nullable from '../common/Nullable'
 import type Bounding from '../common/Bounding'
 import { isFunction, isNumber, isString, isValid, merge } from '../common/utils/typeChecks'
-import { requestAnimationFrame } from '../common/utils/compatible'
+import { requestMotion } from '../common/frame'
 import { index10, getPrecision, nice, round } from '../common/utils/number'
 import { calcTextWidth } from '../common/utils/canvas'
 import { formatPrecision } from '../common/utils/format'
@@ -664,7 +664,7 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
     const schedule = (): void => {
       if (this._springScheduled) return
       this._springScheduled = true
-      requestAnimationFrame(step)
+      requestMotion(step)
     }
     schedule()
   }

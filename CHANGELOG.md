@@ -62,8 +62,11 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
   the changed bar from the state kept since the last full run, whether or not
   `configureIndicatorWorkers` is enabled. On 20 000 bars, a tick with all of them took tens of
   milliseconds; now it is too little to measure. Indicators of your own still recompute in full.
-- **Prices reach the screen in the next frame, also on a busy page.** The redraw after a tick
-  waited for an idle moment. With 16 charts, or a slow CPU, many ticks waited longer than a frame.
+- **Prices reach the screen in the next frame.** The redraw after a tick waited for an idle moment, and then for
+  one frame to work out the layout and another one to draw. Panning and zooming are a frame faster too.
+- **Many charts no longer slow down the page.** They share one animation frame. When there is more to do than fits,
+  charts take turns, and the one in use always goes first. With 16 charts and live ticks on a CPU four times
+  slower, every frame came late; now none does, and each chart is redrawn about 16 times a second.
 - **Many charts on one page.** All charts share one WebGPU device, and WebGL2 is limited to 12
   contexts per page. Every indicator pane used to have its own, and browsers take contexts away
   from charts when a page has more than about 16. A tick also leaves the canvases alone that look the

@@ -241,6 +241,9 @@ flowchart TD
 - `calc` may return a promise. That is how the optional worker mode plugs in without
   changing anything else.
 - Your own indicators follow the same shape: see the [plugin guide](./plugin-development.md).
+- Layout and drawing happen in one animation frame, which all charts on the page share
+  (`src/engine/common/frame.ts`). When there is more to do than fits, charts take turns, and
+  the one in use goes first.
 
 ### Optional: workers for very long histories
 

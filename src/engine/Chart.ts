@@ -20,6 +20,7 @@ import { isString, isArray, isValid, isNumber } from './common/utils/typeChecks'
 import { logWarn } from './common/utils/logger'
 import { binarySearchNearest } from './common/utils/number'
 import type { Styles } from './common/Styles'
+import { forget, requestLayout } from './common/frame'
 import type BarSpace from './common/BarSpace'
 import type PickRequired from './common/PickRequired'
 import type { SymbolInfo } from './common/SymbolInfo'
@@ -116,8 +117,7 @@ export default class ChartImp implements Chart {
     forceBuildYAxisTick: false
   }
 
-  private _layoutPending = false
-  private _layoutRafId = 0
+  private readonly _layoutInFrame = (): void => { this._layout() }
   private _destroyed = false
 
   private _scrollAnimation: Nullable<Animation> = null
@@ -436,15 +436,7 @@ export default class ChartImp implements Chart {
     if (options.forceBuildYAxisTick ?? false) {
       this._layoutOptions.forceBuildYAxisTick = options.forceBuildYAxisTick!
     }
-    if (!this._layoutPending && !this._destroyed) {
-      this._layoutPending = true
-      this._layoutRafId = requestAnimationFrame(() => {
-        // Cleared first so that a request made during the layout gets a frame.
-        this._layoutPending = false
-        this._layoutRafId = 0
-        this._layout()
-      })
-    }
+    if (!this._destroyed) requestLayout(this, this._layoutInFrame)
   }
 
   /**
@@ -1392,10 +1384,6 @@ export default class ChartImp implements Chart {
     this._destroyed = true
     this._cancelScrollAnimation()
     this._clearQualityRecoveryTimer()
-    if (this._layoutRafId !== 0) {
-      cancelAnimationFrame(this._layoutRafId)
-      this._layoutRafId = 0
-    }
     // P5-E: clean up debounce timer
     if (this._resizeTimer !== null) {
       clearTimeout(this._resizeTimer)
@@ -1413,5 +1401,6 @@ export default class ChartImp implements Chart {
     this._separatorPanes.clear()
     this._chartStore.destroy()
     this._container.removeChild(this._chartContainer)
+    forget(this)
   }
 }

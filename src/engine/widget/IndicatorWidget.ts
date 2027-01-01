@@ -36,7 +36,7 @@ export default class IndicatorWidget extends DrawWidget<DrawPane<YAxis>> {
       boxSizing: 'border-box'
     }, () => {
       if (this._isContentVisible()) this._gridView.draw(this._gridCanvas.getContext())
-    }, () => this._isContentVisible() ? this._gridView.getContent() : '')
+    }, () => this._isContentVisible() ? this._gridView.getContent() : '', pane.getChart())
     this.getContainer().appendChild(this._gridCanvas.getElement())
     this.addChild(this._tooltipView)
     this.addChild(this._overlayView)

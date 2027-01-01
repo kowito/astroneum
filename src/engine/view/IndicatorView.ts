@@ -332,6 +332,9 @@ export default class IndicatorView extends CandleBarView {
       }
       return coordinate
     }
+    type Neighbours = Record<'prev' | 'current' | 'next', ReturnType<typeof getCoordinate>>
+    let coordinate = null as Nullable<Neighbours>
+    let lastIndex = NaN
     // The lines that the GPU does not draw, by figure
     const lines: Array<Array<{ coordinates: Coordinate[], styles: SmoothLineStyle }>> = []
 
@@ -341,13 +344,16 @@ export default class IndicatorView extends CandleBarView {
       const prev = result[dataIndex - 1] ?? null
       const next = result[dataIndex + 1] ?? null
       const nextX = xAxis.convertToPixel(dataIndex + 1)
-      const coordinate = needsCoordinates
-        ? {
-            prev: getCoordinate(xAxis.convertToPixel(dataIndex - 1), prev),
-            current: getCoordinate(x, current),
-            next: getCoordinate(nextX, next)
-          }
-        : null
+      if (needsCoordinates) {
+        // The bar before this one worked out two of the three.
+        const known: Nullable<Neighbours> = lastIndex === dataIndex - 1 ? coordinate : null
+        coordinate = {
+          prev: known?.current ?? getCoordinate(xAxis.convertToPixel(dataIndex - 1), prev),
+          current: known?.next ?? getCoordinate(x, current),
+          next: getCoordinate(nextX, next)
+        }
+        lastIndex = dataIndex
+      }
 
       for (const defaults of figures) {
         const { figure, index } = defaults

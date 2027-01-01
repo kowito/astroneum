@@ -3,7 +3,7 @@ import EventHandlerImp, { type EventHandler, type MouseTouchEvent, TOUCH_MIN_RAD
 import type Coordinate from './common/Coordinate'
 import { UpdateLevel } from './common/Updater'
 import type Crosshair from './common/Crosshair'
-import { requestAnimationFrame, cancelAnimationFrame } from './common/utils/compatible'
+import { cancelMotion, requestMotion, setInUse } from './common/frame'
 import { isValid } from './common/utils/typeChecks'
 
 import type { AxisRange } from './component/Axis'
@@ -30,7 +30,7 @@ export default class Event implements EventHandler {
   // 惯性滚动开始时间
   private _flingStartTime = new Date().getTime()
   // 惯性滚动定时器
-  private _flingScrollRequestId: Nullable<number> = null
+  private _flingScroll: Nullable<() => void> = null
   // 开始滚动时坐标点
   private _startScrollCoordinate: Nullable<Coordinate> = null
   // 开始触摸时坐标
@@ -374,9 +374,9 @@ export default class Event implements EventHandler {
             this._chart.updatePane(UpdateLevel.Overlay)
             return true
           }
-          if (this._flingScrollRequestId !== null) {
-            cancelAnimationFrame(this._flingScrollRequestId)
-            this._flingScrollRequestId = null
+          if (this._flingScroll !== null) {
+            cancelMotion(this._flingScroll)
+            this._flingScroll = null
           }
           this._flingStartTime = new Date().getTime()
           const yAxis = (pane as DrawPane<YAxis>).getAxisComponent()
@@ -461,22 +461,15 @@ export default class Event implements EventHandler {
             let flingVelocity = distance / (time > 0 ? time : 1) * 20
             if (time < 200 && Math.abs(flingVelocity) > 0) {
               const store = this._chart.getChartStore()
-              const flingScroll: (() => void) = () => {
-                this._flingScrollRequestId = requestAnimationFrame(() => {
-                  store.startScroll()
-                  store.scroll(flingVelocity)
-                  flingVelocity = flingVelocity * (1 - 0.025)
-                  if (Math.abs(flingVelocity) < 1) {
-                    if (this._flingScrollRequestId !== null) {
-                      cancelAnimationFrame(this._flingScrollRequestId)
-                      this._flingScrollRequestId = null
-                    }
-                  } else {
-                    flingScroll()
-                  }
-                })
+              const flingScroll = (): void => {
+                store.startScroll()
+                store.scroll(flingVelocity)
+                flingVelocity = flingVelocity * (1 - 0.025)
+                if (Math.abs(flingVelocity) < 1) this._flingScroll = null
+                else requestMotion(flingScroll)
               }
-              flingScroll()
+              this._flingScroll = flingScroll
+              requestMotion(flingScroll)
             }
           }
           this._startScrollCoordinate = null
@@ -658,6 +651,7 @@ export default class Event implements EventHandler {
   }
 
   private _findWidgetByEvent (event: MouseTouchEvent): EventTriggerWidgetInfo {
+    setInUse(this._chart)
     const { x, y } = event
     const separatorPanes = this._chart.getSeparatorPanes()
     const separatorSize = this._chart.getStyles().separator.size
@@ -728,9 +722,9 @@ export default class Event implements EventHandler {
   }
 
   destroy (): void {
-    if (this._flingScrollRequestId !== null) {
-      cancelAnimationFrame(this._flingScrollRequestId)
-      this._flingScrollRequestId = null
+    if (this._flingScroll !== null) {
+      cancelMotion(this._flingScroll)
+      this._flingScroll = null
     }
     this._container.removeEventListener('keydown', this._boundKeyBoardDownEvent)
     window.removeEventListener('keydown', this._boundKeyBoardDownEvent)
