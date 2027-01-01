@@ -1,6 +1,6 @@
 # Astroneum — Next.js Demo
 
-A Next.js 15 + React 19 demo for the [astroneum](https://github.com/kowito/astroneum) charting library.
+A Next.js 16 + React 19 demo for the [astroneum](https://github.com/kowito/astroneum) charting library.
 
 ## Getting started
 

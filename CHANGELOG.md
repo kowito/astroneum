@@ -76,7 +76,8 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
 - The package is built with tsdown instead of tsup. `astroneum/script` is 11% smaller, and the type
   declarations no longer contain errors that show up with `skipLibCheck: false`.
 - TypeScript 7 checks the code and writes the published types, which work as before in projects on older
-  versions. ESLint and the demo site use TypeScript 6, because typescript-eslint and Next.js 15 need it.
+  versions. ESLint uses TypeScript 6, because typescript-eslint needs it.
+- The demo site runs on Next.js 16 and is built with Turbopack and TypeScript 7.
 
 - Every diagram in `docs/*.md` carries a `%% diagram: <id>` tag so the website can draw the same diagrams.
 
