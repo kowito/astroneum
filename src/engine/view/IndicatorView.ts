@@ -464,6 +464,17 @@ export default class IndicatorView extends CandleBarView {
         }
       }
     })
+    if (yAxis.isInCandle()) {
+      // What indicators in other panes have to show on the candles.
+      chartStore.getIndicatorsByFilter({}).forEach(indicator => {
+        if (!indicator.visible || indicator.paneId === pane.getId() || !isFunction(indicator.drawOnCandles)) return
+        ctx.save()
+        ctx.globalCompositeOperation = 'source-over'
+        ctx.setLineDash([])
+        indicator.drawOnCandles({ ctx, chart, indicator, bounding, xAxis, yAxis })
+        ctx.restore()
+      })
+    }
     ctx.restore()
 
     const activePluginRenderer = pluginRenderer === undefined

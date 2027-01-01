@@ -14,7 +14,7 @@
   {
     "name": "astroneum/multichart",
     "path": "dist/entries/multichart.js",
-    "limit": "15 KB",
+    "limit": "175 KB",
     "ignore": ["react", "react-dom"]
   },
   {
@@ -38,7 +38,7 @@
   {
     "name": "astroneum/script",
     "path": "dist/entries/script.js",
-    "limit": "15 KB",
+    "limit": "90 KB",
     "ignore": ["react", "react-dom"]
   },
   {

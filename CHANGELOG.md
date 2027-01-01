@@ -11,9 +11,16 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
 
 ### Added
 
-- **Pine Script v5.** `ScriptEngine.compile()` and the script editor run TradingView indicators as they are, with
-  inputs, user-defined types, drawings, tables and `request.security`. Live ticks recalculate the last bar only.
-  Strategies and libraries are not supported. See `docs/pine-script.md`.
+- **Pine Script.** `ScriptEngine.compile()` and the script editor run TradingView indicators and strategies as they
+  are, versions 1 to 6, with inputs, user-defined types, drawings, tables and `request.security`. Live ticks
+  recalculate the last bar only. See `docs/pine-script.md` for the differences from TradingView.
+  - Strategies mark their orders on the candles. An icon in the legend opens a report with the equity curve and the
+    list of trades; `ScriptEngine.getReport()` returns the same figures.
+  - `ScriptEngine.onAlert()` passes on `alert()`, `alertcondition()` and filled orders, `addLibrary()` supplies the
+    libraries that scripts import, and `getTiles()` returns `tile.*` tables and charts.
+  - `getIndicators()` on the chart's `ref` returns the indicators with their values.
+  - Indicators can draw on the candles from a pane of their own (`drawOnCandles`), and run again when other bars come
+    into view (`followsVisibleRange`).
 - A **Script Editor** button in the toolbar. The editor existed, but nothing opened it.
 - `DataLoader.requestBars`, an optional way for indicators to load other symbols and timeframes. `calc` now gets the
   symbol, the period and `requestBars` as its third argument.

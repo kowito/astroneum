@@ -18,6 +18,29 @@
     margin-bottom: 12px;
   }
 
+  .script-setting-row[data-inactive] {
+    opacity: 0.4;
+    pointer-events: none;
+  }
+
+  .script-setting-line {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 12px;
+
+    .script-setting-row {
+      gap: 12px;
+
+      > span:empty {
+        display: none;
+      }
+    }
+
+    .script-setting-field {
+      width: 90px;
+    }
+  }
+
   .script-setting-field {
     width: 180px;
     flex-shrink: 0;

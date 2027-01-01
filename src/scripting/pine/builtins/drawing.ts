@@ -9,8 +9,11 @@ function drawing (id: Value, kind: DrawingKind): Drawing | null {
   return id
 }
 
+/** Parameter for the drawing where it is not called `id`. */
+const ID: Partial<Record<DrawingKind, string>> = { table: 'table_id' }
+
 function setter (kind: DrawingKind, params: string, change: (p: Record<string, Value>, args: Value[], rt: Runtime) => void): Builtin {
-  return def(`id, ${params}`, (rt, [id, ...args]) => {
+  return def(`${ID[kind] ?? 'id'}, ${params}`, (rt, [id, ...args]) => {
     const d = drawing(id, kind)
     if (d !== null) {
       rt.touch(d)
@@ -22,11 +25,12 @@ function setter (kind: DrawingKind, params: string, change: (p: Record<string, V
 
 const getter = (kind: DrawingKind, name: string): Builtin => def('id', (_, [id]) => drawing(id, kind)?.p[name] ?? NA)
 
-/** `set_<field>` for every listed field. */
+/** `set_<field>` for every listed field. The parameter has the name of the field, unless `field: parameter` says otherwise. */
 function setters (kind: DrawingKind, fields: string): Builtins {
-  return Object.fromEntries(parseParams(fields).map(({ name }) => [
-    `${kind}.set_${name}`, setter(kind, name, (p, [v]) => { p[name] = v })
-  ]))
+  return Object.fromEntries(fields.split(',').map(text => {
+    const [name, param = name] = text.split(':').map(t => t.trim())
+    return [`${kind}.set_${name}`, setter(kind, param, (p, [v]) => { p[name] = v })]
+  }))
 }
 
 const getters = (kind: DrawingKind, fields: string): Builtins =>
@@ -35,7 +39,7 @@ const getters = (kind: DrawingKind, fields: string): Builtins =>
 /** `delete` and `copy`, which all drawings have. */
 function common (kind: DrawingKind): Builtins {
   return {
-    [`${kind}.delete`]: def('id', (rt, [id]) => {
+    [`${kind}.delete`]: def(ID[kind] ?? 'id', (rt, [id]) => {
       const d = drawing(id, kind)
       if (d !== null) rt.removeDrawing(d)
       return NA
@@ -84,7 +88,7 @@ const lines: Builtins = {
     xloc: 'xloc.bar_index', extend: 'extend.none', color: BLUE, style: 'line.style_solid', width: 1
   }),
   ...common('line'),
-  ...setters('line', 'x1, y1, x2, y2, color, style, width, extend'),
+  ...setters('line', 'x1: x, y1: y, x2: x, y2: y, color, style, width, extend'),
   ...getters('line', 'x1, y1, x2, y2'),
   'line.set_xy1': setter('line', 'x, y', (p, [x, y]) => { p.x1 = x; p.y1 = y }),
   'line.set_xy2': setter('line', 'x, y', (p, [x, y]) => { p.x2 = x; p.y2 = y }),
@@ -98,11 +102,11 @@ const lines: Builtins = {
 }
 
 const labels: Builtins = {
-  'label.new': create('label', ['x', 'y'], ['point'], 'text?, xloc?, yloc?, color?, style?, textcolor?, size?, textalign?, tooltip?, text_font_family?, force_overlay?', {
-    text: '', xloc: 'xloc.bar_index', yloc: 'yloc.price', color: BLUE, style: 'label.style_label_down', textcolor: '#363A45FF', size: 'size.normal', textalign: 'text.align_center'
+  'label.new': create('label', ['x', 'y'], ['point'], 'text?, xloc?, yloc?, color?, style?, textcolor?, size?, textalign?, tooltip?, text_font_family?, force_overlay?, text_formatting?', {
+    text: '', xloc: 'xloc.bar_index', yloc: 'yloc.price', color: BLUE, style: 'label.style_label_down', textcolor: '#363A45FF', size: 'normal', textalign: 'text.align_center'
   }),
   ...common('label'),
-  ...setters('label', 'x, y, text, yloc, color, style, textcolor, size, textalign, tooltip, text_font_family'),
+  ...setters('label', 'x, y, text, yloc, color, style, textcolor, size, textalign, tooltip, text_font_family, text_formatting'),
   ...getters('label', 'x, y, text'),
   'label.set_xy': setter('label', 'x, y', (p, [x, y]) => { p.x = x; p.y = y }),
   'label.set_point': setter('label', 'point', (p, [pt]) => { [p.x, p.y] = spread(pt, p.xloc) }),
@@ -110,12 +114,12 @@ const labels: Builtins = {
 }
 
 const boxes: Builtins = {
-  'box.new': create('box', ['left', 'top', 'right', 'bottom'], ['top_left', 'bottom_right'], 'border_color?, border_width?, border_style?, extend?, xloc?, bgcolor?, text?, text_size?, text_color?, text_halign?, text_valign?, text_wrap?, text_font_family?, force_overlay?', {
+  'box.new': create('box', ['left', 'top', 'right', 'bottom'], ['top_left', 'bottom_right'], 'border_color?, border_width?, border_style?, extend?, xloc?, bgcolor?, text?, text_size?, text_color?, text_halign?, text_valign?, text_wrap?, text_font_family?, force_overlay?, text_formatting?', {
     border_color: BLUE, border_width: 1, border_style: 'line.style_solid', extend: 'extend.none', xloc: 'xloc.bar_index', bgcolor: BLUE,
-    text: '', text_size: 'size.auto', text_color: '#363A45FF', text_halign: 'text.align_center', text_valign: 'text.align_center', text_wrap: 'text.wrap_none'
+    text: '', text_size: 'auto', text_color: '#363A45FF', text_halign: 'text.align_center', text_valign: 'text.align_center', text_wrap: 'text.wrap_none'
   }),
   ...common('box'),
-  ...setters('box', 'left, top, right, bottom, border_color, border_width, border_style, extend, bgcolor, text, text_size, text_color, text_halign, text_valign, text_wrap, text_font_family'),
+  ...setters('box', 'left, top, right, bottom, border_color: color, border_width: width, border_style: style, extend, bgcolor: color, text, text_size, text_color, text_halign, text_valign, text_wrap, text_font_family, text_formatting'),
   ...getters('box', 'left, top, right, bottom'),
   'box.set_lefttop': setter('box', 'left, top', (p, [x, y]) => { p.left = x; p.top = y }),
   'box.set_rightbottom': setter('box', 'right, bottom', (p, [x, y]) => { p.right = x; p.bottom = y }),
@@ -136,12 +140,14 @@ export interface Cell {
   text_size: Value
   bgcolor: Value
   text_font_family: Value
+  text_formatting: Value
+  tooltip: Value
 }
 
 /** Cells are replaced, never changed, so saving a table only has to copy the map. */
 export type Cells = Map<number, Cell>
 
-const CELL_FIELDS = 'text, width, height, text_color, text_halign, text_valign, text_size, bgcolor, tooltip, text_font_family'
+const CELL_FIELDS = 'text, width, height, text_color, text_halign, text_valign, text_size, bgcolor, tooltip, text_font_family, text_formatting'
 const MAX_COLUMNS = 1000
 
 const cellKey = (column: number, row: number): number => row * MAX_COLUMNS + column
@@ -151,7 +157,7 @@ function setCell (p: Record<string, Value>, column: number, row: number, change:
     throw new PineError(`Cell (${column}, ${row}) is outside the table, which has ${p.columns} columns and ${p.rows} rows`)
   }
   const cells = new Map(p.cells as Cells)
-  const empty: Cell = { text: '', width: 0, height: 0, text_color: '#363A45FF', text_halign: 'text.align_center', text_valign: 'text.align_center', text_size: 'size.normal', bgcolor: NA, text_font_family: NA }
+  const empty: Cell = { text: '', width: 0, height: 0, text_color: '#363A45FF', text_halign: 'text.align_center', text_valign: 'text.align_center', text_size: 'normal', bgcolor: NA, text_font_family: NA, text_formatting: 0, tooltip: NA }
   cells.set(cellKey(column, row), { ...(cells.get(cellKey(column, row)) ?? empty), ...change })
   p.cells = cells
 }

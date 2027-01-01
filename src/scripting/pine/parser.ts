@@ -1,4 +1,4 @@
-import type { Arg, Expr, Param, Stmt, SwitchCase } from './ast'
+import type { Arg, Expr, Field, Param, Stmt, SwitchCase } from './ast'
 import { tokenize, type Token, type TokenType } from './lexer'
 import { PineError } from './values'
 
@@ -115,11 +115,24 @@ class Parser {
           return { k: 'decl', mode: tok.v, type, name, value: this.value(), line }
         }
         case 'break': case 'continue': this.p++; return { k: tok.v, line }
-        case 'import': throw new PineError('Libraries are not supported: import', line)
-        case 'export': throw new PineError('Libraries are not supported: export', line)
+        case 'import': return this.importLine()
+        case 'export': {
+          this.p++
+          const s = this.statement()
+          if (s.k !== 'func' && s.k !== 'type' && s.k !== 'enum' && s.k !== 'decl') throw new PineError("Only functions, methods, types, enums and constants can follow 'export'", line)
+          return { ...s, exported: true }
+        }
+        case 'once': {
+          const once = this.attempt(() => {
+            this.p++
+            const c = this.at('nl') ? null : this.expr()
+            return this.at('nl') && this.peek().t === 'in' ? { c } : null
+          })
+          if (once !== null) return { k: 'once', c: once.c, body: this.block(), line }
+        }
       }
       if (tok.v === 'type' && this.peek().t === 'id' && this.peek(2).t === 'nl') return this.typeDef()
-      if (tok.v === 'enum' && this.peek().t === 'id' && this.peek(2).t === 'nl') throw new PineError('enum belongs to Pine Script v6; only v5 is supported', line)
+      if (tok.v === 'enum' && this.peek().t === 'id' && this.peek(2).t === 'nl') return this.enumDef()
       if (tok.v === 'method' && this.peek().t === 'id' && this.isFunction(this.p + 1)) {
         this.p++
         return this.func(true)
@@ -133,6 +146,7 @@ class Parser {
         return { type, name }
       })
       if (typed !== null) return { k: 'decl', mode: '', ...typed, value: this.value(), line }
+      if (QUALIFIERS.has(tok.v) && this.peek().t === 'id' && this.is('=', this.peek(2))) this.p++
       if (this.is('=', this.peek())) {
         const name = this.name()
         this.p++
@@ -185,7 +199,7 @@ class Parser {
     }
     this.expect(')')
     this.expect('=>')
-    return { k: 'func', name, params, body: this.block(), method, line }
+    return { k: 'func', name, params, body: this.block(), method, exported: false, line }
   }
 
   private param (): Param {
@@ -201,22 +215,59 @@ class Parser {
     this.p++
     if (!this.at('in')) this.fail('expected the fields of the type, indented by 4 spaces')
     this.p++
-    const fields: Param[] = []
+    const fields: Field[] = []
     while (!this.at('de') && !this.at('eof')) {
-      this.eat('varip')
-      fields.push(this.param())
+      const varip = this.eat('varip')
+      fields.push({ ...this.param(), varip })
       this.endOfLine()
     }
     if (this.at('de')) this.p++
-    return { k: 'type', name, fields, line }
+    return { k: 'type', name, fields, exported: false, line }
+  }
+
+  private enumDef (): Stmt {
+    const line = this.cur.line
+    this.p++
+    const name = this.name()
+    this.p++
+    if (!this.at('in')) this.fail('expected the fields of the enum, indented by 4 spaces')
+    this.p++
+    const fields: Array<{ name: string, title: string | null }> = []
+    while (!this.at('de') && !this.at('eof')) {
+      const field = this.name()
+      let title: string | null = null
+      if (this.eat('=')) {
+        if (!this.at('str')) this.fail('expected a string as the title of the field')
+        title = this.tokens[this.p++].v
+      }
+      if (fields.some(f => f.name === field)) throw new PineError(`'${name}' has two fields called '${field}'`, this.cur.line)
+      fields.push({ name: field, title })
+      this.endOfLine()
+    }
+    if (this.at('de')) this.p++
+    return { k: 'enum', name, fields, exported: false, line }
+  }
+
+  /** `import user/library/1 as alias` */
+  private importLine (): Stmt {
+    const line = this.cur.line
+    this.p++
+    let path = ''
+    while (!this.at('nl') && !this.at('eof') && !this.is(',') && !this.is('as')) path += this.tokens[this.p++].v
+    const parts = path.split('/')
+    if (parts.length !== 3 || parts.includes('')) throw new PineError("Write an import like 'import user/library/1 as name'", line)
+    return { k: 'import', path, alias: this.eat('as') ? this.name() : parts[1], line }
   }
 
   /** The type in front of a name, when there is one. */
   private declaredType (): string | null {
-    return this.attempt(() => {
-      const type = this.type()
-      return type !== null && this.at('id') ? type : null
+    const type = this.attempt(() => {
+      const t = this.type()
+      return t !== null && this.at('id') ? t : null
     })
+    // `series x`: a qualifier without a type.
+    if (type === null && this.at('id') && QUALIFIERS.has(this.cur.v) && this.peek().t === 'id') this.p++
+    return type
   }
 
   private type (): string | null {

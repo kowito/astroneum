@@ -1,8 +1,9 @@
 import type { Nullable, SymbolInfo } from '@/types'
+import type { Broker } from './broker'
 import type { InputInfo, ScriptInfo } from './compiler'
 import type { SecurityContext, SecurityHost } from './security'
 import { barEnd, timeframeSeconds, type Timeframe } from './time'
-import { NA, PineError, type Drawing, type DrawingKind, type Mutable, type Value } from './values'
+import { NA, PineError, type Drawing, type DrawingKind, type Mutable, type PineObject, type Value } from './values'
 
 // ---------------------------------------------------------------------------
 // Bars
@@ -67,6 +68,8 @@ export interface Layout {
   sites: number
   /** Variable slot behind each history buffer. */
   hists: number[]
+  /** Slots of `varip` variables, which keep their value when a live tick is undone. */
+  varips: number[]
 }
 
 export class Frame {
@@ -123,6 +126,7 @@ function restoreState (s: Value, saved: Value): Value {
 }
 
 interface Checkpoint {
+  broker: unknown
   frames: Array<{ v: Value[], s: Value[], saved: unknown[], h: number[] }>
   series: Map<string, { length: number, state: unknown }>
 }
@@ -159,6 +163,20 @@ export interface PlotOutput {
 /** A series the built-ins compute once per bar for everyone, such as `ta.obv`. */
 export interface SharedSeries { values: Value[], state: Value }
 
+/** Something a script wants its user to know about: a live bar met a condition, or an order was filled. */
+export interface PineAlert {
+  /** `alert()`, `alertcondition()` or an order of a strategy. */
+  kind: 'alert' | 'condition' | 'order'
+  /** Title of an `alertcondition()`, or id of the order. */
+  title: string
+  message: string
+  /** Opening time of the bar, and the last price. */
+  time: number
+  price: number
+}
+
+export interface Script { layout: Layout, run: (f: Frame) => void, version: number }
+
 /** Longest a single loop may run on one bar, and the whole script on all bars, in ms. */
 const LOOP_LIMIT = 500
 const RUN_LIMIT = 20_000
@@ -173,7 +191,7 @@ export class Runtime {
   line = 0
   /** Set by `break` (1) and `continue` (2) until the loop sees it. */
   flow = 0
-  /** True while the checkpointed last bar runs, when changes must be undoable. */
+  /** Set while a bar runs that may run again, when changes must be undoable. */
   private journal: Map<Mutable, unknown> | null = null
   private checkpoint: Checkpoint | null = null
   private readonly frames: Frame[] = []
@@ -192,14 +210,41 @@ export class Runtime {
   done = 0
   /** True while a script is only run to read its inputs and plots. */
   quiet = false
+  /** The first execution on this bar? */
+  fresh = true
+  /** Bars from here on were calculated while they formed. */
+  private liveFrom = Infinity
+  /** Values of `varip` variables in frames that are being set up again. */
+  private readonly kept = new Map<string, Value[]>()
+  /** Receives alerts. Not set while past bars are calculated. */
+  onAlert: ((alert: PineAlert) => void) | null = null
+  /** Bar on which each place in the script last raised an alert. */
+  private readonly alerted = new Map<string, number>()
+  /** Simulates the orders of a strategy; null for indicators. */
+  broker: Broker | null = null
+  /** Tables and charts for the panel below the chart, in the order the script creates them. */
+  tiles: PineObject[] = []
+  /** Bars in view, when the chart tells. */
+  visible: (() => { from: number, to: number } | null) | null = null
+  /** The script depends on which bars are in view. */
+  usesVisible = false
+  /** Finds the colors of the chart, when there is one. */
+  chartColors: (() => { background: string, text: string }) | null = null
+  /** Settings of a strategy that its user changed, in the order of its properties. */
+  settings: readonly Value[] = []
+  /** Earlier values of built-in variables, for `strategy.position_size[1]`. */
+  private readonly past = new Map<string, Value[]>()
+  /** What to do once the script has run on the current bar. */
+  readonly after: Array<() => void> = []
+  private readonly warned = new Set<string>()
   /** Arguments of `indicator()` and the inputs, as the script declares them. */
-  info: ScriptInfo = {}
+  info: ScriptInfo = { args: {} }
   readonly inputInfo: InputInfo[] = []
   /** Values of the inputs, resolved on first use. */
   readonly inputValues: Value[] = []
 
   constructor (
-    readonly script: { layout: Layout, run: (f: Frame) => void },
+    readonly script: Script,
     readonly bars: Bars,
     readonly market: Market,
     readonly inputs: readonly Value[],
@@ -215,7 +260,12 @@ export class Runtime {
   get isLast (): boolean { return this.bar === this.bars.n - 1 }
 
   /** Is the current bar still forming? */
-  get isRealtime (): boolean { return this.isLast && this.live() }
+  get isForming (): boolean { return this.isLast && this.live() }
+
+  /** Is the current bar forming, or has it been seen forming? */
+  get isRealtime (): boolean { return this.bar >= this.liveFrom }
+
+  get version (): number { return this.script.version }
 
   get timenow (): number { return this.host.now() }
 
@@ -229,6 +279,11 @@ export class Runtime {
     const f = new Frame(this, layout, path, globals)
     this.frames.push(f)
     this.framesByPath.set(path, f)
+    const kept = this.kept.get(path)
+    if (kept !== undefined) {
+      layout.varips.forEach((slot, i) => { f.v[slot] = kept[i] })
+      this.kept.delete(path)
+    }
     return f
   }
 
@@ -247,17 +302,29 @@ export class Runtime {
 
   private run (onBar?: (bar: number) => void): void {
     let from = this.done
-    if (this.checkpoint !== null) {
-      this.rollback(this.checkpoint)
-      from--
-    }
+    const again = this.checkpoint !== null
+    if (again) from--
     this.deadline = now() + RUN_LIMIT
     this.done = 0
     for (let i = from; i < this.bars.n; i++) {
-      if (i === this.bars.n - 1) this.save()
+      this.fresh = !(again && i === from)
       this.bar = i
-      this.flow = 0
-      this.script.run(this.main)
+      if (this.isForming) this.liveFrom = Math.min(this.liveFrom, i)
+      // With calc_on_every_tick, orders are really placed and filled while the bar forms.
+      const ticking = !this.fresh && this.broker?.ticks === true && this.isRealtime
+      if (!this.fresh) this.rollback(this.checkpoint!, !ticking)
+      const last = i === this.bars.n - 1
+      if (last || this.broker?.executesOften === true) this.save()
+      else this.checkpoint = this.journal = null
+      const { broker } = this
+      if (broker === null) {
+        this.execute()
+        // `strategy()` ran for the first time.
+        this.brokerNow()?.endBar()
+      } else {
+        broker.bar(ticking)
+      }
+      if (!last) this.checkpoint = this.journal = null
       onBar?.(i)
       this.main.commit()
       if ((i & 255) === 0 && now() > this.deadline) throw new PineError(`The script takes too long to run (more than ${RUN_LIMIT / 1000} s)`)
@@ -265,22 +332,49 @@ export class Runtime {
     this.done = this.bars.n
   }
 
+  private brokerNow (): Broker | null { return this.broker }
+
+  /** Run the script on the current bar. */
+  execute (): void {
+    this.flow = 0
+    this.after.length = 0
+    this.script.run(this.main)
+    for (const f of this.after) f()
+  }
+
+  /** Run the script on the current bar once more, as if it had not run on it yet. Orders stay. */
+  executeAgain (): void {
+    this.rollback(this.checkpoint!, false)
+    this.fresh = false
+    this.execute()
+  }
+
   private save (): void {
     this.checkpoint = {
+      broker: this.broker?.save(),
       frames: this.frames.map(f => ({ v: f.v.slice(), s: f.s.slice(), saved: f.s.map(saveState), h: f.h.map(h => h.a.length) })),
       series: new Map(Array.from(this.series, ([name, s]) => [name, { length: s.values.length, state: saveState(s.state) }]))
     }
     this.journal = new Map()
   }
 
-  private rollback (c: Checkpoint): void {
+  /** Go back to a checkpoint, which stays usable. */
+  private rollback (c: Checkpoint, withOrders: boolean): void {
     this.journal?.forEach((saved, object) => { object.restore(saved) })
-    this.journal = null
-    this.checkpoint = null
-    for (const f of this.frames.splice(c.frames.length)) this.framesByPath.delete(f.path)
+    this.journal = new Map()
+    if (withOrders) {
+      if (c.broker === undefined) this.broker = null
+      else this.broker?.restore(c.broker)
+    }
+    for (const f of this.frames.splice(c.frames.length)) {
+      this.framesByPath.delete(f.path)
+      if (f.layout.varips.length > 0) this.kept.set(f.path, f.layout.varips.map(slot => f.v[slot]))
+    }
     this.frames.forEach((f, i) => {
       const saved = c.frames[i]
+      const varips = f.layout.varips.map(slot => f.v[slot])
       saved.v.forEach((v, k) => { f.v[k] = v })
+      f.layout.varips.forEach((slot, k) => { f.v[slot] = varips[k] })
       saved.s.forEach((s, k) => { f.s[k] = restoreState(s, saved.saved[k]) })
       saved.h.forEach((length, k) => { f.h[k].a.length = length })
       f.seen.fill(false)
@@ -298,7 +392,42 @@ export class Runtime {
 
   /** Call before changing an object a script holds. */
   touch (object: Mutable): void {
-    if (this.journal !== null && !this.journal.has(object)) this.journal.set(object, object.save())
+    if (this.journal !== null && object.keep !== true && !this.journal.has(object)) this.journal.set(object, object.save())
+  }
+
+  /** An object is now held by a `varip` variable, so what happens to it stays. */
+  keep (value: Value): void {
+    if (typeof value === 'object' && value !== null && 'keep' in value) (value as Mutable).keep = true
+  }
+
+  track (name: string, value: Value): void {
+    let list = this.past.get(name)
+    if (list === undefined) this.past.set(name, list = [])
+    list[this.bar] = value
+  }
+
+  /** Value a tracked variable had on bar `i`. */
+  tracked (name: string, i: number): Value { return i < 0 ? undefined : this.past.get(name)?.[i] }
+
+  /** Print a warning, but only once. */
+  warn (message: string): void {
+    if (this.quiet || this.warned.has(message)) return
+    this.warned.add(message)
+    console.warn(`[Pine] ${message}`)
+  }
+
+  // --- alerts --------------------------------------------------------------
+
+  /** Raise the alert made by one place in the script, as often as `frequency` allows. */
+  alert (place: string, frequency: string, make: () => Omit<PineAlert, 'time' | 'price'>): void {
+    if (this.onAlert === null || this.context !== null || !this.isRealtime) return
+    if (frequency === 'alert.freq_once_per_bar_close') {
+      if (this.isForming) return
+    } else if (frequency !== 'alert.freq_all' && this.alerted.get(place) === this.bar) {
+      return
+    }
+    this.alerted.set(place, this.bar)
+    this.onAlert({ ...make(), time: this.bars.time[this.bar], price: this.bars.close[this.bar] })
   }
 
   // --- loops ---------------------------------------------------------------
@@ -339,6 +468,18 @@ export class Runtime {
   removeDrawing (d: Drawing): void {
     this.touch(d)
     d.deleted = true
+  }
+
+  private readonly tileList: Mutable = {
+    save: () => this.tiles,
+    restore: saved => { this.tiles = saved as PineObject[] }
+  }
+
+  addTile (tile: PineObject, max: number): void {
+    if (this.context !== null) return
+    if (this.tiles.length >= max) throw new PineError(`A script can have ${max} tiles at most`)
+    this.touch(this.tileList)
+    this.tiles = [...this.tiles, tile]
   }
 
   /** A shared built-in series at bar `i`, extended up to the current bar when needed. */

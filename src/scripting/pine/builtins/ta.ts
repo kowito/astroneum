@@ -507,6 +507,19 @@ export const ta: Builtins = {
     for (let i = 0; i < n; i++) cov += (a.a[a.from + i] - ma) * (b.a[b.from + i] - mb)
     return cov / n / Math.sqrt(varianceOf(a, n) * varianceOf(b, n))
   }, () => ({ a: new Hist(), b: new Hist() })),
+  'ta.rci': windowed((w, len) => {
+    // Spearman's correlation between the values and the order they came in. Equal values share their rank.
+    const values = last(w)
+    const ranks = values.map(v => values.reduce((rank, x) => rank + (x < v ? 1 : x === v ? 0.5 : 0), 0.5))
+    const middle = (len + 1) / 2
+    let cov = 0, a = 0, b = 0
+    ranks.forEach((r, i) => {
+      cov += (r - middle) * (i + 1 - middle)
+      a += (r - middle) ** 2
+      b += (i + 1 - middle) ** 2
+    })
+    return a === 0 || b === 0 ? NA : 100 * cov / Math.sqrt(a * b)
+  }),
   'ta.percentrank': def('source, length', (_, [src, len], s) => {
     const n = length(len)
     const w = feed(s.w, src, n + 1)

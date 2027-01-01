@@ -1,6 +1,6 @@
 import { nameSymbol, type Runtime } from '../runtime'
 import { barEnd, barStart, formatTime, formatTimeframe, fromLocal, inSession, isoWeek, local, parseTimeframe, timeframeSeconds, type Timeframe } from '../time'
-import { Drawing, NA, PineArray, PineError, PineMap, PineMatrix, PineObject, isNa, namespaceOf, type Value } from '../values'
+import { Drawing, EnumValue, NA, PineArray, PineError, PineMap, PineMatrix, PineObject, isNa, namespaceOf, type Value } from '../values'
 import { def, type Builtins } from './define'
 import { isTrue } from './ta'
 
@@ -21,6 +21,25 @@ export function tickerId (rt: Runtime): string {
 }
 
 const text = (v: unknown): string => typeof v === 'string' ? v : ''
+
+/** Smallest quantity of the symbol that can be traded. Without a word from the datafeed, shares are whole and coins are not. */
+export function minQty (rt: Runtime): number {
+  const { symbol } = rt.market
+  const own: unknown = symbol?.minContract
+  if (typeof own === 'number' && own > 0) return own
+  const digits = symbol?.volumePrecision ?? (/stock|equity|fund|index|future/i.test(symbol?.type ?? symbol?.market ?? '') ? 0 : 6)
+  return Number((10 ** -digits).toFixed(digits))
+}
+
+/** Something a datafeed can say about a symbol, under the name Pine has for it or in camel case. */
+const about = (key: string, fallback: Value) => (rt: Runtime): Value => {
+  const symbol = rt.market.symbol as Record<string, unknown> | null
+  return symbol?.[key] ?? symbol?.[key.replace(/_(\w)/g, (_, c: string) => c.toUpperCase())] ?? fallback
+}
+const facts = (names: string, fallback: Value): Array<[string, (rt: Runtime) => Value]> => names.trim().split(/\s+/).map(name => [`syminfo.${name}`, about(name, fallback)])
+
+/** A symbol without the modifiers that `ticker.*` functions put in front. */
+const plainTicker = (id: Value): string => String(id).replace(/^.*#/, '')
 
 // ---------------------------------------------------------------------------
 // Numbers as text
@@ -71,6 +90,7 @@ export function toText (rt: Runtime, v: Value, format = '#.##########'): string 
     }
     return formatNumber(v, format)
   }
+  if (v instanceof EnumValue) return v.title
   if (v instanceof PineArray) return `[${v.a.map(x => toText(rt, x, format)).join(', ')}]`
   if (v instanceof PineMatrix) return v.rows.map(r => `[${r.map(x => toText(rt, x, format)).join(', ')}]`).join('\n')
   if (v instanceof PineMap) return `{${Array.from(v.m, ([k, x]) => `${toText(rt, k)}: ${toText(rt, x, format)}`).join(', ')}}`
@@ -101,12 +121,30 @@ function formatMessage (rt: Runtime, pattern: string, args: Value[]): string {
 // ---------------------------------------------------------------------------
 
 const byte = (v: number): string => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0').toUpperCase()
-const channel = (color: string, i: number): number => parseInt(color.slice(1 + 2 * i, 3 + 2 * i), 16)
+export const channel = (color: string, i: number): number => parseInt(color.slice(1 + 2 * i, 3 + 2 * i), 16)
 const alphaOf = (transp: number): string => byte((100 - Math.max(0, Math.min(100, transp))) / 100 * 255)
 
 /** The same color with a transparency of 0 (solid) to 100 (invisible). */
 export function withTransparency (color: Value, transp: Value): Value {
   return isNa(color) || isNa(transp) ? color : color.slice(0, 7) + alphaOf(transp)
+}
+
+const cssColors = new Map<string, string>()
+
+/** A color as CSS writes it: `#abc`, `#aabbcc`, `#aabbccdd` or `rgb(1, 2, 3)`. */
+export function fromCss (text: string | undefined, fallback: string): string {
+  if (text === undefined) return fallback
+  let color = cssColors.get(text)
+  if (color === undefined) {
+    const numbers = /^rgba?\(([^)]*)\)$/.exec(text)?.[1].split(/[\s,/]+/).filter(v => v !== '').map(Number)
+    const hex = /^#([\da-f]{3,8})$/i.exec(text)?.[1] ?? ''
+    if (numbers !== undefined && numbers.length >= 3) color = `#${numbers.slice(0, 3).map(byte).join('')}${byte((numbers[3] ?? 1) * 255)}`
+    else if (hex.length === 3) color = `#${[...hex].map(c => c + c).join('').toUpperCase()}FF`
+    else if (hex.length === 6 || hex.length === 8) color = `#${hex.toUpperCase().padEnd(8, 'F')}`
+    else color = fallback
+    cssColors.set(text, color)
+  }
+  return color
 }
 
 const transparencyOf = (color: string): number => Math.round(100 - channel(color, 3) / 255 * 100)
@@ -118,12 +156,21 @@ const transparencyOf = (color: string): number => Math.round(100 - channel(color
 const timeframeArg = (rt: Runtime, v: Value): Timeframe => isNa(v) || v === '' ? rt.market.timeframe : parseTimeframe(v)
 
 function barTime (rt: Runtime, args: Value[], close: boolean): number {
-  const [tf, session, tz = rt.market.timezone] = args
-  const t = rt.bars.time[rt.bar]
-  if (!isNa(session) && session !== '' && !inSession(t, session, tz)) return NA
+  // The time zone can be left out: `time(timeframe, session, bars_back)`.
+  const [tf, session, tz = rt.market.timezone, back = 0, tfBack = 0] = typeof args[2] === 'number' && !isNa(args[2]) ? [args[0], args[1], undefined, args[2], args[3]] : args
+  const { time } = rt.bars
+  const own = rt.market.timeframe
+  let t = time[Math.min(rt.bar, rt.bar - back)]
+  if (t === undefined) return NA
+  // Bars that are still to come are expected one after the other.
+  for (let i = 0; i < -back; i++) t = barEnd(t, own, rt.market.timezone)
+  // Sessions used to be for weekdays only.
+  const days = rt.version < 5 && !isNa(session) && session !== '' && !session.includes(':') ? ':23456' : ''
+  if (!isNa(session) && session !== '' && !inSession(t, session + days, tz)) return NA
   const timeframe = timeframeArg(rt, tf)
-  const own = timeframe.unit === rt.market.timeframe.unit && timeframe.n === rt.market.timeframe.n
-  const start = own ? t : barStart(t, timeframe, rt.market.timezone)
+  let start = timeframe.unit === own.unit && timeframe.n === own.n ? t : barStart(t, timeframe, rt.market.timezone)
+  for (let i = 0; i < tfBack; i++) start = barStart(start - 1, timeframe, rt.market.timezone)
+  for (let i = 0; i < -tfBack; i++) start = barEnd(start, timeframe, rt.market.timezone)
   return close ? barEnd(start, timeframe, rt.market.timezone) : start
 }
 
@@ -187,8 +234,8 @@ export const variables: Record<string, (rt: Runtime) => Value> = {
   'barstate.islast': rt => rt.isLast,
   'barstate.ishistory': rt => !rt.isRealtime,
   'barstate.isrealtime': rt => rt.isRealtime,
-  'barstate.isnew': () => true,
-  'barstate.isconfirmed': rt => !rt.isRealtime,
+  'barstate.isnew': rt => rt.fresh,
+  'barstate.isconfirmed': rt => !rt.isForming,
   'barstate.islastconfirmedhistory': rt => rt.live() ? rt.bar === rt.n - 2 : rt.isLast,
   'syminfo.ticker': rt => nameSymbol(rt.market.symbol).ticker,
   'syminfo.tickerid': tickerId,
@@ -200,11 +247,29 @@ export const variables: Record<string, (rt: Runtime) => Value> = {
   'syminfo.basecurrency': rt => text(rt.market.symbol?.baseCurrency),
   'syminfo.type': rt => rt.market.symbol?.type ?? rt.market.symbol?.market ?? '',
   'syminfo.timezone': rt => rt.market.timezone,
-  'syminfo.session': () => 'session.regular',
+  'syminfo.session': () => 'regular',
   'syminfo.mintick': minTick,
   'syminfo.minmove': () => 1,
   'syminfo.pricescale': rt => 10 ** pricePrecision(rt),
-  'syminfo.pointvalue': () => 1,
+  'syminfo.pointvalue': about('pointvalue', 1),
+  'syminfo.mincontract': minQty,
+  ...Object.fromEntries([
+    ...facts('country industry sector isin current_contract', ''),
+    ...facts(`employees shareholders expiration_date shares_outstanding_float shares_outstanding_total
+      recommendations_buy recommendations_buy_strong recommendations_date recommendations_hold recommendations_sell recommendations_sell_strong recommendations_total
+      target_price_average target_price_date target_price_estimates target_price_high target_price_low target_price_median`, NA)
+  ]),
+  // Quotes and events a chart's datafeed does not have.
+  bid: () => NA,
+  ask: () => NA,
+  aggressor_side: () => NA,
+  'dividends.future_amount': () => NA,
+  'dividends.future_ex_date': () => NA,
+  'dividends.future_pay_date': () => NA,
+  'earnings.future_eps': () => NA,
+  'earnings.future_period_end_time': () => NA,
+  'earnings.future_revenue': () => NA,
+  'earnings.future_time': () => NA,
   'syminfo.volumetype': () => 'base',
   'session.ismarket': () => true,
   'session.ispremarket': () => false,
@@ -231,12 +296,22 @@ export const variables: Record<string, (rt: Runtime) => Value> = {
   'chart.is_linebreak': () => false,
   'chart.is_pnf': () => false,
   'chart.is_range': () => false,
-  'chart.left_visible_bar_time': rt => rt.bars.time[0],
-  'chart.right_visible_bar_time': rt => rt.bars.time[rt.n - 1],
+  'chart.left_visible_bar_time': rt => visibleTime(rt, 'from'),
+  'chart.right_visible_bar_time': rt => visibleTime(rt, 'to'),
+  'chart.bg_color': rt => fromCss(rt.chartColors?.().background, '#FFFFFFFF'),
+  'chart.fg_color': rt => fromCss(rt.chartColors?.().text, '#131722FF'),
   'math.pi': () => Math.PI,
   'math.e': () => Math.E,
   'math.phi': () => 1.618033988749895,
   'math.rphi': () => 0.618033988749895
+}
+
+function visibleTime (rt: Runtime, side: 'from' | 'to'): number {
+  rt.usesVisible = true
+  const { time } = rt.bars
+  const range = rt.visible?.() ?? null
+  const i = range === null ? (side === 'from' ? 0 : rt.n - 1) : range[side]
+  return time[Math.max(0, Math.min(rt.n - 1, i))]
 }
 
 function firstOfDay (rt: Runtime, i: number): boolean {
@@ -251,9 +326,9 @@ const ENUMS = `
 shape.xcross shape.cross shape.circle shape.triangleup shape.triangledown shape.flag shape.arrowup shape.arrowdown
 shape.square shape.diamond shape.labelup shape.labeldown
 location.abovebar location.belowbar location.top location.bottom location.absolute
-size.auto size.tiny size.small size.normal size.large size.huge
 plot.style_line plot.style_linebr plot.style_stepline plot.style_stepline_diamond plot.style_steplinebr plot.style_histogram
 plot.style_columns plot.style_area plot.style_areabr plot.style_cross plot.style_circles
+tile.format.price tile.format.volume tile.format.percent tile.format.date tile.format.time tile.format.datetime
 plot.linestyle_solid plot.linestyle_dashed plot.linestyle_dotted
 hline.style_solid hline.style_dashed hline.style_dotted
 line.style_solid line.style_dashed line.style_dotted line.style_arrow_left line.style_arrow_right line.style_arrow_both
@@ -263,29 +338,42 @@ label.style_label_right label.style_label_lower_left label.style_label_lower_rig
 label.style_label_upper_right label.style_label_center label.style_square label.style_diamond label.style_text_outline
 extend.none extend.left extend.right extend.both
 xloc.bar_index xloc.bar_time yloc.price yloc.abovebar yloc.belowbar
-position.top_left position.top_center position.top_right position.middle_left position.middle_center position.middle_right
-position.bottom_left position.bottom_center position.bottom_right
 text.align_left text.align_center text.align_right text.align_top text.align_bottom text.wrap_auto text.wrap_none
 font.family_default font.family_monospace
 format.inherit format.price format.volume format.percent format.mintick
 order.ascending order.descending
 barmerge.gaps_on barmerge.gaps_off barmerge.lookahead_on barmerge.lookahead_off
 alert.freq_all alert.freq_once_per_bar alert.freq_once_per_bar_close
-session.regular session.extended scale.left scale.right scale.none
+scale.left scale.right scale.none
 adjustment.none adjustment.splits adjustment.dividends
-currency.NONE currency.USD currency.EUR currency.GBP currency.JPY currency.AUD currency.CAD currency.CHF currency.NZD
-currency.CNY currency.HKD currency.INR currency.KRW currency.SGD currency.THB currency.USDT currency.BTC currency.ETH
+backadjustment.on backadjustment.off backadjustment.inherit settlement_as_close.on settlement_as_close.off settlement_as_close.inherit
 earnings.actual earnings.estimate earnings.standardized dividends.gross dividends.net splits.numerator splits.denominator
 `.trim().split(/\s+/)
 
+/** Constants that scripts also write as plain text, such as "top_right": their value is the last part of the name. */
+const TEXTS: Record<string, string> = {
+  size: 'auto tiny small normal large huge',
+  position: 'top_left top_center top_right middle_left middle_center middle_right bottom_left bottom_center bottom_right',
+  session: 'regular extended',
+  currency: `NONE AED ARS AUD BDT BHD BRL BTC CAD CHF CLP CNY COP CZK DKK EGP ETH EUR GBP HKD HUF IDR ILS INR ISK JPY KES KRW KWD LKR MAD
+    MXN MYR NGN NOK NZD PEN PHP PKR PLN QAR RON RSD RUB SAR SEK SGD THB TND TRY TWD USD USDT VES VND ZAR`
+}
+
 export const constants: Record<string, Value> = {
   ...Object.fromEntries(ENUMS.map(name => [name, name])),
+  ...Object.fromEntries(Object.entries(TEXTS).flatMap(([ns, names]) => names.split(/\s+/).map(name => [`${ns}.${name}`, name]))),
+  'text.format_none': 0,
+  'text.format_bold': 1,
+  'text.format_italic': 2,
+  'aggressor.buy': 1,
+  'aggressor.sell': 2,
   'display.none': 0,
   'display.pane': 1,
   'display.data_window': 2,
   'display.price_scale': 4,
   'display.status_line': 8,
-  'display.all': 15,
+  'display.pine_screener': 16,
+  'display.all': 31,
   ...Object.fromEntries(['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'].map((d, i) => [`dayofweek.${d}`, i + 1])),
   'color.aqua': '#00BCD4FF',
   'color.black': '#363A45FF',
@@ -310,6 +398,7 @@ export const constants: Record<string, Value> = {
 // Functions
 // ---------------------------------------------------------------------------
 
+const angle = (f: (v: number) => number) => def('angle', (_, [v]) => f(v))
 const math1 = (f: (v: number) => number) => def('number', (_, [v]) => f(v))
 
 /** Casts such as `line(na)`: the value itself, which must already be of that type. */
@@ -335,13 +424,6 @@ export const core: Builtins = {
   table: cast('table'),
   linefill: cast('linefill'),
   polyline: cast('polyline'),
-  // TradingView raises these from its alert dialog, which has no counterpart here.
-  alert: def('message, freq?', () => NA),
-  alertcondition: def('condition, title?, message?', () => NA),
-  // A datafeed has prices only. Symbols without such events are na on TradingView as well.
-  'request.earnings': def('ticker, field?, gaps?, lookahead?, ignore_invalid_symbol?, currency?', () => NA),
-  'request.dividends': def('ticker, field?, gaps?, lookahead?, ignore_invalid_symbol?, currency?', () => NA),
-  'request.splits': def('ticker, field, gaps?, lookahead?, ignore_invalid_symbol?', () => NA),
   max_bars_back: def('var, num', () => NA),
   'runtime.error': def('message', (rt, [message]) => { throw new PineError(toText(rt, message)) }),
   'log.info': def('message, ...args', (rt, [m, ...args]) => { log(rt, 'info', m, args) }),
@@ -349,19 +431,19 @@ export const core: Builtins = {
   'log.error': def('message, ...args', (rt, [m, ...args]) => { log(rt, 'error', m, args) }),
 
   'math.abs': math1(Math.abs),
-  'math.acos': math1(Math.acos),
-  'math.asin': math1(Math.asin),
-  'math.atan': math1(Math.atan),
+  'math.acos': angle(Math.acos),
+  'math.asin': angle(Math.asin),
+  'math.atan': angle(Math.atan),
   'math.ceil': math1(Math.ceil),
-  'math.cos': math1(Math.cos),
+  'math.cos': angle(Math.cos),
   'math.exp': math1(Math.exp),
   'math.floor': math1(Math.floor),
   'math.log': math1(v => v <= 0 ? NA : Math.log(v)),
   'math.log10': math1(v => v <= 0 ? NA : Math.log10(v)),
   'math.sign': math1(Math.sign),
-  'math.sin': math1(Math.sin),
+  'math.sin': angle(Math.sin),
   'math.sqrt': math1(Math.sqrt),
-  'math.tan': math1(Math.tan),
+  'math.tan': angle(Math.tan),
   'math.todegrees': def('radians', (_, [v]) => v * 180 / Math.PI),
   'math.toradians': def('degrees', (_, [v]) => v * Math.PI / 180),
   'math.max': def('number0, number1, ...numbers', (_, args) => Math.max(...args as number[])),
@@ -391,7 +473,7 @@ export const core: Builtins = {
   }),
 
   'str.tostring': def('value, format?', (rt, [v, f]) => toText(rt, v, f)),
-  'str.tonumber': str1(s => /^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*$/.test(s) ? Number(s) : NA),
+  'str.tonumber': def('string', (_, [s]) => typeof s === 'string' && /^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*$/.test(s) ? Number(s) : NA),
   'str.format': def('formatString, ...args', (rt, [f, ...args]) => formatMessage(rt, f, args)),
   'str.format_time': def('time, format?, timezone?', (rt, [t, f = "yyyy-MM-dd'T'HH:mm:ssZ", tz = rt.market.timezone]) => isNa(t) ? 'NaN' : formatTime(t, f, tz)),
   'str.length': def('string', (_, [s]) => isNa(s) ? 0 : s.length),
@@ -418,8 +500,8 @@ export const core: Builtins = {
   }),
 
   ...Object.fromEntries(Object.entries(CALENDAR).map(([name, read]) => [name, calendar(read)])),
-  time: def('timeframe, session?, timezone?', (rt, args) => barTime(rt, args, false)),
-  time_close: def('timeframe, session?, timezone?', (rt, args) => barTime(rt, args, true)),
+  time: def('timeframe, session?, timezone?, bars_back?, timeframe_bars_back?', (rt, args) => barTime(rt, args, false)),
+  time_close: def('timeframe, session?, timezone?, bars_back?, timeframe_bars_back?', (rt, args) => barTime(rt, args, true)),
   timestamp: def(['dateString', 'year, month, day, hour?, minute?, second?', 'timezone, year, month, day, hour?, minute?, second?'], (rt, args) => {
     if (args.length === 1) return parseDate(args[0])
     const [tz, y, m, d, h = 0, min = 0, s = 0] = typeof args[0] === 'string' ? args : [rt.market.timezone, ...args]
@@ -440,16 +522,24 @@ export const core: Builtins = {
     return changed
   }, () => ({ start: NA })),
 
-  'ticker.new': def('prefix, ticker, session?, adjustment?', (_, [prefix, ticker]) => `${prefix}:${ticker}`),
-  'ticker.modify': def('tickerid, session?, adjustment?', (_, [id]) => id),
-  'ticker.standard': def('symbol?', (rt, [id]) => id === undefined ? tickerId(rt) : (id as string).replace(/^heikinashi#/, '')),
+  'ticker.new': def('prefix, ticker, session?, adjustment?, backadjustment?, settlement_as_close?', (_, [prefix, ticker]) => isNa(prefix) || prefix === '' ? ticker : `${prefix}:${ticker}`),
+  'ticker.modify': def('tickerid, session?, adjustment?, backadjustment?, settlement_as_close?', (_, [id]) => id),
+  'ticker.standard': def('symbol?', (rt, [id]) => id === undefined ? tickerId(rt) : plainTicker(id)),
+  'ticker.inherit': def('from_tickerid, symbol', (_, [from, id]) => String(from).slice(0, String(from).length - plainTicker(from).length) + plainTicker(id)),
   'ticker.heikinashi': def('symbol', (_, [id]) => `heikinashi#${id}`),
+  'ticker.renko': def('symbol, style?, param?, request_wicks?, source?', (_, [id, style = 'ATR', param = 14, wicks = false, source = 'Close']) => `renko(${style},${param},${wicks},${source})#${id}`),
+  'ticker.linebreak': def('symbol, number_of_lines?', (_, [id, lines = 3]) => `linebreak(${lines})#${id}`),
+  'ticker.kagi': def(['symbol, reversal', 'symbol, param, style'], (_, [id, param = 14, style]) =>
+    typeof param === 'string' ? `kagi(${param},${isNa(style) ? 14 : style})#${id}` : `kagi(${style ?? 'Traditional'},${param})#${id}`),
+  'ticker.pointfigure': def('symbol, source?, style?, param?, reversal?', (_, [id, source = 'hl', style = 'ATR', param = 14, reversal = 3]) => `pointfigure(${source},${style},${param},${reversal})#${id}`),
+  'syminfo.prefix': def('symbol', (_, [id]) => { const t = plainTicker(id); return t.includes(':') ? t.slice(0, t.indexOf(':')) : '' }),
+  'syminfo.ticker': def('symbol', (_, [id]) => { const t = plainTicker(id); return t.slice(t.indexOf(':') + 1) }),
 
   'chart.point.new': def('time, index, price', (_, [time, index, price]) => point(time, index, price)),
   'chart.point.from_index': def('index, price', (_, [index, price]) => point(NA, index, price)),
   'chart.point.from_time': def('time, price', (_, [time, price]) => point(time, NA, price)),
   'chart.point.now': def('price?', (rt, [price = rt.bars.close[rt.bar]]) => point(rt.bars.time[rt.bar], rt.bar, price)),
-  'chart.point.copy': def('id', (_, [id]) => new PineObject('chart.point', { ...(id as PineObject).f }))
+  'chart.point.copy': def('id', (_, [id]) => (id as PineObject).copy())
 }
 
 function point (time: Value, index: Value, price: Value): PineObject {

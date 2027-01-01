@@ -17,12 +17,13 @@ import { type SelectDataSourceItem, Loading } from '@/component'
 import {
   PeriodBar, DrawingBar, IndicatorModal, TimezoneModal, SettingModal,
   ScreenshotModal, IndicatorSettingModal, SymbolSearchModal,
-  AlertModal, ScriptEditorModal, ScriptSettingModal
+  AlertModal, ScriptEditorModal, ScriptSettingModal, ScriptReportModal
 } from '@/widget'
 
 import DrawingSnapper from './DrawingSnapper'
 import { heikinAshi } from './PerformanceMode'
 import { transformCandles } from './PriceScaleTransform'
+import { showScriptHints } from './scriptHints'
 import { mountChartPlugins } from '@/plugin'
 import ScriptEngine from '@/scripting/ScriptEngine'
 import type { PineInput } from '@/scripting/pine'
@@ -108,6 +109,11 @@ function makeTooltipFeatures(color: string): TooltipFeatureStyle[] {
 const TOOLTIP_FEATURES_LIGHT = makeTooltipFeatures('#76808F')
 const TOOLTIP_FEATURES_DARK = makeTooltipFeatures('#929AA5')
 
+/** Opens the results of a strategy: three columns. */
+const REPORT_FEATURE: Partial<TooltipFeatureStyle> = {
+  id: 'report', type: 'path', content: { style: 'stroke', lineWidth: 2, path: 'M2.5 12V7M7.5 12V1M12.5 12V4' }
+}
+
 const TOOLTIP_STYLES_LIGHT = { indicator: { tooltip: { features: TOOLTIP_FEATURES_LIGHT } } }
 const TOOLTIP_STYLES_DARK = { indicator: { tooltip: { features: TOOLTIP_FEATURES_DARK } } }
 
@@ -169,7 +175,8 @@ type IndicatorParams = NonNullable<IndicatorDef['calcParams']>
 
 /** The inputs of a Pine script worth a place in the legend, the way TradingView shows them. */
 function describeInputs(inputs: PineInput[], values: unknown[]): string {
-  const shown = values.filter((_, i) => !['bool', 'color', 'text_area', 'time'].includes(inputs[i]?.type))
+  // Not the properties of a strategy, which come after its inputs.
+  const shown = values.filter((_, i) => !['bool', 'color', 'text_area', 'time'].includes(inputs[i]?.type) && inputs[i].group !== 'Properties')
   return shown.length > 0 ? `(${shown.join(',')})` : ''
 }
 
@@ -182,7 +189,10 @@ function createIndicator(widget: Nullable<Chart>, indicator: IndicatorDef, isSta
       const selected = indicator.visible
         ? [features[1], features[2], features[3]]
         : [features[0], features[2], features[3]]
-      const inputs = ScriptEngine.getInstance().get(indicator.name)?.inputs
+      const engine = ScriptEngine.getInstance()
+      const script = engine.get(indicator.name)
+      const inputs = script?.inputs
+      if (script?.kind === 'strategy' || (script?.language === 'pine' && engine.getTiles(indicator).length > 0)) selected.splice(1, 0, { ...features[2], ...REPORT_FEATURE })
       return {
         features: selected,
         ...(inputs !== undefined ? { calcParamsText: describeInputs(inputs, indicator.calcParams) } : {})
@@ -218,6 +228,7 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
   const [alertModalVisible, setAlertModalVisible] = useState(false)
   const [scriptEditorModalVisible, setScriptEditorModalVisible] = useState(false)
   const scriptSourceRef = useRef<string | undefined>(undefined)
+  const [scriptReport, setScriptReport] = useState<{ name: string; paneId: string } | null>(null)
   const [scriptSetting, setScriptSetting] = useState<{ name: string; paneId: string; inputs: PineInput[]; values: IndicatorParams } | null>(null)
 
   // Sync controlled props from parent into internal chart store.
@@ -289,6 +300,7 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
       const dataList = widgetRef.current?.getDataList() ?? []
       return dataList.length > 0 ? (dataList[dataList.length - 1].timestamp ?? null) : null
     },
+    getIndicators: filter => widgetRef.current?.getIndicators(filter) ?? [],
     serializeState: (): SerializedChartState => {
       const widget = widgetRef.current
       const overlays = widget
@@ -436,6 +448,8 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
       priceUnitDomRef.current = priceUnitDom
     }
 
+    const hideScriptHints = widget ? showScriptHints(widget, widgetContainer) : null
+
     indicators.mainIndicators().forEach(indicator => {
       createIndicator(widget, indicator, true, { id: 'candle_pane' })
     })
@@ -559,6 +573,10 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
             widget?.overrideIndicator({ name: indicator.name, paneId, visible: false })
             break
           }
+          case 'report': {
+            setScriptReport({ name: indicator.name, paneId })
+            break
+          }
           case 'setting': {
             const ind = widget?.getIndicators({ paneId, name: indicator.name })?.[0]
             const rawParams = ind?.calcParams ?? []
@@ -607,6 +625,7 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
         resizeFrameRef.current = null
       }
       disposePlugins?.()
+      hideScriptHints?.()
       dispose(widgetContainer)
       widgetRef.current = null
     }
@@ -726,6 +745,12 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
     }
     indicators.setMainIndicators(main)
     indicators.setSubIndicators(sub)
+    // Some scripts want their user to choose values before they run.
+    const inputs = ScriptEngine.getInstance().get(name)?.inputs
+    const added = widget?.getIndicators({ name })[0]
+    if (added !== undefined && inputs?.some(input => input.confirm === true) === true) {
+      setScriptSetting({ name, paneId: added.paneId, inputs, values: added.calcParams as IndicatorParams })
+    }
   }
 
   return (
@@ -858,10 +883,23 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
           title={scriptSetting.name}
           inputs={scriptSetting.inputs}
           values={scriptSetting.values}
+          describe={ScriptEngine.getInstance().get(scriptSetting.name)?.describe}
           onClose={() => { setScriptSetting(null) }}
           onConfirm={calcParams => {
             widgetRef.current?.overrideIndicator({ name: scriptSetting.name, paneId: scriptSetting.paneId, calcParams })
           }} />
+      )}
+      {scriptReport !== null && (
+        <ScriptReportModal
+          locale={locale}
+          title={scriptReport.name}
+          pricePrecision={chart.symbol().pricePrecision ?? 2}
+          read={() => {
+            const engine = ScriptEngine.getInstance()
+            const indicator = widgetRef.current?.getIndicators(scriptReport)[0]
+            return indicator === undefined ? { report: null, tiles: [] } : { report: engine.getReport(indicator), tiles: engine.getTiles(indicator) }
+          }}
+          onClose={() => { setScriptReport(null) }} />
       )}
       <PeriodBar
         locale={locale}

@@ -139,7 +139,10 @@ export type { OverlayStylePreset, DrawingStyleTemplate } from './chart/DrawingTe
 export type { Alert, AlertCondition, AlertStatus, AlertFrequency, AlertCreate, AlertCheckInput, AlertTriggeredCallback } from './chart/AlertManager'
 export type { FormatPriceOptions, DateFormatStyle, TimeFormatStyle } from './i18n/format'
 export type { CompiledIndicator, StudyOptions, PlotOptions, InputOptions } from './scripting/ScriptEngine'
-export type { PineInput, PineInputType } from './scripting/pine'
+export type {
+  PineInput, PineInputType, ScriptAlert, ScriptTable, ScriptTableCell, ScriptTile, ScriptTileChart,
+  StrategyReport, StrategyTrade, TileFormat, TradeStats
+} from './scripting/pine'
 export type { Watchlist, WatchSymbol } from './chart/WatchlistManager'
 export type { Position, PositionSide, PnLResult } from './chart/PortfolioTracker'
 export type { Bar as PerformanceBar } from './chart/PerformanceMode'

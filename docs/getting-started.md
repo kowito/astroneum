@@ -406,6 +406,7 @@ export default function App() {
 | `setLocale(locale)` / `setTimezone(tz)` | language and time zone |
 | `serializeState()` / `loadState(state)` | save and restore the chart, drawings included |
 | `getDataListLength()` | how many bars are loaded |
+| `getIndicators(filter?)` | the indicators on the chart with their values |
 
 Saving the user's chart is two calls. `serializeState()` returns plain JSON, so it goes
 anywhere: `localStorage`, a URL, or your database.

@@ -17,6 +17,8 @@ const OPEN_ENDED = new Set([':=', '+=', '-=', '*=', '/=', '%=', '==', '!=', '<='
 /** A statement can't start with one of these, so the line belongs to the one before. */
 const LEADING = /^(\?|:(?!=)|\*|%|==|!=|<|>|\/(?!\/)|(and|or)\b)/
 
+const unescape = (text: string): string => text.replace(/\\([^])/g, (_all, c: string) => c === 'n' ? '\n' : c === 't' ? '\t' : c)
+
 /**
  * Split a script into tokens. Blocks become `in` / `de` tokens. Pine joins a line
  * to the previous one when it is indented by a number of spaces that is not a
@@ -29,8 +31,8 @@ export function tokenize (source: string): Token[] {
   const lines = source.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)
 
   for (let n = 0; n < lines.length; n++) {
-    const text = lines[n]
-    const line = n + 1
+    let text = lines[n]
+    let line = n + 1
     let i = 0
     let indent = 0
     while (i < text.length && /\s/.test(text[i])) {
@@ -86,20 +88,34 @@ export function tokenize (source: string): Token[] {
         i += color[0].length
         continue
       }
+      if (rest.startsWith('"""') || rest.startsWith("'''")) {
+        const close = rest.slice(0, 3)
+        let out = ''
+        let from = i + 3
+        while (!text.includes(close, from)) {
+          out += `${text.slice(from)}\n`
+          if (++n >= lines.length) throw new PineError('This string is never closed', line)
+          text = lines[n]
+          from = 0
+        }
+        const end = text.indexOf(close, from)
+        push('str', unescape(out + text.slice(from, end)))
+        line = n + 1
+        i = end + 3
+        continue
+      }
       if (c === '"' || c === "'") {
         let out = ''
         let j = i + 1
         while (j < text.length && text[j] !== c) {
           if (text[j] === '\\' && j + 1 < text.length) {
-            j++
-            out += text[j] === 'n' ? '\n' : text[j] === 't' ? '\t' : text[j]
-          } else {
-            out += text[j]
+            out += text[j++]
           }
+          out += text[j]
           j++
         }
         if (j >= text.length) throw new PineError('This string is never closed', line)
-        push('str', out)
+        push('str', unescape(out))
         i = j + 1
         continue
       }

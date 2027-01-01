@@ -1,7 +1,7 @@
 /**
  * Client-side indicator scripting engine.
  *
- * Runs TradingView's Pine Script v5 (see ./pine) and a dialect of its own:
+ * Runs TradingView's Pine Script, v1 to v6 (see ./pine) and a dialect of its own:
  * Pine-Script–inspired indicator logic in plain JS. Either is compiled into an
  * IndicatorTemplate that is registered with the chart engine during compilation.
  *
@@ -25,7 +25,10 @@
 
 import { getSupportedIndicators, registerIndicator, type CandleData } from '@/engine'
 import type { IndicatorTemplate, IndicatorFigure } from '@/engine/component/Indicator'
-import { PineError, compilePine, isPineScript, type PineInput } from './pine'
+import {
+  PineError, compilePine, isPineScript, onPineAlert, strategyReport, tilesOf,
+  type PineInput, type ScriptAlert, type ScriptTile, type StrategyReport
+} from './pine'
 
 // ---------------------------------------------------------------------------
 // Public script API types
@@ -293,11 +296,16 @@ export interface CompiledIndicator extends IndicatorTemplate {
   overlay: boolean
   /** What a Pine script lets the user change; `calcParams` holds the values in the same order. */
   inputs?: PineInput[]
+  /** The inputs as they are with other values: one can turn off another. */
+  describe?: (values: readonly unknown[]) => PineInput[]
+  /** What a Pine script declares itself to be. */
+  kind?: 'indicator' | 'strategy' | 'library'
 }
 
 export class ScriptEngine {
   private static _instance: ScriptEngine | null = null
   private _registry = new Map<string, CompiledIndicator>()
+  private readonly _libraries = new Map<string, string>()
 
   private constructor() { }
 
@@ -308,7 +316,7 @@ export class ScriptEngine {
 
   /**
    * Compile a script string into an IndicatorTemplate.
-   * Pine Script is recognised by its `//@version` line or its `indicator()` call.
+   * Pine Script is recognised by its `//@version` line or its call to `indicator()`, `strategy()` or `library()`.
    * Throws a descriptive Error if compilation or type validation fails.
    */
   compile(source: string, name?: string): CompiledIndicator {
@@ -381,7 +389,7 @@ export class ScriptEngine {
   private _compilePine(source: string, name?: string): CompiledIndicator {
     let template: CompiledIndicator
     try {
-      template = compilePine(source, name)
+      template = compilePine(source, name, path => this._libraries.get(path))
     } catch (err) {
       if (err instanceof PineError) throw new Error(err.line > 0 ? `Line ${err.line}: ${err.message}` : err.message)
       throw err
@@ -393,6 +401,33 @@ export class ScriptEngine {
     this._registry.set(template.name, template)
     registerIndicator(template)
     return template
+  }
+
+  /**
+   * Give Pine scripts a library to import. `path` is what they write after
+   * `import`: "user/library/version". Scripts compiled before do not change.
+   */
+  addLibrary(path: string, source: string): void {
+    if (!/^[^/\s]+\/[^/\s]+\/\d+$/.test(path)) throw new Error(`'${path}' is not the path of a library; it looks like "user/library/1"`)
+    this._libraries.set(path, source)
+  }
+
+  /**
+   * Be told when a Pine script on a chart calls `alert()`, meets an
+   * `alertcondition()` or has an order filled. Returns a function that ends it.
+   */
+  onAlert(listener: (alert: ScriptAlert) => void): () => void {
+    return onPineAlert(listener)
+  }
+
+  /** Results of a strategy on a chart, as `chart.getIndicators()` gives it; null for any other indicator. */
+  getReport(indicator: { result: unknown }): StrategyReport | null {
+    return strategyReport(indicator)
+  }
+
+  /** The `tile.*` tables and charts of a script on a chart. */
+  getTiles(indicator: { result: unknown }): ScriptTile[] {
+    return tilesOf(indicator)
   }
 
   /** Get a previously compiled template by name */

@@ -1,132 +1,12 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import IndicatorImp, { type IndicatorCalcContext, type IndicatorDrawParams } from '../engine/component/Indicator'
+import IndicatorImp from '../engine/component/Indicator'
 import { getIndicatorClass } from '../engine/extension/indicator/index'
 import ScriptEngine from '../scripting/ScriptEngine'
-import { compilePine, isPineScript, type PineIndicator } from '../scripting/pine'
-import type { CandleData, Period, SymbolInfo } from '../types'
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-const HOUR = 3_600_000
-const DAY = 24 * HOUR
-const START = Date.UTC(2024, 0, 1) // a Monday
-const SYMBOL: SymbolInfo = { ticker: 'BTCUSDT', exchange: 'BINANCE', pricePrecision: 2 }
-const HOURLY: Period = { multiplier: 1, timespan: 'hour', text: '1H' }
-
-function random (seed: number): () => number {
-  return () => (seed = (seed * 16807) % 2147483647) / 2147483647
-}
-
-function walk (n: number, step = HOUR, seed = 7): CandleData[] {
-  const next = random(seed)
-  let price = 100
-  return Array.from({ length: n }, (_, i) => {
-    const open = price
-    const close = price = Math.round((open + (next() - 0.49) * 3) * 100) / 100
-    return { timestamp: START + i * step, open, high: Math.max(open, close) + next(), low: Math.min(open, close) - next(), close, volume: 100 + Math.floor(next() * 900) }
-  })
-}
-
-const flat = (closes: number[]): CandleData[] =>
-  closes.map((close, i) => ({ timestamp: START + i * HOUR, open: close, high: close, low: close, close, volume: 1 }))
-
-type Row = Record<string, number | string | undefined>
-const HEADER = '//@version=5\nindicator("Test", overlay=true, max_labels_count=500)\n'
-const scripted = (body: string): string => body.startsWith('//@version') ? body : HEADER + body
-
-class Run {
-  readonly template: PineIndicator
-  readonly indicator: IndicatorImp<Row>
-
-  constructor (script: string, params?: unknown[]) {
-    this.template = compilePine(scripted(script))
-    this.indicator = new (IndicatorImp.extend(this.template))() as IndicatorImp<Row>
-    if (params !== undefined) this.indicator.override({ calcParams: params })
-  }
-
-  async on (bars: CandleData[], context: Partial<IndicatorCalcContext> = {}): Promise<this> {
-    await this.indicator.calcImp(bars, 'full', { symbol: SYMBOL, period: HOURLY, ...context })
-    return this
-  }
-
-  get rows (): Row[] { return this.indicator.result }
-
-  plot (i = 0): Array<number | undefined> { return this.rows.map(r => r[`p${i}`] as number | undefined) }
-
-  /** Everything the script paints: canvas calls with the colors they used. */
-  paint (bars: CandleData[]): Array<{ call: string, args: unknown[], fill: string, stroke: string }> {
-    const calls: Array<{ call: string, args: unknown[], fill: string, stroke: string }> = []
-    const state: Record<string, unknown> = { fillStyle: '', strokeStyle: '' }
-    const ctx = new Proxy({}, {
-      get: (_, name: string) => name in state ? state[name] : (...args: unknown[]) => {
-        calls.push({ call: name, args, fill: String(state.fillStyle), stroke: String(state.strokeStyle) })
-        if (name === 'measureText') return { width: String(args[0]).length * 7 }
-        return { addColorStop: () => { /* ignored */ } }
-      },
-      set: (_, name: string, value) => { state[name] = value; return true }
-    })
-    this.indicator.draw!({
-      ctx,
-      chart: {
-        getDataList: () => bars,
-        getVisibleRange: () => ({ from: 0, to: bars.length, realFrom: 0, realTo: bars.length + 5 }),
-        getBarSpace: () => ({ bar: 10, halfBar: 5, gapBar: 8, halfGapBar: 4 })
-      },
-      indicator: this.indicator,
-      bounding: { width: bars.length * 10, height: 1000 },
-      xAxis: { convertToPixel: (i: number) => i * 10 },
-      yAxis: { convertToPixel: (v: number) => 1000 - v }
-    } as unknown as IndicatorDrawParams<Row, unknown, unknown>)
-    return calls
-  }
-
-  texts (bars: CandleData[]): string[] {
-    return this.paint(bars).filter(c => c.call === 'fillText').map(c => String(c.args[0]))
-  }
-}
-
-const run = async (script: string, bars: CandleData[], params?: unknown[]): Promise<Run> => await new Run(script, params).on(bars)
-
-/** What an expression is on the last of three bars with closes 1, 2, 4. */
-async function value (expression: string, setup = ''): Promise<number | undefined> {
-  const r = await run(`${setup}\nplot(${expression})`, flat([1, 2, 4]))
-  return r.plot()[2]
-}
-
-async function text (expression: string, setup = ''): Promise<string> {
-  const bars = flat([1, 2, 4])
-  const r = await run(`${setup}\nif barstate.islast\n    label.new(bar_index, close, ${expression})`, bars)
-  return r.texts(bars).join('|')
-}
-
-function closeTo (actual: Array<number | undefined>, expected: Array<number | undefined>, message: string): void {
-  assert.equal(actual.length, expected.length, message)
-  actual.forEach((v, i) => {
-    const e = expected[i]
-    if (e === undefined || v === undefined) assert.equal(v, e, `${message}, bar ${i}`)
-    else assert.ok(Math.abs(v - e) <= 1e-7 * Math.max(1, Math.abs(e)), `${message}, bar ${i}: ${v} instead of ${e}`)
-  })
-}
-
-async function failure (script: string): Promise<string> {
-  const bars = flat([1, 2, 4])
-  const { error } = console
-  console.error = () => { /* expected */ }
-  try {
-    const r = await run(script, bars)
-    return r.texts(bars).join('|')
-  } catch (e) {
-    return `line ${(e as { line: number }).line}: ${(e as Error).message}`
-  } finally {
-    console.error = error
-  }
-}
-
-// ---------------------------------------------------------------------------
+import { compilePine, isPineScript } from '../scripting/pine'
+import type { CandleData, Period } from '../types'
+import { DAY, HOURLY, START, SYMBOL, Run, closeTo, failure, flat, random, run, scripted, text, value, walk } from './pine-helpers'
 
 describe('Pine Script v5: language', () => {
   it('recognises Pine scripts', () => {
@@ -414,10 +294,8 @@ describe('Pine Script v5: errors', () => {
   })
 
   it('says what is not supported', async () => {
-    assert.match(await failure('//@version=4\nstudy("x")\nplot(close)'), /v4/)
-    assert.match(await failure('//@version=6\nindicator("x")\nplot(close)'), /v6/)
-    assert.match(await failure('//@version=5\nstrategy("x")\nplot(close)'), /strateg/)
-    assert.match(await failure('//@version=5\nlibrary("x")\nplot(close)'), /librar/i)
+    assert.match(await failure('//@version=7\nindicator("x")\nplot(close)'), /line 1: .*v7/)
+    assert.match(await failure('//@version=5\nindicator("x")\nimport someone/things/1\nplot(close)'), /line 3: .*someone\/things\/1/)
   })
 
   it('stops endless loops', async () => {
@@ -712,6 +590,37 @@ describe('Pine Script v5: ScriptEngine', () => {
 
   it('reports the line of an error', () => {
     assert.throws(() => engine.compile('//@version=5\nindicator("x")\nplot(oops)'), /Line 3: .*oops/)
+  })
+
+  it('hands out what a script reports', async () => {
+    assert.throws(() => { engine.addLibrary('levels', '') }, /user\/library\/1/)
+    engine.addLibrary('unit/Levels/1', '//@version=5\nlibrary("Levels")\nexport mid() => (high + low) / 2')
+    const template = engine.compile(`//@version=5
+strategy("UNIT_STRATEGY")
+import unit/Levels/1 as levels
+if bar_index == 1
+    strategy.entry("In", strategy.long, 1)
+if bar_index == 3
+    strategy.close("In")
+t = tile.table("Middle")
+t.cell(0, 0, levels.mid())`)
+    assert.equal(template.kind, 'strategy')
+    const indicator = new (IndicatorImp.extend(template))() as IndicatorImp<Record<string, number>>
+    const alerts: string[] = []
+    const stop = engine.onAlert(alert => { alerts.push(alert.kind) })
+    await indicator.calcImp(flat([1, 2, 3, 4, 7, 7]), 'full', { symbol: SYMBOL, period: HOURLY })
+    const report = engine.getReport(indicator)
+    assert.equal(report?.trades.length, 1)
+    assert.equal(report?.netProfit, 4)
+    const [tile] = engine.getTiles(indicator)
+    assert.ok(tile.kind === 'table')
+    assert.equal(tile.rows[0][0]?.value, 7)
+    // Bars of the past do not ring.
+    assert.deepEqual(alerts, [])
+    stop()
+    const plain = engine.compile('//@version=5\nindicator("UNIT_PLAIN")\nplot(close)')
+    assert.equal(plain.kind, 'indicator')
+    assert.equal(engine.getReport(new (IndicatorImp.extend(plain))()), null)
   })
 
   it('still runs the JavaScript dialect', () => {

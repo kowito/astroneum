@@ -15,6 +15,8 @@ export interface ScriptSettingModalProps {
   inputs: PineInput[]
   /** In the order of `inputs`. */
   values: ScriptInputValue[]
+  /** The inputs as they are with other values, when one can turn off another. */
+  describe?: (values: ScriptInputValue[]) => PineInput[]
   onClose: () => void
   onConfirm: (values: ScriptInputValue[]) => void
 }
@@ -30,8 +32,21 @@ function toValue (input: PineInput, entered: ScriptInputValue): ScriptInputValue
 
 const MINUTE = 60_000
 
+/** Neighbouring inputs with the same `inline` text share a line. */
+function linesOf (inputs: PineInput[]): number[][] {
+  const lines: number[][] = []
+  inputs.forEach((input, i) => {
+    const before = inputs[i - 1] as PineInput | undefined
+    if (input.inline !== undefined && before?.inline === input.inline && before.group === input.group) lines[lines.length - 1].push(i)
+    else lines.push([i])
+  })
+  return lines
+}
+
 const ScriptSettingModal: Component<ScriptSettingModalProps> = props => {
   const [values, setValues] = useState<ScriptInputValue[]>(() => props.inputs.map((input, i) => props.values[i] ?? input.defval))
+
+  const described = props.describe?.(props.inputs.map((input, i) => toValue(input, values[i]))) ?? props.inputs
 
   const field = (input: PineInput, value: ScriptInputValue, change: (value: ScriptInputValue) => void): React.ReactNode => {
     const options = input.type === 'source' ? SOURCES : input.options
@@ -101,17 +116,24 @@ const ScriptSettingModal: Component<ScriptSettingModalProps> = props => {
       onClose={props.onClose}>
       <div className="astroneum-script-setting">
         {props.inputs.length === 0 && <p>{i18n('script_no_inputs', props.locale)}</p>}
-        {props.inputs.map((input, i) => (
-          <div key={i}>
-            {input.group !== undefined && input.group !== props.inputs[i - 1]?.group && (
-              <div className="script-setting-group">{input.group}</div>
-            )}
-            <div className="script-setting-row" title={input.tooltip}>
-              <span>{input.title}</span>
-              {field(input, values[i], value => { setValues(current => current.map((v, k) => k === i ? value : v)) })}
+        {linesOf(props.inputs).map(line => {
+          const { group } = props.inputs[line[0]]
+          return (
+            <div key={line[0]}>
+              {group !== undefined && group !== props.inputs[line[0] - 1]?.group && (
+                <div className="script-setting-group">{group}</div>
+              )}
+              <div className={line.length > 1 ? 'script-setting-line' : undefined}>
+                {line.map(i => (
+                  <div key={i} className="script-setting-row" title={props.inputs[i].tooltip} data-inactive={described[i]?.active === false ? true : undefined}>
+                    <span>{props.inputs[i].title}</span>
+                    {field(props.inputs[i], values[i], value => { setValues(current => current.map((v, k) => k === i ? value : v)) })}
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
-        ))}
+          )
+        })}
       </div>
     </Modal>
   )

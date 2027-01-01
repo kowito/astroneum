@@ -94,6 +94,10 @@ export interface IndicatorCalcContext {
   symbol: Nullable<SymbolInfo>
   period: Nullable<Period>
   requestBars?: DataLoader['requestBars']
+  /** First and last bar in view. */
+  visibleBars?: () => Nullable<{ from: number, to: number }>
+  /** Colors of the chart, as CSS gives them. */
+  colors?: () => { background: string, text: string }
 }
 
 export type IndicatorCalcCallback<D, C, E> = (dataList: CandleData[], indicator: Indicator<D, C, E>, context?: IndicatorCalcContext) => Promise<D[]> | D[]
@@ -214,6 +218,16 @@ export interface Indicator<D = unknown, C = unknown, E = unknown> {
    * Custom draw
    */
   draw: Nullable<IndicatorDrawCallback<D, C, E>>
+
+  /**
+   * Draw on the candles too, for an indicator in another pane
+   */
+  drawOnCandles: Nullable<IndicatorDrawCallback<D, C, E>>
+
+  /**
+   * Whether it has to be calculated again when other bars come into view
+   */
+  followsVisibleRange: boolean
 
   /**
    * Calculation result
@@ -355,6 +369,8 @@ export default class IndicatorImp<D = unknown, C = unknown, E = unknown> impleme
   regenerateFigures: Nullable<IndicatorRegenerateFiguresCallback<D, C>> = null
   createTooltipDataSource: Nullable<IndicatorCreateTooltipDataSourceCallback<D>> = null
   draw: Nullable<IndicatorDrawCallback<D, C, E>> = null
+  drawOnCandles: Nullable<IndicatorDrawCallback<D, C, E>> = null
+  followsVisibleRange = false
 
   result: D[] = []
 

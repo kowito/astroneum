@@ -24,42 +24,69 @@ export class PineError extends Error {
 
 /** An object a script can change after creating it, so a live tick must be able to undo changes. */
 export interface Mutable {
+  /** Held by a `varip` variable: changes stay when a live tick is undone. */
+  keep?: boolean
   save (): unknown
   restore (saved: unknown): void
 }
 
 export class PineArray implements Mutable {
+  keep = false
   constructor (public a: Value[]) {}
+  /** The part of another array this is a view of: `array.slice` shares its elements. */
+  from: { array: PineArray, start: number } | null = null
   save (): unknown { return this.a.slice() }
-  restore (saved: unknown): void { this.a = saved as Value[] }
+  restore (saved: unknown): void { this.a = (saved as Value[]).slice() }
 }
 
 export class PineMap implements Mutable {
+  keep = false
   constructor (public m: Map<Value, Value>) {}
   save (): unknown { return new Map(this.m) }
-  restore (saved: unknown): void { this.m = saved as Map<Value, Value> }
+  restore (saved: unknown): void { this.m = new Map(saved as Map<Value, Value>) }
 }
 
 export class PineMatrix implements Mutable {
+  keep = false
   constructor (public rows: Value[][], public columns: number) {}
   save (): unknown { return { rows: this.rows.map(r => r.slice()), columns: this.columns } }
-  restore (saved: unknown): void { Object.assign(this, saved) }
+  restore (saved: unknown): void {
+    const { rows, columns } = saved as PineMatrix
+    this.rows = rows.map(r => r.slice())
+    this.columns = columns
+  }
 }
 
 /** An instance of a user-defined type, or a chart.point. */
 export class PineObject implements Mutable {
-  constructor (readonly type: string, public f: Record<string, Value>) {}
+  keep = false
+  constructor (readonly type: string, public f: Record<string, Value>, readonly varips: readonly string[] = []) {}
+  copy (): PineObject { return new PineObject(this.type, { ...this.f }, this.varips) }
   save (): unknown { return { ...this.f } }
-  restore (saved: unknown): void { this.f = saved as Record<string, Value> }
+  restore (saved: unknown): void {
+    const now = this.f
+    this.f = { ...saved as Record<string, Value> }
+    for (const name of this.varips) this.f[name] = now[name]
+  }
+}
+
+/** A field of an enum. Each exists once, so fields can be compared and used as map keys. */
+export class EnumValue {
+  constructor (readonly type: string, readonly name: string, readonly title: string) {}
 }
 
 export type DrawingKind = 'line' | 'label' | 'box' | 'table' | 'linefill' | 'polyline'
 
 export class Drawing implements Mutable {
+  keep = false
   deleted = false
   constructor (readonly kind: DrawingKind, public p: Record<string, Value>) {}
   save (): unknown { return { p: { ...this.p }, deleted: this.deleted } }
-  restore (saved: unknown): void { Object.assign(this, saved) }
+  restore (saved: unknown): void {
+    const { p, deleted } = saved as Drawing
+    this.p = { ...p }
+    this.deleted = deleted
+  }
 }
 
 /** Reference to a plot or hline, which `fill` takes. */
@@ -73,8 +100,12 @@ export function namespaceOf (v: Value): string | null {
   if (v instanceof PineMap) return 'map'
   if (v instanceof PineMatrix) return 'matrix'
   if (v instanceof Drawing) return v.kind
+  if (v instanceof PineObject && NATIVE_TYPES.has(v.type)) return v.type
   return null
 }
+
+/** Built-in types whose values are PineObjects with methods of their own. */
+const NATIVE_TYPES = new Set(['chart.point', 'footprint', 'volume_row', 'tile.table', 'tile.chart', 'tile.chart.plot'])
 
 /** Does `v` fit a declared parameter type? Used to pick between methods of the same name. */
 export function fitsType (v: Value, type: string | null): boolean {
@@ -94,7 +125,7 @@ export function fitsType (v: Value, type: string | null): boolean {
     case 'color': return isColor(v)
   }
   if (v instanceof Drawing) return v.kind === type
-  return v instanceof PineObject && v.type === type
+  return (v instanceof PineObject || v instanceof EnumValue) && v.type === type
 }
 
 export function isColor (v: Value): boolean {

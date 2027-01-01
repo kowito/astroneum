@@ -17,7 +17,7 @@ export interface ScriptEditorModalProps {
   onClose: () => void
 }
 
-const PLACEHOLDER = `//@version=5
+const PLACEHOLDER = `//@version=6
 indicator("My EMA Cross", overlay=true)
 
 fastLength = input.int(9, "Fast", minval=1)
@@ -45,7 +45,11 @@ line.new  label.new  box.new  table.new  polyline.new  linefill.new
 ta.*  math.*  str.*  color.*  array.*  map.*  matrix.*  timeframe.*  syminfo.*
 request.security(symbol, timeframe, expression)
 
-// Not supported: strategy(), libraries, other versions of Pine Script`
+strategy(title, overlay, initial_capital, default_qty_type, default_qty_value, …)
+strategy.entry(id, strategy.long, qty)  strategy.exit(id, from_entry, profit, loss, …)  strategy.close(id)
+
+// Every version from v1 to v6 works. For import, the page has to provide the library:
+// ScriptEngine.getInstance().addLibrary('user/library/1', source)`
 
 const ScriptEditorModal: Component<ScriptEditorModalProps> = props => {
   const [source, setSource] = useState(props.source ?? PLACEHOLDER)
@@ -118,7 +122,7 @@ const ScriptEditorModal: Component<ScriptEditorModalProps> = props => {
 
         <details className="script-editor-api-ref">
           <summary>{i18n('script_api_ref', props.locale)}</summary>
-          <strong>Pine Script v5</strong>
+          <strong>Pine Script</strong>
           <pre className="script-api-code">{PINE_REFERENCE}</pre>
           <strong>JavaScript</strong>
           <pre className="script-api-code">{`study(name, { overlay?, precision? })

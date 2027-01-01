@@ -67,7 +67,7 @@ const offsets = new Map<string, number>()
 
 /** Milliseconds to add to UTC to get local time in `tz` at `t`. */
 function offsetAt (t: number, tz: string): number {
-  if (/^(Etc\/)?(UTC|GMT)$/.test(tz)) return 0
+  if (/^(Etc\/)?(UTC|GMT)[+-]?0?$/.test(tz)) return 0
   const fixed = /^(?:UTC|GMT)([+-])(\d{1,2})(?::?(\d{2}))?$/.exec(tz)
   if (fixed !== null) return (fixed[1] === '-' ? -1 : 1) * (Number(fixed[2]) * 60 + Number(fixed[3] ?? 0)) * MINUTE
   // Offsets only ever change on a quarter of an hour.

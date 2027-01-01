@@ -1,5 +1,6 @@
 import type { IndicatorDrawParams } from '@/engine/component/Indicator'
-import { withTransparency } from './builtins/core'
+import { channel, fromCss, withTransparency } from './builtins/core'
+import type { StrategyFill } from './broker'
 import { cellAt, type Cell } from './builtins/drawing'
 import { DEFAULT_COLOR, offsetOf, shows, type PineOutput } from './index'
 import { lastAtOrBefore, type PlotOutput } from './runtime'
@@ -21,23 +22,33 @@ interface View {
   high: (index: number) => number
   low: (index: number) => number
   indexAt: (time: number) => number
+  /** Places that show a text when pointed at. */
+  hints: Hint[]
 }
+
+export interface Hint { x: number, y: number, width: number, height: number, text: string }
+
+/** Part of the chart that is drawn: the pane of the script itself, or the candles for a script in another pane. */
+export type Place = 'own' | 'candles'
 
 const SANS = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
 const MONO = 'Menlo, Consolas, monospace'
-const TEXT_SIZES: Record<string, number> = { 'size.auto': 12, 'size.tiny': 9, 'size.small': 11, 'size.normal': 13, 'size.large': 18, 'size.huge': 26 }
-const SHAPE_SIZES: Record<string, number> = { 'size.auto': 10, 'size.tiny': 7, 'size.small': 10, 'size.normal': 15, 'size.large': 24, 'size.huge': 36 }
+const TEXT_SIZES: Record<string, number> = { auto: 12, tiny: 9, small: 11, normal: 13, large: 18, huge: 26 }
+const SHAPE_SIZES: Record<string, number> = { auto: 10, tiny: 7, small: 10, normal: 15, large: 24, huge: 36 }
 
 const sizeOf = (sizes: Record<string, number>, v: Value, fallback: string): number => typeof v === 'number' && v > 0 ? v : sizes[v as string] ?? sizes[fallback]
 const textOf = (v: Value): string => isNa(v) ? '' : String(v)
+/** `formatting` is the sum of `text.format_bold` (1) and `text.format_italic` (2). */
+const fontOf = (size: number, family: Value = null, formatting: Value = 0): string =>
+  `${(formatting & 2) !== 0 ? 'italic ' : ''}${(formatting & 1) !== 0 ? 'bold ' : ''}${size}px ${family === 'font.family_monospace' ? MONO : SANS}`
 /** Is there something to paint with this color? */
 const visible = (color: Value): color is string => typeof color === 'string' && (color.length === 7 || !color.endsWith('00'))
 const isSet = (v: Value): boolean => v === true || (typeof v === 'number' && v !== 0 && !isNa(v))
 
 /** Draw everything a script put on the chart. */
-export function drawPine ({ ctx, chart, bounding, xAxis, yAxis }: IndicatorDrawParams<unknown, unknown, unknown>, output: PineOutput): void {
+export function drawPine ({ ctx, chart, bounding, xAxis, yAxis }: IndicatorDrawParams<unknown, unknown, unknown>, output: PineOutput, place: Place): void {
   if (output.error !== null) {
-    drawError(ctx, bounding.height, output.error)
+    if (place === 'own') drawError(ctx, bounding.height, output.error)
     return
   }
   const data = chart.getDataList()
@@ -63,34 +74,41 @@ export function drawPine ({ ctx, chart, bounding, xAxis, yAxis }: IndicatorDrawP
       const step = times.length > 1 ? times[times.length - 1] - times[times.length - 2] : 1
       if (i < 0) return (t - times[0]) / step
       return i === times.length - 1 ? i + (t - times[i]) / step : i
-    }
+    },
+    hints: output.hints[place] = []
   }
 
-  const plots = output.plots.filter(p => p !== undefined && shows(p, 1))
-  const each = (kind: PlotOutput['kind'], draw: (p: PlotOutput) => void): void => {
-    for (const p of plots) if (p.kind === kind) draw(p)
-  }
+  // A script in a pane of its own can still put things on the candles.
+  const onCandles = output.overlay || place === 'candles'
+  const belongs = (forced: Value): boolean => output.overlay || (forced === true) === (place === 'candles')
+  const plots = output.plots.filter(p => p !== undefined && shows(p, 1) &&
+    (p.kind === 'barcolor' ? onCandles : belongs(isForced(p, output.plots))))
   ctx.lineJoin = 'round'
-  each('bgcolor', p => { drawBackground(view, p) })
-  each('fill', p => { drawFill(view, p, output.plots) })
-  if (output.overlay) each('barcolor', p => { drawBarColor(view, p, data) })
-  each('hline', p => { drawLevel(view, p) })
-  each('plotcandle', p => { drawCandles(view, p) })
-  each('plotbar', p => { drawCandles(view, p) })
-  each('plot', p => { drawPlot(view, p) })
-  each('plotshape', p => { drawMarks(view, p) })
-  each('plotchar', p => { drawMarks(view, p) })
-  each('plotarrow', p => { drawArrows(view, p) })
+  // `explicit_plot_zorder` draws in the order of the script; otherwise that only decides within a kind.
+  for (const layer of output.info.ordered === true ? ORDERED_LAYERS : LAYERS) {
+    for (const p of plots) if (layer.includes(p.kind)) DRAW_PLOT[p.kind](view, p, output.plots, data)
+  }
 
-  const drawings = output.drawings().filter(d => !d.deleted)
+  const drawings = output.drawings().filter(d => !d.deleted && belongs(d.kind === 'linefill' ? (d.p.line1 as Drawing).p.force_overlay : d.p.force_overlay))
   for (const kind of ['box', 'linefill', 'polyline', 'line', 'label', 'table'] as const) {
     for (const d of drawings) if (d.kind === kind) DRAW[kind](view, d.p, d)
   }
+  const fills = output.strategy?.broker?.fills
+  if (onCandles && fills !== undefined) drawTrades(view, fills, outlineFor(chart.getStyles().yAxis.tickText.color))
 }
+
+/** Does the plot go on the candles, whatever the pane of the script? A fill goes where its plots are. */
+export function isForced (p: PlotOutput, plots: PlotOutput[]): boolean {
+  const of: Value = p.kind === 'fill' ? p.opts.plot1 : undefined
+  return (of instanceof PlotRef ? plots[of.index].opts : p.opts).force_overlay === true
+}
+
+const LAYERS: Array<Array<PlotOutput['kind']>> = [['bgcolor'], ['fill'], ['barcolor'], ['hline'], ['plotcandle'], ['plotbar'], ['plot'], ['plotshape'], ['plotchar'], ['plotarrow']]
+const ORDERED_LAYERS: typeof LAYERS = [['bgcolor'], ['barcolor'], ['fill', 'hline', 'plotcandle', 'plotbar', 'plot', 'plotshape', 'plotchar', 'plotarrow']]
 
 function drawError (ctx: CanvasRenderingContext2D, height: number, error: PineError): void {
   const text = `Pine Script, line ${error.line}: ${error.message}`
-  ctx.font = `12px ${SANS}`
+  ctx.font = fontOf(12)
   ctx.textBaseline = 'middle'
   ctx.textAlign = 'left'
   ctx.fillStyle = 'rgba(239, 83, 80, 0.15)'
@@ -114,6 +132,8 @@ function barsOf (view: View, p: PlotOutput): { from: number, to: number, offset:
   const offset = offsetOf(p)
   return { from: Math.max(0, startOf(view, p) - Math.max(0, offset), view.from - offset), to: Math.min(view.n, view.to - offset), offset }
 }
+
+type DrawPlot = (view: View, p: PlotOutput, plots: PlotOutput[], data: Array<{ open: number, high: number, low: number, close: number }>) => void
 
 function drawBackground (view: View, p: PlotOutput): void {
   const { ctx } = view
@@ -156,7 +176,7 @@ function stroke (ctx: CanvasRenderingContext2D, color: string, width: number, st
 
 function drawPlot (view: View, p: PlotOutput): void {
   const { ctx } = view
-  const { linewidth = 1, style = 'plot.style_line', histbase = 0, trackprice, join } = p.opts
+  const { linewidth = 1, style = 'plot.style_line', histbase = 0, trackprice, join, linestyle = '' } = p.opts
   const values: number[] = p.series.series
   const colors = p.series.color
   const colorAt = (i: number): Value => colors === undefined ? DEFAULT_COLOR : colors[i]
@@ -177,7 +197,7 @@ function drawPlot (view: View, p: PlotOutput): void {
       break
     }
     case 'plot.style_circles': case 'plot.style_cross': {
-      if (join === true) strokeSeries(view, values, colorAt, from, to, offset, 1, false, false)
+      if (join === true) strokeSeries(view, values, colorAt, from, to, offset, 1, false, false, '')
       for (let i = from; i < to; i++) {
         const color = colorAt(i)
         if (isNa(values[i]) || !visible(color)) continue
@@ -199,11 +219,11 @@ function drawPlot (view: View, p: PlotOutput): void {
         ctx.lineTo(view.x(b + offset), base)
         ctx.fill()
       })
-      strokeSeries(view, values, colorAt, from, to, offset, width, style === 'plot.style_areabr', false)
+      strokeSeries(view, values, colorAt, from, to, offset, width, style === 'plot.style_areabr', false, linestyle)
       break
     }
     default:
-      strokeSeries(view, values, colorAt, from, to, offset, width, style.endsWith('br'), style.startsWith('plot.style_stepline'))
+      strokeSeries(view, values, colorAt, from, to, offset, width, style.endsWith('br'), style.startsWith('plot.style_stepline'), linestyle)
       if (style === 'plot.style_stepline_diamond') {
         for (let i = Math.max(1, from); i < to; i++) {
           const color = colorAt(i)
@@ -249,12 +269,11 @@ function eachSegment (values: number[], from: number, to: number, breaks: boolea
   }
 }
 
-function strokeSeries (view: View, values: number[], colorAt: (i: number) => Value, from: number, to: number, offset: number, width: number, breaks: boolean, steps: boolean): void {
+function strokeSeries (view: View, values: number[], colorAt: (i: number) => Value, from: number, to: number, offset: number, width: number, breaks: boolean, steps: boolean, linestyle: string): void {
   const { ctx } = view
   let current: Value = null
   const flush = (): void => { if (current !== null) ctx.stroke() }
-  ctx.lineWidth = width
-  ctx.setLineDash([])
+  stroke(ctx, DEFAULT_COLOR, width, linestyle)
   eachSegment(values, from, to, breaks, (a, b) => {
     const color = colorAt(b)
     const x0 = view.x(a + offset)
@@ -277,6 +296,7 @@ function strokeSeries (view: View, values: number[], colorAt: (i: number) => Val
     ctx.lineTo(x1, y1)
   })
   flush()
+  ctx.setLineDash([])
 }
 
 function drawFill (view: View, p: PlotOutput, plots: PlotOutput[]): void {
@@ -389,7 +409,7 @@ function candle (view: View, index: number, open: number, high: number, low: num
   }
 }
 
-function drawBarColor (view: View, p: PlotOutput, data: Array<{ open: number, high: number, low: number, close: number }>): void {
+const drawBarColor: DrawPlot = (view, p, _, data) => {
   const { from, to, offset } = barsOf(view, p)
   for (let i = from; i < to; i++) {
     const bar = data[i + offset] as typeof data[number] | undefined
@@ -409,7 +429,7 @@ function drawMarks (view: View, p: PlotOutput): void {
   const { from, to, offset } = barsOf(view, p)
   const values = p.series.series
   const shape = (style as string).slice('shape.'.length)
-  const r = sizeOf(SHAPE_SIZES, size, 'size.auto')
+  const r = sizeOf(SHAPE_SIZES, size, 'auto')
   const lines = textOf(text).split('\n').filter(l => l !== '')
   const inLabel = !isChar && shape.startsWith('label')
   for (let i = from; i < to; i++) {
@@ -431,12 +451,12 @@ function drawMarks (view: View, p: PlotOutput): void {
     if (isNa(y)) continue
     const textColor: Value = p.series.textcolor?.[i] ?? (inLabel ? '#FFFFFFFF' : color)
     if (inLabel) {
-      if (visible(color)) bubble(view, x, up ? y + r / 2 : y - r / 2, shape === 'labeldown' ? 'down' : 'up', lines, color, textColor, Math.max(9, r * 0.9), SANS, 'center')
+      if (visible(color)) bubble(view, x, up ? y + r / 2 : y - r / 2, shape === 'labeldown' ? 'down' : 'up', lines, color, textColor, Math.max(9, r * 0.9), fontOf(Math.max(9, r * 0.9)), 'center')
       continue
     }
     if (visible(color)) {
       if (isChar) {
-        ctx.font = `${r + 4}px ${SANS}`
+        ctx.font = fontOf(r + 4)
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
         ctx.fillStyle = color
@@ -448,7 +468,7 @@ function drawMarks (view: View, p: PlotOutput): void {
     if (lines.length > 0 && visible(textColor)) {
       const line = 12
       const y0 = up ? y - r / 2 - 3 - line * (lines.length - 0.5) : y + r / 2 + 3 + line / 2
-      writeLines(ctx, lines, x, y0, line, 10, SANS, textColor, 'center')
+      writeLines(ctx, lines, x, y0, line, fontOf(10), textColor, 'center')
     }
   }
 }
@@ -524,10 +544,16 @@ function drawShape (ctx: CanvasRenderingContext2D, shape: string, x: number, y: 
   }
 }
 
-function writeLines (ctx: CanvasRenderingContext2D, lines: string[], x: number, y: number, lineHeight: number, size: number, family: string, color: string, align: CanvasTextAlign): void {
-  ctx.font = `${size}px ${family}`
+function writeLines (ctx: CanvasRenderingContext2D, lines: string[], x: number, y: number, lineHeight: number, font: string, color: string, align: CanvasTextAlign, outline?: string): void {
+  ctx.font = font
   ctx.textAlign = align
   ctx.textBaseline = 'middle'
+  if (outline !== undefined) {
+    ctx.strokeStyle = outline
+    ctx.lineWidth = 3
+    ctx.setLineDash([])
+    lines.forEach((line, i) => { ctx.strokeText(line, x, y + i * lineHeight) })
+  }
   ctx.fillStyle = color
   lines.forEach((line, i) => { ctx.fillText(line, x, y + i * lineHeight) })
 }
@@ -536,16 +562,15 @@ function writeLines (ctx: CanvasRenderingContext2D, lines: string[], x: number, 
 // Drawings
 // ---------------------------------------------------------------------------
 
-const familyOf = (v: Value): string => v === 'font.family_monospace' ? MONO : SANS
 const alignOf = (v: Value): 'left' | 'center' | 'right' => v === 'text.align_left' ? 'left' : v === 'text.align_right' ? 'right' : 'center'
 
 type Pointer = 'up' | 'down' | 'left' | 'right' | 'none' | 'upper_left' | 'upper_right' | 'lower_left' | 'lower_right'
 
-/** A text bubble whose pointer touches (x, y). `up` means the pointer points up, so the bubble is below. */
-function bubble (view: View, x: number, y: number, pointer: Pointer, lines: string[], color: string, textColor: Value, size: number, family: string, align: 'left' | 'center' | 'right'): void {
+/** A text bubble whose pointer touches (x, y). `up` means the pointer points up, so the bubble is below. Gives the place it takes up. */
+function bubble (view: View, x: number, y: number, pointer: Pointer, lines: string[], color: string, textColor: Value, size: number, font: string, align: 'left' | 'center' | 'right'): Omit<Hint, 'text'> | null {
   const { ctx } = view
   const line = size * 1.3
-  ctx.font = `${size}px ${family}`
+  ctx.font = font
   const textWidth = Math.max(0, ...lines.map(l => ctx.measureText(l).width))
   const w = Math.max(size, textWidth + size)
   const h = Math.max(size * 0.8, lines.length * line + size * 0.5)
@@ -560,7 +585,7 @@ function bubble (view: View, x: number, y: number, pointer: Pointer, lines: stri
   if (pointer.startsWith('upper')) top = y + tip
   if (pointer.endsWith('_left')) left = x
   if (pointer.endsWith('_right')) left = x - w
-  if (left > view.width || left + w < 0 || top > view.height || top + h < 0) return
+  if (left > view.width || left + w < 0 || top > view.height || top + h < 0) return null
   ctx.fillStyle = color
   ctx.beginPath()
   ctx.roundRect(left, top, w, h, 3)
@@ -582,8 +607,9 @@ function bubble (view: View, x: number, y: number, pointer: Pointer, lines: stri
   }
   if (visible(textColor)) {
     const tx = align === 'left' ? left + size / 2 : align === 'right' ? left + w - size / 2 : left + w / 2
-    writeLines(ctx, lines, tx, top + h / 2 - (lines.length - 1) * line / 2, line, size, family, textColor, align)
+    writeLines(ctx, lines, tx, top + h / 2 - (lines.length - 1) * line / 2, line, font, textColor, align)
   }
+  return { x: left, y: top, width: w, height: h }
 }
 
 const position = (view: View, x: Value, xloc: Value): number => view.x(xloc === 'xloc.bar_time' ? view.indexAt(x) : x)
@@ -597,21 +623,25 @@ function drawLabel (view: View, p: Record<string, Value>): void {
   const y = above ? view.y(view.high(index)) - 4 : p.yloc === 'yloc.belowbar' ? view.y(view.low(index)) + 4 : view.y(p.y)
   if (isNa(y)) return
   const style = (isNa(p.style) ? 'label.style_label_down' : p.style as string).slice('label.style_'.length)
-  const size = sizeOf(TEXT_SIZES, p.size, 'size.normal')
-  const family = familyOf(p.text_font_family)
+  const size = sizeOf(TEXT_SIZES, p.size, 'normal')
+  const font = fontOf(size, p.text_font_family, p.text_formatting)
   const align = alignOf(p.textalign)
+  const hint = (area: Omit<Hint, 'text'> | null): void => {
+    const tip = textOf(p.tooltip)
+    if (tip !== '' && area !== null) view.hints.push({ ...area, text: tip })
+  }
   const text = textOf(p.text)
   const lines = text === '' ? [] : text.split('\n')
   if (style.startsWith('label_')) {
     const side = style.slice('label_'.length)
     if (visible(p.color)) {
-      bubble(view, x, y, side === 'center' ? 'none' : side as Pointer, lines, p.color, p.textcolor, size, family, align)
+      hint(bubble(view, x, y, side === 'center' ? 'none' : side as Pointer, lines, p.color, p.textcolor, size, font, align))
       return
     }
   }
   const line = size * 1.3
   if (style === 'text_outline' && visible(p.color)) {
-    ctx.font = `${size}px ${family}`
+    ctx.font = font
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.strokeStyle = p.color
@@ -620,7 +650,7 @@ function drawLabel (view: View, p: Record<string, Value>): void {
     lines.forEach((l, i) => { ctx.strokeText(l, x, y + (i - (lines.length - 1) / 2) * line) })
   }
   const shape = style !== 'none' && style !== 'text_outline' && !style.startsWith('label_')
-  const r = sizeOf(SHAPE_SIZES, p.size, 'size.normal')
+  const r = sizeOf(SHAPE_SIZES, p.size, 'normal')
   if (shape && visible(p.color)) drawShape(ctx, style, x, y, r, p.color)
   if (lines.length > 0 && visible(p.textcolor)) {
     const below = p.yloc === 'yloc.belowbar'
@@ -629,8 +659,11 @@ function drawLabel (view: View, p: Record<string, Value>): void {
     let y0 = y - block / 2
     if (shape || style === 'label_down') y0 = y - r / 2 - line / 2 - block
     if ((shape && below) || style === 'label_up') y0 = y + r / 2 + line / 2
-    writeLines(ctx, lines, x, y0, line, size, family, p.textcolor, 'center')
+    writeLines(ctx, lines, x, y0, line, font, p.textcolor, 'center')
   }
+  ctx.font = font
+  const width = Math.max(r, ...lines.map(l => ctx.measureText(l).width))
+  hint({ x: x - width / 2, y: y - r / 2 - (shape ? 0 : lines.length * line / 2), width, height: r + (shape ? 0 : lines.length * line) })
 }
 
 /** Ends of a line on screen, after `extend`. */
@@ -756,11 +789,10 @@ function drawBox (view: View, p: Record<string, Value>): void {
   }
   const text = textOf(p.text)
   if (text !== '' && visible(p.text_color)) {
-    const auto = isNa(p.text_size) || p.text_size === 'size.auto'
-    const family = familyOf(p.text_font_family)
+    const auto = isNa(p.text_size) || p.text_size === 'auto'
     let lines = text.split('\n')
-    let size = sizeOf(TEXT_SIZES, p.text_size, 'size.normal')
-    ctx.font = `${size}px ${family}`
+    let size = sizeOf(TEXT_SIZES, p.text_size, 'normal')
+    ctx.font = fontOf(size, p.text_font_family, p.text_formatting)
     const room = Math.max(1, x1 - x0 - 8)
     if (p.text_wrap === 'text.wrap_auto') lines = wrap(ctx, lines, room)
     if (auto) {
@@ -774,7 +806,7 @@ function drawBox (view: View, p: Record<string, Value>): void {
     const block = (lines.length - 1) * line
     const x = align === 'left' ? x0 + 4 : align === 'right' ? x1 - 4 : (x0 + x1) / 2
     const y = p.text_valign === 'text.align_top' ? y0 + 2 + line / 2 : p.text_valign === 'text.align_bottom' ? y1 - 2 - line / 2 - block : (y0 + y1 - block) / 2
-    writeLines(ctx, lines, x, y, line, size, family, p.text_color, align)
+    writeLines(ctx, lines, x, y, line, fontOf(size, p.text_font_family, p.text_formatting), p.text_color, align)
   }
 }
 
@@ -804,9 +836,10 @@ function drawTable (view: View, p: Record<string, Value>, table: Drawing): void 
   const heights = new Array<number>(rows).fill(0)
   const merged = p.merged as Array<[number, number, number, number]>
   const spanOf = (c: number, r: number): [number, number, number, number] | undefined => merged.find(m => c >= m[0] && c <= m[2] && r >= m[1] && r <= m[3])
-  const fontOf = (cell: Cell): { size: number, family: string, lines: string[] } => ({
-    size: sizeOf(TEXT_SIZES, cell.text_size, 'size.normal'), family: familyOf(cell.text_font_family), lines: textOf(cell.text).split('\n')
-  })
+  const textIn = (cell: Cell): { size: number, font: string, lines: string[] } => {
+    const size = sizeOf(TEXT_SIZES, cell.text_size, 'normal')
+    return { size, font: fontOf(size, cell.text_font_family, cell.text_formatting), lines: textOf(cell.text).split('\n') }
+  }
   const grow = (list: number[], from: number, to: number, size: number): void => {
     const missing = size - sum(list, from, to)
     for (let i = from; i < to && missing > 0; i++) list[i] += missing / (to - from)
@@ -817,8 +850,8 @@ function drawTable (view: View, p: Record<string, Value>, table: Drawing): void 
       const cell = cellAt(table, c, r)
       const span = spanOf(c, r)
       if (cell === undefined || (span !== undefined && (span[0] !== c || span[1] !== r))) continue
-      const { size, family, lines } = fontOf(cell)
-      ctx.font = `${size}px ${family}`
+      const { size, font, lines } = textIn(cell)
+      ctx.font = font
       const w = cell.width > 0 ? cell.width / 100 * view.width : Math.max(...lines.map(l => ctx.measureText(l).width)) + 10
       const h = cell.height > 0 ? cell.height / 100 * view.height : lines.length * size * 1.3 + 4
       if (span !== undefined) {
@@ -838,7 +871,7 @@ function drawTable (view: View, p: Record<string, Value>, table: Drawing): void 
   const width = sum(widths, 0, columns)
   const height = sum(heights, 0, rows)
   if (width === 0 || height === 0) return
-  const [vertical, horizontal] = (p.position as string).slice('position.'.length).split('_')
+  const [vertical, horizontal] = (p.position as string).split('_')
   const margin = 4 + frame
   const x0 = Math.round(horizontal === 'left' ? margin : horizontal === 'right' ? view.width - width - margin : (view.width - width) / 2)
   const y0 = Math.round(vertical === 'top' ? margin : vertical === 'bottom' ? view.height - height - margin : (view.height - height) / 2)
@@ -864,13 +897,14 @@ function drawTable (view: View, p: Record<string, Value>, table: Drawing): void 
         ctx.strokeRect(x, y, w, h)
       }
       if (cell !== undefined && visible(cell.text_color)) {
-        const { size, family, lines } = fontOf(cell)
+        const { size, font, lines } = textIn(cell)
         const line = size * 1.3
         const align = alignOf(cell.text_halign)
         const block = (lines.length - 1) * line
         const ty = cell.text_valign === 'text.align_top' ? y + 2 + line / 2 : cell.text_valign === 'text.align_bottom' ? y + h - 2 - line / 2 - block : y + (h - block) / 2
-        writeLines(ctx, lines, align === 'left' ? x + 5 : align === 'right' ? x + w - 5 : x + w / 2, ty, line, size, family, cell.text_color, align)
+        writeLines(ctx, lines, align === 'left' ? x + 5 : align === 'right' ? x + w - 5 : x + w / 2, ty, line, font, cell.text_color, align)
       }
+      if (cell !== undefined && textOf(cell.tooltip) !== '') view.hints.push({ x, y, width: w, height: h, text: textOf(cell.tooltip) })
     }
   }
   if (frame > 0 && visible(p.frame_color)) {
@@ -880,3 +914,68 @@ function drawTable (view: View, p: Record<string, Value>, table: Drawing): void 
 }
 
 const DRAW = { box: drawBox, linefill: drawLineFill, polyline: drawPolyline, line: drawLine, label: drawLabel, table: drawTable }
+
+const DRAW_PLOT: Record<PlotOutput['kind'], DrawPlot> = {
+  bgcolor: drawBackground,
+  fill: drawFill,
+  barcolor: drawBarColor,
+  hline: drawLevel,
+  plotcandle: drawCandles,
+  plotbar: drawCandles,
+  plot: drawPlot,
+  plotshape: drawMarks,
+  plotchar: drawMarks,
+  plotarrow: drawArrows
+}
+
+// ---------------------------------------------------------------------------
+// Trades of a strategy
+// ---------------------------------------------------------------------------
+
+const BUY = '#2962FF'
+const SELL = '#F23645'
+
+/** A color like the background, going by the color of the text on it. */
+function outlineFor (textColor: string): string {
+  const color = fromCss(textColor, '#FFFFFFFF')
+  return channel(color, 0) * 0.3 + channel(color, 1) * 0.59 + channel(color, 2) * 0.11 > 127 ? '#131722' : '#FFFFFF'
+}
+
+/** An arrow for each filled order, with its name and size, and a tick at its price. */
+function drawTrades (view: View, fills: readonly StrategyFill[], outline: string): void {
+  const { ctx } = view
+  const lineHeight = 12
+  // Names would only cover each other when the bars are this close.
+  const named = view.space >= 6
+  let bar = -1
+  let above = 0
+  let below = 0
+  for (const { bar: i, side, qty, text, price } of fills) {
+    if (i < view.from) continue
+    if (i >= view.to) break
+    if (i !== bar) { bar = i; above = below = 0 }
+    const x = view.x(i)
+    const color = side > 0 ? BUY : SELL
+    const lines = named ? [...text.split('\n'), `${side > 0 ? '+' : '-'}${Number(qty.toPrecision(8))}`].filter(l => l !== '') : []
+    const size = Math.max(6, Math.min(11, view.space))
+    const height = size + 4 + lines.length * lineHeight
+    if (side > 0) {
+      const top = view.y(view.low(i)) + 5 + below
+      drawShape(ctx, 'arrowup', x, top + size / 2, size, color)
+      writeLines(ctx, lines, x, top + size + 3 + lineHeight / 2, lineHeight, fontOf(10), color, 'center', outline)
+      below += height + 2
+    } else {
+      const bottom = view.y(view.high(i)) - 5 - above
+      drawShape(ctx, 'arrowdown', x, bottom - size / 2, size, color)
+      writeLines(ctx, lines, x, bottom - size - 3 - lineHeight * (lines.length - 0.5), lineHeight, fontOf(10), color, 'center', outline)
+      above += height + 2
+    }
+    const half = view.candle / 2 + 3
+    const y = crisp(view.y(price), 1)
+    stroke(ctx, color, 1, '')
+    ctx.beginPath()
+    ctx.moveTo(x - half, y)
+    ctx.lineTo(x + half, y)
+    ctx.stroke()
+  }
+}
