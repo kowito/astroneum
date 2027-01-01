@@ -37,11 +37,17 @@ export class PositionVisualizer {
     const side = pos.side
     const entry = pos.entryPrice
 
-    // Entry price line
+    // The entry line carries the position, and the risk/reward while it is open.
+    const label = [`${side.toUpperCase()} ${pos.quantity}`]
+    if (pos.exitPrice === undefined && visual.stopPrice !== undefined && visual.targetPrice !== undefined) {
+      const reward = Math.abs(visual.targetPrice - entry)
+      const risk = Math.abs(entry - visual.stopPrice)
+      if (risk > 0) label.push(`R:R ${(reward / risk).toFixed(1)}`)
+    }
     this._createLine(
       entry,
-      'Entry',
-      'rgba(255, 255, 255, 0.6)',
+      label.join(' | '),
+      'rgba(118, 128, 143, 0.9)', // readable on the light and on the dark theme
       'solid'
     )
 
@@ -49,7 +55,7 @@ export class PositionVisualizer {
     if (visual.stopPrice !== undefined) {
       this._createLine(
         visual.stopPrice,
-        `Stop: ${visual.stopPrice}`,
+        'Stop',
         'rgba(247, 82, 95, 0.7)',
         'dashed'
       )
@@ -59,21 +65,9 @@ export class PositionVisualizer {
     if (visual.targetPrice !== undefined) {
       this._createLine(
         visual.targetPrice,
-        `Target: ${visual.targetPrice}`,
+        'Target',
         'rgba(34, 171, 148, 0.7)',
         'dashed'
-      )
-    }
-
-    // P&L label at current price (if position is open)
-    if (!pos.exitPrice && visual.stopPrice !== undefined && visual.targetPrice !== undefined) {
-      const reward = Math.abs(visual.targetPrice - entry)
-      const risk = Math.abs(entry - visual.stopPrice)
-      const rr = risk > 0 ? `R:R ${(reward / risk).toFixed(1)}` : ''
-      this._createLabel(
-        entry,
-        `${side.toUpperCase()} ${pos.quantity} @ ${entry} | ${rr}`,
-        'rgba(255, 255, 255, 0.8)'
       )
     }
 
@@ -97,6 +91,7 @@ export class PositionVisualizer {
     return this._active
   }
 
+  /** The price is drawn next to the label by the priceLine overlay. */
   private _createLine(
     price: number,
     label: string,
@@ -124,15 +119,6 @@ export class PositionVisualizer {
     } catch { /* chart may be disposed */ }
   }
 
-  private _createLabel(
-    price: number,
-    text: string,
-    color: string
-  ): void {
-    // Labels are rendered via extendData on priceLine overlays.
-    // The engine renders extendData as a text label near the line.
-    this._createLine(price, text, color, 'solid')
-  }
 }
 
 export default PositionVisualizer

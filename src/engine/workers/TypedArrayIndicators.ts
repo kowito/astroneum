@@ -84,36 +84,30 @@ function emaKernel (periods: number[]): Kernel {
   }
 }
 
-// relativeStrengthIndex.ts: rolling sums of gains (A) and losses (B) over p deltas,
-// delta[0] = 0. The template's A starts `undefined` until the first gain, which
-// makes the value NaN (key present) while B > 0; a zero B gives 0.
-// state per period: [A, A is set (0/1), B]
+// relativeStrengthIndex.ts: Wilder averages of gains (G) and losses (L). Changes
+// 1..p build the first average, later ones are smoothed in; change 0 is 0.
+// state per period: [G, L]
 function rsiKernel (periods: number[]): Kernel {
-  const delta = (close: CloseAt, i: number): number => close(i) - (i > 0 ? close(i - 1) : close(i))
   return {
     outputs: periods.length,
-    firstIndex: s => periods[s] - 1,
-    init: () => periods.flatMap(() => [0, 0, 0]),
+    firstIndex: s => periods[s],
+    init: () => periods.flatMap(() => [0, 0]),
     step: (state, close, i, out) => {
-      const d = delta(close, i)
+      const change = i > 0 ? close(i) - close(i - 1) : 0
+      const gain = Math.max(change, 0)
+      const loss = Math.max(-change, 0)
       for (let s = 0; s < periods.length; s++) {
         const p = periods[s]
-        const o = s * 3
-        if (d > 0) {
-          state[o] = (state[o + 1] === 1 ? state[o] : 0) + d
-          state[o + 1] = 1
+        const o = s * 2
+        if (i <= p) {
+          state[o] += gain / p
+          state[o + 1] += loss / p
         } else {
-          state[o + 2] = state[o + 2] + Math.abs(d)
+          state[o] = (state[o] * (p - 1) + gain) / p
+          state[o + 1] = (state[o + 1] * (p - 1) + loss) / p
         }
-        if (i >= p - 1) {
-          const a = state[o + 1] === 1 ? state[o] : NaN
-          out[s] = state[o + 2] !== 0 ? 100 - (100.0 / (1 + a / state[o + 2])) : 0
-          const startDelta = delta(close, i - (p - 1))
-          if (startDelta > 0) {
-            state[o] -= startDelta
-          } else {
-            state[o + 2] -= Math.abs(startDelta)
-          }
+        if (i >= p) {
+          out[s] = state[o + 1] === 0 ? 100 : 100 - 100 / (1 + state[o] / state[o + 1])
         }
       }
     }

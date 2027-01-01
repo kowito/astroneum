@@ -6,22 +6,24 @@ import { type FigureTemplate, DEVIATION } from '../../component/Figure'
 
 import type { CircleAttrs } from './circle'
 
+const FULL_TURN = Math.PI * 2
+
+function normalizeAngle (angle: number): number {
+  return ((angle % FULL_TURN) + FULL_TURN) % FULL_TURN
+}
+
 export function checkCoordinateOnArc (coordinate: Coordinate, attrs: ArcAttrs | ArcAttrs[]): boolean {
   let arcs: ArcAttrs[] = []
   arcs = arcs.concat(attrs)
   for (const arc of arcs) {
     if (Math.abs(getDistance(coordinate, arc) - arc.r) < DEVIATION) {
       const { r, startAngle, endAngle } = arc
-      const startCoordinateX = r * Math.cos(startAngle) + arc.x
-      const startCoordinateY = r * Math.sin(startAngle) + arc.y
-      const endCoordinateX = r * Math.cos(endAngle) + arc.x
-      const endCoordinateY = r * Math.sin(endAngle) + arc.y
-      if (
-        coordinate.x <= Math.max(startCoordinateX, endCoordinateX) + DEVIATION &&
-        coordinate.x >= Math.min(startCoordinateX, endCoordinateX) - DEVIATION &&
-        coordinate.y <= Math.max(startCoordinateY, endCoordinateY) + DEVIATION &&
-        coordinate.y >= Math.min(startCoordinateY, endCoordinateY) - DEVIATION
-      ) {
+      // Same rule as CanvasRenderingContext2D.arc: clockwise from start to end,
+      // and a full circle from one turn on.
+      const sweep = endAngle - startAngle >= FULL_TURN ? FULL_TURN : normalizeAngle(endAngle - startAngle)
+      const offset = normalizeAngle(Math.atan2(coordinate.y - arc.y, coordinate.x - arc.x) - startAngle)
+      const tolerance = DEVIATION / Math.max(r, 1)
+      if (offset <= sweep + tolerance || offset >= FULL_TURN - tolerance) {
         return true
       }
     }

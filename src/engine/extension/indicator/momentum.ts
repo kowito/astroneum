@@ -23,6 +23,7 @@ const momentum: IndicatorTemplate<Mtm, number> = {
     const result: Mtm[] = []
     dataList.forEach((candleData, i) => {
       const mtm: Mtm = {}
+      result.push(mtm) // first, as an average over one value reads this row
       if (i >= params[0]) {
         const close = candleData.close
         const agoClose = dataList[i - params[0]].close
@@ -33,7 +34,6 @@ const momentum: IndicatorTemplate<Mtm, number> = {
           mtmSum -= (result[i - (params[1] - 1)].mtm ?? 0)
         }
       }
-      result.push(mtm)
     })
     return result
   }

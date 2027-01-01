@@ -38,10 +38,9 @@ export function rafCoalesce<T>(fn: (value: T) => void): (value: T) => void {
     if (rafId !== null) return
     rafId = requestAnimationFrame(() => {
       rafId = null
-      if (pending !== null) {
-        fn(pending.value)
-        pending = null
-      }
+      const due = pending
+      pending = null // before fn: a value dispatched from inside it belongs to the next frame
+      if (due !== null) fn(due.value)
     })
   }
 }
@@ -61,12 +60,15 @@ export function rafCoalesce<T>(fn: (value: T) => void): (value: T) => void {
  *   high   = max across all ticks (price extreme)
  *   low    = min across all ticks (price extreme)
  *   close  = last tick's close  (current price)
- *   volume = sum of all volumes (accurate volume)
+ *   volume, turnover = sum of all ticks
  *
  * This is the correct coalescer for financial charting:
  * - Never loses high/low extremes (important for candle accuracy)
  * - Never loses volume (critical for volume indicators)
- * - Delivers one merged tick per rAF frame — O(1) render cost
+ * - Delivers one merged tick per bar and rAF frame — O(1) render cost
+ *
+ * Ticks are merged per bar: when a tick opens a new bar, the previous bar is
+ * delivered at once, so its final values are not folded into the new one.
  *
  * @example
  * const dispatch = rafMergeTick((merged) => chart.updateData(merged))
@@ -75,7 +77,13 @@ export function rafCoalesce<T>(fn: (value: T) => void): (value: T) => void {
 export function rafMergeTick(fn: (tick: CandleData) => void): (tick: CandleData) => void {
   let pending: CandleData | null = null
   let rafId: number | null = null
+  const flush = (): void => {
+    const due = pending
+    pending = null // before fn: a tick dispatched from inside it belongs to the next frame
+    if (due !== null) fn(due)
+  }
   return (tick: CandleData): void => {
+    if (pending !== null && pending.timestamp !== tick.timestamp) flush()
     if (pending === null) {
       // First tick in this frame — snapshot it directly
       pending = {
@@ -95,12 +103,11 @@ export function rafMergeTick(fn: (tick: CandleData) => void): (tick: CandleData)
       const newLow = pending.low > tick.low
         ? tick.low
         : pending.low
-      // Volume: merge by summing. The `+` operator desugars branded Volume to
-      // number; asVolume() re-brands at the egress boundary. This is the only
-      // place where Volume arithmetic is permitted outside the engine core.
-      const newVol = (pending.volume !== undefined && tick.volume !== undefined)
-        ? asVolume(pending.volume + tick.volume)
-        : (tick.volume ?? pending.volume)
+      // Volume and turnover: merge by summing. The `+` operator desugars branded
+      // Volume to number; asVolume() re-brands at the egress boundary. This is the
+      // only place where Volume arithmetic is permitted outside the engine core.
+      const sum = (a: number | undefined, b: number | undefined): number | undefined =>
+        (a !== undefined && b !== undefined) ? asVolume(a + b) : (b ?? a)
 
       pending = {
         timestamp: pending.timestamp, // keep bar open timestamp
@@ -108,17 +115,14 @@ export function rafMergeTick(fn: (tick: CandleData) => void): (tick: CandleData)
         high: newHigh,
         low: newLow,
         close: tick.close,        // use last close
-        volume: newVol,
-        turnover: tick.turnover      // use last turnover (VWAP)
+        volume: sum(pending.volume, tick.volume),
+        turnover: sum(pending.turnover, tick.turnover)
       }
     }
     if (rafId !== null) return
     rafId = requestAnimationFrame(() => {
       rafId = null
-      if (pending !== null) {
-        fn(pending)
-        pending = null
-      }
+      flush()
     })
   }
 }
@@ -134,6 +138,18 @@ export function deepSet(obj: object, path: string, value: unknown): void {
     current = current[key] as Record<string, unknown>
   }
   current[keys[keys.length - 1]] = value
+}
+
+/** Compares plain objects, arrays and primitives by content; anything else by identity. */
+export function deepEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
+  const prototype: unknown = Object.getPrototypeOf(a)
+  if (prototype !== Object.getPrototypeOf(b) || (prototype !== Object.prototype && prototype !== Array.prototype)) return false
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every(key =>
+    Object.prototype.hasOwnProperty.call(b, key) &&
+    deepEqual((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
 }
 
 export function deepClone<T>(obj: T): T {

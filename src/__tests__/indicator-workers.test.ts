@@ -59,8 +59,8 @@ function makeBars (n: number, seed = 1, closeOf?: (i: number, rnd: () => number)
   })
 }
 
-// Edge cases for RSI: no deltas at all (loss sum 0 → 0), only losses before the
-// first gain (gain sum unset → NaN), and repeated equal closes.
+// Edge cases for RSI: no changes at all, only losses before the first gain, and
+// repeated equal closes.
 const DATASETS: Array<[string, CandleData[]]> = [
   ['random walk', makeBars(400, 7)],
   ['flat', makeBars(60, 1, () => 50)],
@@ -247,6 +247,85 @@ describe('withWorkerOffload', () => {
     const expected = movingAverage.calc(b, indicator)
     assert.deepStrictEqual(second, expected)
     assert.deepStrictEqual(first, expected, 'the slow, older run resolves to the newest result')
+  })
+
+  const settle = async (ms = 20): Promise<void> => { await new Promise(resolve => setTimeout(resolve, ms)) }
+
+  it('keeps the right state when bars arrive during a full run', async () => {
+    for (const kind of Object.keys(TEMPLATES) as IndicatorKind[]) {
+      setIndicatorWorkerPoolFactory(fakePool(() => 5).factory)
+      configureIndicatorWorkers({ enabled: true, minBars: 50 })
+      const wrapped = withWorkerOffload(TEMPLATES[kind], kind)
+      const indicator = mockIndicator(TEMPLATES[kind], PARAM_SETS[kind][0])
+      const bars = makeBars(100, 3)
+      const first = wrapped.calc(bars, indicator)
+      await settle(1) // the worker has its copy of the data
+      bars.push(nextBar(bars, 980))
+      const second = wrapped.calc(bars, indicator)
+      await first
+      const expected = TEMPLATES[kind].calc(bars, indicator)
+      assert.deepStrictEqual(await second, expected, kind)
+      bars[bars.length - 1].close += 1
+      assert.deepStrictEqual(await wrapped.calc(bars, indicator), TEMPLATES[kind].calc(bars, indicator), `${kind} tick`)
+    }
+  })
+
+  it('ends on the newest params when they change twice during a run', async () => {
+    setIndicatorWorkerPoolFactory(fakePool(() => 5).factory)
+    configureIndicatorWorkers({ enabled: true, minBars: 50 })
+    const wrapped = withWorkerOffload(movingAverage, 'MA')
+    const indicator = mockIndicator(movingAverage, [5])
+    const bars = makeBars(100, 3)
+    const results = [wrapped.calc(bars, indicator)]
+    for (const period of [10, 30]) {
+      indicator.calcParams = [period]
+      results.push(wrapped.calc(bars, indicator))
+    }
+    await Promise.all(results)
+    assert.deepStrictEqual(await results[2], movingAverage.calc(bars, indicator))
+  })
+
+  it('writes MACD under its own keys whatever the figure order', () => {
+    const wrapped = withWorkerOffload(movingAverageConvergenceDivergence, 'MACD')
+    const indicator = mockIndicator(movingAverageConvergenceDivergence, [12, 26, 9])
+    indicator.figures = [...indicator.figures].reverse()
+    const bars = makeBars(100, 3)
+    assert.deepStrictEqual(wrapped.calc(bars, indicator), movingAverageConvergenceDivergence.calc(bars, indicator))
+  })
+
+  it('recomputes every row when the figure keys change', () => {
+    const wrapped = withWorkerOffload(movingAverage, 'MA')
+    const indicator = mockIndicator(movingAverage, [5])
+    const bars = makeBars(100, 3)
+    wrapped.calc(bars, indicator)
+    indicator.figures = [{ key: 'renamed', title: '', type: 'line' }]
+    assert.deepStrictEqual(wrapped.calc(bars, indicator), movingAverage.calc(bars, indicator))
+  })
+
+  it('keeps using workers after the options change during a run', async () => {
+    let reject: (reason: Error) => void = () => {}
+    const pools: number[] = []
+    setIndicatorWorkerPoolFactory(async size => {
+      pools.push(size)
+      const broken = pools.length === 1
+      return await Promise.resolve({
+        alive: true,
+        destroy: () => { reject(new Error('destroyed')) },
+        run: async (kind: IndicatorKind, params: number[], closes: Float64Array) => await new Promise((resolve, _reject) => {
+          if (broken) reject = _reject
+          else resolve(runKernel(createKernel(kind, params), i => closes[i], closes.length))
+        })
+      } as any)
+    })
+    configureIndicatorWorkers({ enabled: true, minBars: 50, maxWorkers: 1 })
+    const wrapped = withWorkerOffload(movingAverage, 'MA')
+    const indicator = mockIndicator(movingAverage, [5])
+    const pending = wrapped.calc(makeBars(100, 1), indicator)
+    await settle(1)
+    configureIndicatorWorkers({ enabled: true, minBars: 50, maxWorkers: 2 })
+    await pending
+    await wrapped.calc(makeBars(100, 2), indicator)
+    assert.deepEqual(pools, [1, 2])
   })
 
   it('falls back to the main thread when the worker fails, and stops using workers', async () => {

@@ -63,13 +63,16 @@ export function fibonacciLines (
   valueDif: number,
   baseValue: number,
   pricePrecision: number,
+  yAxis?: { convertToPixel: (value: number) => number } | null,
 ): { lines: LineAttrs[]; texts: TextAttrs[] } {
   const textX = coordEnd.x > coordStart.x ? coordStart.x : coordEnd.x
   const lines: LineAttrs[] = []
   const texts: TextAttrs[] = []
   percents.forEach(p => {
-    const y = coordEnd.y + yDif * p
-    const price = (baseValue + valueDif * p).toFixed(pricePrecision)
+    const value = baseValue + valueDif * p
+    // Asked from the axis: on a logarithmic one the levels are not evenly spread.
+    const y = yAxis?.convertToPixel(value) ?? coordEnd.y + yDif * p
+    const price = value.toFixed(pricePrecision)
     lines.push({ coordinates: [{ x: coordStart.x, y }, { x: coordEnd.x, y }] })
     texts.push({ x: textX, y, text: `${price} (${(p * 100).toFixed(1)}%)`, baseline: 'bottom' })
   })

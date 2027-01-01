@@ -1,5 +1,6 @@
 import { getPixelRatio } from './utils/canvas'
 import { WebGLCanvas } from './WebGLCanvas'
+import { setupBlending } from './candleShaders'
 
 // ---------------------------------------------------------------------------
 // SharedIndicatorGLCanvas — one WebGL2 context per indicator pane widget,
@@ -22,45 +23,73 @@ import { WebGLCanvas } from './WebGLCanvas'
 // saves the caller from having to repeat that across renderers.
 // ---------------------------------------------------------------------------
 
+/** The backdrop behind volume bars: position from the bottom and colour. */
+const VOLUME_BACKDROP_STOPS: ReadonlyArray<readonly [number, string]> = [
+  [0, 'rgba(46, 116, 255, 0.24)'],
+  [0.45, 'rgba(46, 116, 255, 0.08)'],
+  [1, 'rgba(46, 116, 255, 0)']
+]
+
+const VOLUME_BACKDROP_CSS = `linear-gradient(to top, ${VOLUME_BACKDROP_STOPS.map(([offset, color]) => `${color} ${offset * 100}%`).join(', ')})`
+
+export function drawVolumeBackdrop(ctx: CanvasRenderingContext2D, width: number, height: number): void {
+  const gradient = ctx.createLinearGradient(0, height, 0, 0)
+  VOLUME_BACKDROP_STOPS.forEach(([offset, color]) => { gradient.addColorStop(offset, color) })
+  ctx.save()
+  ctx.fillStyle = gradient
+  ctx.fillRect(0, 0, width, height)
+  ctx.restore()
+}
+
 export class SharedIndicatorGLCanvas {
   private readonly _canvas: HTMLCanvasElement
   private readonly _gl: WebGL2RenderingContext
+  private _volumeBackdrop = false
+
   // Incremented whenever the canvas dimensions change. Renderers that cache
   // _lastSizeVersion use this to detect stale draws after a resize.
   private _sizeVersion = 0
 
-  constructor(container: HTMLElement) {
+  /** @param onLost called when the browser takes the context away for good */
+  constructor(container: HTMLElement, private readonly _onLost: () => void) {
     const canvas = document.createElement('canvas')
     canvas.style.position = 'absolute'
     canvas.style.top = '0'
     canvas.style.left = '0'
     canvas.style.zIndex = '1'   // above the candle GL canvas (0), below the Canvas2D layers (2)
     canvas.style.pointerEvents = 'none'
-    container.appendChild(canvas)
     this._canvas = canvas
 
     const gl = canvas.getContext('webgl2', {
       antialias: false,
-      premultipliedAlpha: false,
-      preserveDrawingBuffer: false,
+      premultipliedAlpha: true,
+      preserveDrawingBuffer: true, // read back by getConvertPictureUrl
       powerPreference: 'high-performance',
       alpha: true
     })
-    if (gl === null) {
-      canvas.remove()
-      throw new Error('[SharedIndicatorGLCanvas] WebGL2 unavailable')
-    }
+    if (gl === null) throw new Error('[SharedIndicatorGLCanvas] WebGL2 unavailable')
     this._gl = gl
 
     // Global state — set once, shared by all renderers on this context.
-    gl.enable(gl.BLEND)
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+    setupBlending(gl)
     gl.disable(gl.DEPTH_TEST)     // 2D rendering only — no depth reads/writes
     gl.enable(gl.SCISSOR_TEST)    // reject fragments outside the pane canvas
+
+    canvas.addEventListener('webglcontextlost', this._onLost)
+    container.appendChild(canvas)
   }
 
   get gl(): WebGL2RenderingContext { return this._gl }
   get canvas(): HTMLCanvasElement { return this._canvas }
+
+  /** Whether the backdrop behind volume bars is painted under this canvas. */
+  get volumeBackdrop(): boolean { return this._volumeBackdrop }
+
+  setVolumeBackdrop(visible: boolean): void {
+    if (this._volumeBackdrop === visible) return
+    this._volumeBackdrop = visible
+    this._canvas.style.background = visible ? VOLUME_BACKDROP_CSS : ''
+  }
 
   /** Increments whenever the canvas is resized; renderers use this to detect stale state. */
   get sizeVersion(): number { return this._sizeVersion }
@@ -74,9 +103,9 @@ export class SharedIndicatorGLCanvas {
     const pixelRatio = getPixelRatio(this._canvas)
     const w = Math.round(width * pixelRatio)
     const h = Math.round(height * pixelRatio)
-    if (this._canvas.width === w && this._canvas.height === h) return
     this._canvas.style.width = `${width}px`
     this._canvas.style.height = `${height}px`
+    if (this._canvas.width === w && this._canvas.height === h) return
     this._canvas.width = w
     this._canvas.height = h
     this._sizeVersion++
@@ -97,6 +126,8 @@ export class SharedIndicatorGLCanvas {
   }
 
   destroy(): void {
+    // loseContext() fires the event too, and this is no failure.
+    this._canvas.removeEventListener('webglcontextlost', this._onLost)
     this._gl.getExtension('WEBGL_lose_context')?.loseContext()
     this._canvas.remove()
   }
@@ -107,29 +138,30 @@ export class SharedIndicatorGLCanvas {
 // ---------------------------------------------------------------------------
 
 const _cache = new WeakMap<object, SharedIndicatorGLCanvas>()
-
-// Auto-cleanup when the widget key is garbage-collected.
-// This prevents DOM canvas leaks when destroy() is never called.
-const _cleanupRegistry = new FinalizationRegistry<SharedIndicatorGLCanvas>((canvas) => {
-  canvas.destroy()
-})
+/** Widgets that got no context or lost it; they draw with Canvas2D. */
+const _failedWidgets = new WeakSet<object>()
 
 export function getSharedIndicatorGLCanvas(widgetKey: object): SharedIndicatorGLCanvas | null {
   return _cache.get(widgetKey) ?? null
 }
 
+/** @param onLost called when the context is lost; the caller removes the canvas and its renderers */
 export function getOrCreateSharedIndicatorGLCanvas(
   widgetKey: object,
-  container: HTMLElement
+  container: HTMLElement,
+  onLost: () => void
 ): SharedIndicatorGLCanvas | null {
-  if (!WebGLCanvas.isSupported()) return null
+  if (!WebGLCanvas.isSupported() || _failedWidgets.has(widgetKey)) return null
   let c = _cache.get(widgetKey)
   if (c === undefined) {
     try {
-      c = new SharedIndicatorGLCanvas(container)
+      c = new SharedIndicatorGLCanvas(container, () => {
+        _failedWidgets.add(widgetKey)
+        onLost()
+      })
       _cache.set(widgetKey, c)
-      _cleanupRegistry.register(widgetKey, c, widgetKey)
     } catch {
+      _failedWidgets.add(widgetKey)
       return null
     }
   }

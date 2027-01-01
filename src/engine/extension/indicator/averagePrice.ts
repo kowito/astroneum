@@ -20,8 +20,9 @@ const averagePrice: IndicatorTemplate<Avp> = {
     let totalVolume = 0
     return dataList.map((candleData) => {
       const avp: Avp = {}
-      const turnover = candleData.turnover ?? 0
       const volume = candleData.volume ?? 0
+      // Without turnover, assume the bar's volume traded at its typical price.
+      const turnover = candleData.turnover ?? (candleData.high + candleData.low + candleData.close) / 3 * volume
       totalTurnover += turnover
       totalVolume += volume
       if (totalVolume !== 0) {

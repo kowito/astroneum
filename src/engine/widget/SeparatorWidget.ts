@@ -127,7 +127,7 @@ export default class SeparatorWidget extends Widget<SeparatorPane> {
           increasedPane.setBounding({ height: startDragIncreasedPaneHeight + diffHeight })
           const currentPane = this.getPane()
           const chart = currentPane.getChart()
-          chart.getChartStore().executeAction('onPaneDrag', { paneId: currentPane.getId() })
+          chart.getChartStore().executeAction('onPaneDrag', { paneId: this._bottomPane.getId() })
           chart.layout({
             measureHeight: true,
             measureWidth: true,

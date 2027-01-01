@@ -8,6 +8,8 @@ import { createFont, cachedTextWidth } from '../common/utils/canvas'
 import type Coordinate from '../common/Coordinate'
 import type Nullable from '../common/Nullable'
 import type { ActionType } from '../common/Action'
+import type { MouseTouchEvent } from '../common/EventHandler'
+import { UpdateLevel } from '../common/Updater'
 
 import type { YAxis } from '../component/YAxis'
 
@@ -47,6 +49,8 @@ export default class IndicatorTooltipView extends View<YAxis> {
     } else {
       this._collapsed.add(indicatorId)
     }
+    const pane = this.getWidget().getPane()
+    pane.getChart().updatePane(UpdateLevel.Overlay, pane.getId())
     return true
   }
 

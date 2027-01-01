@@ -51,7 +51,10 @@ const stopAndReverse: IndicatorTemplate<Sar, number> = {
       const low = candleData.low
       if (isIncreasing) {
         // 上涨
-        if (ep === -100 || ep < high) {
+        if (ep === -100) {
+          ep = high
+          af = startAf
+        } else if (ep < high) {
           // 重新初始化值
           ep = high
           af = Math.min(af + step, maxAf)
@@ -61,14 +64,16 @@ const stopAndReverse: IndicatorTemplate<Sar, number> = {
         if (sar > candleData.low) {
           sar = ep
           // 重新初始化值
-          af = startAf
           ep = -100
           isIncreasing = !isIncreasing
         } else if (sar > lowMin) {
           sar = lowMin
         }
       } else {
-        if (ep === -100 || ep > low) {
+        if (ep === -100) {
+          ep = low
+          af = startAf
+        } else if (ep > low) {
           // 重新初始化值
           ep = low
           af = Math.min(af + step, maxAf)
@@ -78,7 +83,6 @@ const stopAndReverse: IndicatorTemplate<Sar, number> = {
         if (sar < candleData.high) {
           sar = ep
           // 重新初始化值
-          af = 0
           ep = -100
           isIncreasing = !isIncreasing
         } else if (sar < highMax) {

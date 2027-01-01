@@ -27,8 +27,10 @@ const easeOfMovementValue: IndicatorTemplate<Emv, number> = {
   ],
   calc: (dataList, indicator) => {
     const params = indicator.calcParams
-    let emvValueSum = 0
-    const emvValueList: number[] = []
+    let emSum = 0
+    const emList: number[] = []
+    let emvSum = 0
+    const emvList: number[] = []
     return dataList.map((candleData, i) => {
       const emv: Emv = {}
       if (i > 0) {
@@ -38,17 +40,22 @@ const easeOfMovementValue: IndicatorTemplate<Emv, number> = {
         const volume = candleData.volume ?? 0
         const distanceMoved = (high + low) / 2 - (prevCandleData.high + prevCandleData.low) / 2
 
-        if (volume === 0 || high - low === 0) {
-          emv.emv = 0
-        } else {
+        let em = 0
+        if (volume !== 0 && high - low !== 0) {
           const ratio = volume / 100000000 / (high - low)
-          emv.emv = distanceMoved / ratio
+          em = distanceMoved / ratio
         }
-        emvValueSum += emv.emv
-        emvValueList.push(emv.emv)
+        emSum += em
+        emList.push(em)
         if (i >= params[0]) {
-          emv.maEmv = emvValueSum / params[0]
-          emvValueSum -= emvValueList[i - params[0]]
+          emv.emv = emSum
+          emSum -= emList[i - params[0]]
+          emvSum += emv.emv
+          emvList.push(emv.emv)
+          if (emvList.length >= params[1]) {
+            emv.maEmv = emvSum / params[1]
+            emvSum -= emvList[emvList.length - params[1]]
+          }
         }
       }
       return emv

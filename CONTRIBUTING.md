@@ -103,7 +103,8 @@ pull request.
 2. Add the file to `entry` in [tsup.config.ts](tsup.config.ts).
 3. Add an `"./<name>": { ... }` block under `exports` in
    [package.json](package.json).
-4. Add a size budget in [.size-limit.json](.size-limit.json).
+4. Add a size budget in [.size-limit.json](.size-limit.json), with
+   `"import": "*"`: without it the check measures an empty bundle.
 5. Add an SSR import test in
    [src/__tests__/ssr-smoke.test.ts](src/__tests__/ssr-smoke.test.ts).
 6. Document the new entry in [README.md](README.md) and

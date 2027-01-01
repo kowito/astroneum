@@ -30,12 +30,12 @@ const onBalanceVolume: IndicatorTemplate<Obv, number> = {
         oldObv += (candleData.volume ?? 0)
       }
       const obv: Obv = { obv: oldObv }
+      result.push(obv) // first, as an average over one value reads this row
       obvSum += oldObv
       if (i >= params[0] - 1) {
         obv.maObv = obvSum / params[0]
         obvSum -= (result[i - (params[0] - 1)].obv ?? 0)
       }
-      result.push(obv)
     })
     return result
   }

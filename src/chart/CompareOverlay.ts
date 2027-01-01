@@ -1,17 +1,20 @@
 import type { Datafeed, SymbolInfo, Period, CandleData, IndicatorPlugin, Viewport } from '@/types'
 
+import { createPriceScale } from './priceRows'
+
 /**
  * CompareOverlay — overlays a second symbol's price as a colored line on the
  * main chart pane. Uses registerIndicatorPlugin infrastructure for rendering.
  *
  * Unlike TradingView's compare feature (which supports dual Y-axis), this
- * implementation normalizes both symbols to percentage change from the first
- * visible bar, making them visually comparable on a single Y-axis.
+ * implementation scales the second symbol to the price of the first one at the
+ * first bar they have in common, so that both lines start at the same point and
+ * the distance between them is the difference in performance.
  *
  * Usage:
- *   const compare = createCompareIndicator('AAPL', myDatafeed)
+ *   const compare = createCompareIndicator({ ticker: 'AAPL' }, myDatafeed, period)
  *   registerIndicatorPlugin(compare)
- *   chart.createIndicator({ name: 'compare_AAPL' })
+ *   chart.createIndicator({ name: compare.name }, true, { id: 'candle_pane' })
  */
 
 export interface CompareIndicatorOptions {
@@ -22,8 +25,10 @@ export interface CompareIndicatorOptions {
 }
 
 /**
- * Create an indicator plugin that overlays a comparison symbol's price data
- * normalized to percentage change.
+ * Create an indicator plugin that overlays a comparison symbol's price, scaled
+ * to the main symbol. Bars that the compare symbol did not trade keep its last
+ * price. Its history is loaded for the bars the chart has, and again for the
+ * newest ones whenever a bar is added.
  */
 export function createCompareIndicator(
   compareSymbol: SymbolInfo,
@@ -31,10 +36,61 @@ export function createCompareIndicator(
   period: Period,
   color = '#ff6d00'
 ): IndicatorPlugin<number> {
-  let cachedBars: CandleData[] = []
-  let cachedNormalized: number[] = []
-  let lastDataLength = -1
-  let loadPromise: Promise<void> | null = null
+  /** Bars of the compare symbol, ascending. */
+  let compareBars: CandleData[] = []
+  let requestedFrom = Infinity
+  let requestedTo = -Infinity
+  /** Start of a range that failed to load. */
+  let retryFrom = Infinity
+  let pending: Promise<unknown> | null = null
+
+  const load = async (from: number, to: number): Promise<void> => {
+    try {
+      const loaded = await datafeed.getHistoryData(compareSymbol, period, from, to)
+      const byTime = new Map(compareBars.map(bar => [bar.timestamp, bar]))
+      loaded.forEach(bar => { byTime.set(bar.timestamp, bar) })
+      compareBars = [...byTime.values()].sort((a, b) => a.timestamp - b.timestamp)
+    } catch {
+      // The line stays as it is until the chart gets its next bar.
+      retryFrom = Math.min(retryFrom, from)
+    }
+  }
+
+  /** Loads what the compare symbol lacks for this time range. */
+  const loadMissing = (from: number, to: number): void => {
+    const requests: Array<Promise<void>> = []
+    if (requestedFrom > requestedTo) {
+      requests.push(load(from, to))
+    } else {
+      if (from < requestedFrom) requests.push(load(from, requestedFrom - 1))
+      // Starts at the newest known bar, which was not finished when it was loaded.
+      if (to > requestedTo) {
+        requests.push(load(Math.min(requestedTo, retryFrom), to))
+        retryFrom = Infinity
+      }
+    }
+    if (requests.length === 0) return
+    requestedFrom = Math.min(requestedFrom, from)
+    requestedTo = Math.max(requestedTo, to)
+    const current = Promise.all([pending, ...requests]).then(() => {
+      if (pending === current) pending = null
+    })
+    pending = current
+  }
+
+  const align = (data: CandleData[]): number[] => {
+    const output = new Array<number>(data.length).fill(NaN)
+    let next = 0
+    let close = 0
+    let ratio = 0
+    data.forEach((bar, index) => {
+      while (next < compareBars.length && compareBars[next].timestamp <= bar.timestamp) close = compareBars[next++].close
+      if (close === 0) return
+      if (ratio === 0) ratio = bar.close / close
+      output[index] = close * ratio
+    })
+    return output
+  }
 
   const name = `compare_${compareSymbol.ticker.replace(/[^a-zA-Z0-9]/g, '_')}`
 
@@ -43,44 +99,10 @@ export function createCompareIndicator(
     shortName: compareSymbol.ticker.split(':').pop() ?? compareSymbol.ticker,
     calcParams: [],
 
-    calc(data: CandleData[], _params: number[]): number[] {
-      // If data length changed (new bars loaded), re-fetch compare data
-      if (data.length !== lastDataLength && data.length > 0) {
-        lastDataLength = data.length
-
-        // Use the visible time range to fetch comparable data
-        const from = data[0].timestamp
-        const to = data[data.length - 1].timestamp
-
-        // Don't block on async — use cached data for this frame, update next frame
-        if (loadPromise === null) {
-          loadPromise = datafeed.getHistoryData(compareSymbol, period, from, to).then(bars => {
-            cachedBars = bars.sort((a, b) => a.timestamp - b.timestamp)
-
-            // Normalize: percentage change from first bar's close
-            if (cachedBars.length > 0) {
-              const base = cachedBars[0].close
-              if (base !== 0) {
-                cachedNormalized = cachedBars.map(b => ((b.close - base) / base) * 100)
-              } else {
-                cachedNormalized = cachedBars.map(() => 0)
-              }
-            }
-
-            loadPromise = null
-          }).catch(() => {
-            loadPromise = null
-          })
-        }
-      }
-
-      // Return normalized values aligned to the main chart data
-      if (cachedNormalized.length === data.length) {
-        return cachedNormalized
-      }
-
-      // Not yet loaded — return empty
-      return new Array(data.length).fill(NaN)
+    calc(data: CandleData[]): number[] | Promise<number[]> {
+      if (data.length === 0) return []
+      loadMissing(data[0].timestamp, data[data.length - 1].timestamp)
+      return pending === null ? align(data) : pending.then(() => align(data))
     },
 
     render2D(
@@ -88,74 +110,35 @@ export function createCompareIndicator(
       output: number[],
       viewport: Viewport
     ): void {
-      if (output.length === 0 || viewport.resolution[0] === 0) return
+      const scale = createPriceScale(viewport)
+      const first = output.find(price => isFinite(price))
+      if (scale === null || first === undefined) return
 
-      const width = viewport.resolution[0]
-      const height = viewport.resolution[1]
+      const { barFrom, barTo, resolution: [width, height] } = viewport
+      const firstVisible = Math.max(0, Math.floor(barFrom))
+      const lastVisible = Math.min(output.length - 1, Math.ceil(barTo))
 
-      // Find min/max of percentage values to scale within the visible range
-      let minVal = Infinity
-      let maxVal = -Infinity
-      for (const v of output) {
-        if (isFinite(v)) {
-          if (v < minVal) minVal = v
-          if (v > maxVal) maxVal = v
-        }
-      }
-
-      if (!isFinite(minVal)) return
-
-      const range = maxVal - minVal || 1
-      const margin = range * 0.05
-      const yMin = minVal - margin
-      const yMax = maxVal + margin
-
-      const stepX = width / (output.length - 1)
-
-      // Parse color
-      let r = 255, g = 109, b = 0
-      const a = 0.9
-      if (color.startsWith('#')) {
-        const h = color.replace('#', '')
-        r = parseInt(h.slice(0, 2), 16)
-        g = parseInt(h.slice(2, 4), 16)
-        b = parseInt(h.slice(4, 6), 16)
-      }
-
-      ctx.strokeStyle = `rgba(${r},${g},${b},${a})`
+      ctx.save()
+      ctx.globalAlpha = 0.9
+      ctx.strokeStyle = color
       ctx.lineWidth = 1.5
       ctx.beginPath()
-
-      let started = false
-      for (let i = 0; i < output.length; i++) {
-        const v = output[i]
-        if (!isFinite(v)) { started = false; continue }
-
-        const x = i * stepX
-        const y = height - ((v - yMin) / (yMax - yMin)) * height
-
-        if (!started) {
-          ctx.moveTo(x, y)
-          started = true
-        } else {
-          ctx.lineTo(x, y)
-        }
+      for (let i = firstVisible; i <= lastVisible; i++) {
+        if (isFinite(output[i])) ctx.lineTo((i - barFrom) / (barTo - barFrom) * width, scale.y(output[i]))
       }
-
       ctx.stroke()
 
-      // Label at the right edge
-      const lastIdx = output.length - 1
-      const lastVal = output[lastIdx]
-      if (isFinite(lastVal)) {
-        const labelX = width - 4
-        const labelY = height - ((lastVal - yMin) / (yMax - yMin)) * height
-        ctx.fillStyle = `rgba(${r},${g},${b},${a})`
+      // Label at the right edge: the change since the first common bar
+      const last = output[lastVisible]
+      if (isFinite(last)) {
+        ctx.fillStyle = color
         ctx.font = '10px sans-serif'
         ctx.textAlign = 'right'
         ctx.textBaseline = 'middle'
-        ctx.fillText(`${compareSymbol.ticker} ${lastVal.toFixed(2)}%`, labelX, Math.max(10, Math.min(height - 4, labelY)))
+        const change = ((last / first - 1) * 100).toFixed(2)
+        ctx.fillText(`${compareSymbol.ticker} ${change}%`, width - 4, Math.max(10, Math.min(height - 4, scale.y(last))))
       }
+      ctx.restore()
     },
   }
 }

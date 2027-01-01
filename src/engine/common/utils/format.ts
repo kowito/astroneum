@@ -96,13 +96,14 @@ export function formatPrecision (value: string | number, precision?: number): st
 export function formatBigNumber (value: string | number): string {
   const numericValue = +value
   if (isNumber(numericValue)) {
-    if (numericValue > 1000000000) {
+    const absValue = Math.abs(numericValue)
+    if (absValue >= 1000000000) {
       return `${+((numericValue / 1000000000).toFixed(3))}B`
     }
-    if (numericValue > 1000000) {
+    if (absValue >= 1000000) {
       return `${+((numericValue / 1000000).toFixed(3))}M`
     }
-    if (numericValue > 1000) {
+    if (absValue >= 1000) {
       return `${+((numericValue / 1000).toFixed(3))}K`
     }
   }

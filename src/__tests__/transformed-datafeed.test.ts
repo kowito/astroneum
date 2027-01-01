@@ -108,6 +108,18 @@ describe('createTransformedDatafeed', () => {
     assert.equal(again.length, 30)
   })
 
+  it('copes with a feed that reuses one object for every tick', async () => {
+    const f = fakeBase(history)
+    const feed = createTransformedDatafeed(f.base, () => bars => bars.map(b => ({ ...b })))
+    await feed.getHistoryData(SYMBOL, PERIOD, 0, 39 * MIN)
+    const got: CandleData[] = []
+    feed.subscribe(SYMBOL, PERIOD, b => got.push(b))
+    const shared = bar(40, 110)
+    f.emit(shared)
+    f.emit(Object.assign(shared, bar(41, 111)))
+    assert.deepEqual(got.map(b => [b.timestamp / MIN, b.close]), [[40, 110], [41, 111]])
+  })
+
   it('ignores out-of-order ticks and stops on unsubscribe', async () => {
     const f = fakeBase(history)
     const feed = createTransformedDatafeed(f.base, () => heikinAshi)

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { type JSX, type Component } from '@/react-shared'
 
@@ -18,36 +18,46 @@ export interface InputProps {
 
 const Input: Component<InputProps> = p => {
   const props = { min: Number.MIN_SAFE_INTEGER, max: Number.MAX_SAFE_INTEGER, ...p }
-  let input: HTMLInputElement
+  const inputRef = useRef<HTMLInputElement | null>(null)
 
   const [status, setStatus] = useState('normal')
+  // The text being typed in a number field. "1." or a number below the minimum
+  // is a step on the way to a valid value, so it has to stay visible.
+  const [draft, setDraft] = useState<string | null>(null)
+
+  const changeNumber = (text: string, precision: number): void => {
+    const decimals = Math.max(0, Math.floor(precision))
+    const pattern = new RegExp(`^${props.min < 0 ? '-?' : ''}\\d*${decimals > 0 ? `\\.?\\d{0,${decimals}}` : ''}$`)
+    if (!pattern.test(text)) return
+    setDraft(text)
+    const value = Number(text)
+    if (text === '') {
+      props.onChange?.(text)
+    } else if (value >= props.min && value <= props.max) {
+      props.onChange?.(value)
+    }
+  }
 
   return (
     <div
       style={props.style}
       className={`astroneum-input control ${props.prefix ? 'has-icons-left' : ''} ${props.suffix ? 'has-icons-right' : ''} ${props.className ?? ''}`}
       data-status={status}
-      onClick={() => { input?.focus() }}>
+      onClick={() => { inputRef.current?.focus() }}>
       <input
-        ref={(el) => { input = el }}
+        ref={el => { inputRef.current = el }}
         className="input is-small"
         placeholder={props.placeholder ?? ''}
-        value={props.value}
+        value={draft ?? props.value}
         onFocus={() => { setStatus('focus') }}
-        onBlur={() => { setStatus('normal') }}
+        onBlur={() => {
+          setStatus('normal')
+          setDraft(null)
+        }}
         onChange={(changeEvent) => {
           const inputValue = (changeEvent.target).value
-          if ('precision' in props) {
-            let validationRegex
-            const decimalDigit = Math.max(0, Math.floor(props.precision!))
-            if (decimalDigit <= 0) {
-              validationRegex = new RegExp(/^[1-9]\d*$/)
-            } else {
-              validationRegex = new RegExp('^\\d+\\.?\\d{0,' + decimalDigit + '}$')
-            }
-            if (inputValue === '' || (validationRegex.test(inputValue) && +inputValue >= props.min && +inputValue <= props.max)) {
-              props.onChange?.(inputValue === '' ? inputValue : +inputValue)
-            }
+          if (props.precision !== undefined) {
+            changeNumber(inputValue, props.precision)
           } else {
             props.onChange?.(inputValue)
           }

@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useId, useRef } from 'react'
 
 import { type ParentComponent, type ParentProps, type JSX } from '@/react-shared'
 
@@ -11,19 +11,17 @@ export interface ModalProps extends ParentProps {
   onClose?: () => void
 }
 
-let _modalIdCounter = 0
-
 const Modal: ParentComponent<ModalProps> = (props) => {
-  const titleId = `astroneum-modal-title-${++_modalIdCounter}`
-  let cardRef: HTMLDivElement | undefined
+  const titleId = `astroneum-modal-title-${useId()}`
+  const cardRef = useRef<HTMLDivElement | null>(null)
 
   const onKeyDown = (keyboardEvent: KeyboardEvent): void => {
     if (keyboardEvent.key === 'Escape') {
       props.onClose?.()
       return
     }
-    if (keyboardEvent.key === 'Tab' && cardRef) {
-      const focusable = cardRef.querySelectorAll<HTMLElement>(
+    if (keyboardEvent.key === 'Tab' && cardRef.current) {
+      const focusable = cardRef.current.querySelectorAll<HTMLElement>(
         'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
       )
       const first = focusable[0]
@@ -36,13 +34,16 @@ const Modal: ParentComponent<ModalProps> = (props) => {
     }
   }
 
+  // Runs after every render, so that the handler calls the current `onClose`.
   useEffect(() => {
     document.addEventListener('keydown', onKeyDown)
-    // Move focus into modal
-    const btn = cardRef?.querySelector<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')
-    btn?.focus()
-
     return () => { document.removeEventListener('keydown', onKeyDown) }
+  })
+
+  useEffect(() => {
+    // Move focus into modal
+    const btn = cardRef.current?.querySelector<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')
+    btn?.focus()
   }, [])
 
   return (
@@ -55,7 +56,7 @@ const Modal: ParentComponent<ModalProps> = (props) => {
         className="modal-background"
         onClick={props.onClose}/>
       <div
-        ref={el => { cardRef = el }}
+        ref={el => { cardRef.current = el }}
         style={{ width: `${props.width ?? 400}px` }}
         className="modal-card"
         // Buttons take the focus when they are clicked, not when they are pressed.

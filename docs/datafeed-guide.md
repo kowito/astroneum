@@ -18,7 +18,8 @@ interface Datafeed {
   subscribe(
     symbol: SymbolInfo,
     period: Period,
-    callback: DatafeedSubscribeCallback
+    callback: DatafeedSubscribeCallback,
+    onReconnect?: () => void
   ): void
   unsubscribe(symbol: SymbolInfo, period: Period): void
 }
@@ -27,7 +28,7 @@ interface Datafeed {
 **Key methods:**
 - `searchSymbols(search)` — Return matching symbols (used in symbol search bar).
 - `getHistoryData(symbol, period, from, to)` — Fetch bars between timestamps (Unix ms).
-- `subscribe(symbol, period, callback)` — Stream real-time ticks; call `callback(tick)` on each update.
+- `subscribe(symbol, period, callback, onReconnect)` — Stream real-time ticks; call `callback(tick)` on each update. Call `onReconnect()` when the connection is back after it was lost: the chart then loads the bars it missed from `getHistoryData`.
 - `unsubscribe(symbol, period)` — Stop streaming for this symbol/period pair.
 
 ---
@@ -247,7 +248,8 @@ const myDatafeed: Datafeed = {
 
     ws.onerror = () => ws.close()
     ws.onclose = () => {
-      // Implement reconnect logic if needed
+      // Connect again after a pause. Call onReconnect() once the new socket is
+      // open, so that the chart fills the gap. WebSocketDatafeed does all of this.
     }
 
     // Store socket so unsubscribe can close it
@@ -331,11 +333,12 @@ export function Chart() {
 ## Tips
 
 1. **Start simple** — Begin with a REST API; add WebSocket if you need real-time.
-2. **Handle errors gracefully** — Return empty arrays (or throw) if data fetches fail; reconnect on socket close. With the `historyCache` prop on, the chart then shows the cached bars.
-3. **Cache symbols** — Don't re-fetch the symbol list on every search.
-4. **Timestamp precision** — Use milliseconds (Unix ms) throughout; ensure `from` and `to` are in ms.
-5. **Smooth real-time** — Emit ticks smoothly at ~100–200 ms intervals instead of burst updates.
-6. **Use TickAnimator** — The library exports `TickAnimator` to interpolate ticks smoothly across frames (see `../src/engine/common/TickAnimator.ts`).
+2. **Handle errors gracefully** — Return empty arrays (or throw) if data fetches fail; reconnect on socket close, and call `onReconnect()` when the connection is back. With the `historyCache` prop on, the chart then shows the cached bars.
+3. **Set `timezone` on symbols** — The IANA zone of the exchange, e.g. `'America/New_York'`. VWAP starts again at its midnight. Without it, days are UTC days, which suits crypto.
+4. **Cache symbols** — Don't re-fetch the symbol list on every search.
+5. **Timestamp precision** — Use milliseconds (Unix ms) throughout; ensure `from` and `to` are in ms.
+6. **Smooth real-time** — Emit ticks smoothly at ~100–200 ms intervals instead of burst updates.
+7. **Use TickAnimator** — The library exports `TickAnimator` to interpolate ticks smoothly across frames (see `../src/engine/common/TickAnimator.ts`).
 
 ---
 

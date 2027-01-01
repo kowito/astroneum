@@ -31,6 +31,7 @@ const DrawingBar: Component<DrawingBarProps> = props => {
   const [fibonacciIcon, setFibonacciIcon] = useState('fibonacciLine')
   const [waveIcon, setWaveIcon] = useState('abcd')
 
+  /** The magnet that the button switches on. */
   const [modeIcon, setModeIcon] = useState('weak_magnet')
   const [mode, setMode] = useState('normal')
 
@@ -101,7 +102,7 @@ const DrawingBar: Component<DrawingBarProps> = props => {
                         key={data.key}
                         onClick={() => {
                           item.setter(data.key)
-                          props.onDrawingItemClick({ name: data.key, lock, mode: mode as OverlayMode })
+                          props.onDrawingItemClick({ groupId: DRAWING_GROUP_ID, name: data.key, visible, lock, mode: mode as OverlayMode })
                           setPopoverKey('')
                         }}>
                         <Icon name={data.key}/>
@@ -123,11 +124,7 @@ const DrawingBar: Component<DrawingBarProps> = props => {
         <span
           style={{width:"32px",height:"32px"}}
           onClick={() => {
-            let currentMode = modeIcon
-            if (mode !== 'normal') {
-              currentMode = 'no_magnet'
-            }
-            const engineMode = currentMode === 'no_magnet' ? 'normal' : currentMode
+            const engineMode = mode === 'normal' ? modeIcon : 'normal'
             setMode(engineMode)
             props.onModeChange(engineMode)
           }}>
@@ -160,7 +157,7 @@ const DrawingBar: Component<DrawingBarProps> = props => {
                   <li
                     key={data.key}
                     onClick={() => {
-                      setModeIcon(data.key)
+                      if (data.key !== 'no_magnet') setModeIcon(data.key)
                       const engineMode = data.key === 'no_magnet' ? 'normal' : data.key
                       setMode(engineMode)
                       props.onModeChange(engineMode)
@@ -226,7 +223,7 @@ const DrawingBar: Component<DrawingBarProps> = props => {
             setSnapLevelsActive(nextSnapLevelsActive)
             props.onSnapLevelsChange?.(nextSnapLevelsActive)
           }}>
-          <Icon name={snapLevelsActive ? 'snap_levels' : 'snap_levels'} className={snapLevelsActive ? 'selected' : ''} />
+          <Icon name="snap_levels" className={snapLevelsActive ? 'selected' : ''} />
         </span>
       </div>
       <div

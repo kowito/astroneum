@@ -5,8 +5,9 @@
  * ────────────
  * Mirrors the full CandleWebGLRenderer feature set in the WebGPU API:
  *   • Same 32-byte packed per-instance buffer layout (5 × f32 + 3 × u8×4)
- *   • Same 18-vertex WGSL vertex shader expanding OHLC + Candle quads
- *   • Same LOD aggregation, O(1) fingerprint, pan-offset optimisation
+ *   • Same 18-vertex shader expanding OHLC + Candle quads, in WGSL. Change it
+ *     together with the GLSL one in candleShaders.ts
+ *   • Same CandleFrame deciding what has to be uploaded and drawn
  *   • GPUQueue.writeBuffer replaces gl.bufferSubData
  *   • Single instanced draw call (drawPrimitives triangles×18 × barCount)
  *
@@ -19,21 +20,16 @@
  */
 
 import { getPixelRatio } from './utils/canvas'
-import {
-  BYTES_PER_BAR, COLOR_BYTE_OFF, VERTS_PER_BAR,
-  getOrCreateColor, packColor as _packColorUtil
-} from './candleShaders'
-import type { BarRenderData } from './CandleWebGLRenderer'
+import { BYTES_PER_BAR, VERTS_PER_BAR } from './candleShaders'
+import { type BarRenderData, CandleFrame, type CandleRenderer } from './candleFrame'
 
 // ── P2-D: Shared GPU device cache ──────────────────────────────────────────
 // Re-use one GPUDevice per origin-scoped module instance.  All CandleWebGPU-
 // Renderer instances for the same page share the device, saving ~5 ms of
 // adapter/device init time on multi-pane layouts and reducing driver overhead.
-let _sharedDevice: GPUDevice | null = null
 let _sharedDevicePromise: Promise<GPUDevice> | null = null
 
 async function _getSharedGPUDevice(): Promise<GPUDevice> {
-  if (_sharedDevice !== null && !_sharedDevice.lost) return _sharedDevice
   if (_sharedDevicePromise !== null) return _sharedDevicePromise
   _sharedDevicePromise = (async () => {
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })
@@ -42,10 +38,8 @@ async function _getSharedGPUDevice(): Promise<GPUDevice> {
     if (adapter.features.has('timestamp-query')) features.push('timestamp-query')
     const device = await adapter.requestDevice({ requiredFeatures: features })
     device.lost.then(() => {
-      _sharedDevice = null
       _sharedDevicePromise = null
     }).catch(() => { /* ignore */ })
-    _sharedDevice = device
     return device
   })()
   return _sharedDevicePromise
@@ -80,8 +74,10 @@ struct InstanceIn {
 }
 
 struct VertOut {
-  @builtin(position) pos   : vec4<f32>,
-  @location(0)       color : vec4<f32>,
+  @builtin(position)              pos   : vec4<f32>,
+  @location(0) @interpolate(flat) color : vec4<f32>,
+  // Left, top, right and bottom of the area that this quad leaves free.
+  @location(1) @interpolate(flat) hole  : vec4<f32>,
 }
 
 // Unit-quad vertex for a 2-triangle (6-vert) quad.
@@ -111,77 +107,68 @@ fn physToNdc(x: f32, y: f32) -> vec4<f32> {
 
 @vertex
 fn vs_main(inst: InstanceIn, @builtin(vertex_index) vid: u32) -> VertOut {
-  let isWick      = vid < 6u;
-  let isBodyOuter = vid >= 6u && vid < 12u;
-
-  let localId = select(select(vid - 12u, vid - 6u, vid < 12u), vid, vid < 6u);
-  let unit    = unitQuad(localId);
+  let quad = vid / 6u;
+  let unit = unitQuad(vid % 6u);
 
   let highY  = priceToPhysY(inst.high);
   let lowY   = priceToPhysY(inst.low);
   let openY  = priceToPhysY(inst.open);
   let closeY = priceToPhysY(inst.close);
+  let top    = min(highY, lowY);    // a reversed axis has the low on top
+  let bottom = max(highY, lowY);
 
-  let pr  = u.pixelRatio;
-  let cx  = (inst.centerX + u.panOffset) * pr;
-  let bhw = u.barHalfWidth * pr;
+  let pr = u.pixelRatio;
+  let x  = (inst.centerX + u.panOffset) * pr;  // left edge of the wick
+  let hw = u.barHalfWidth * pr;
 
-  var screenX : f32;
-  var screenY : f32;
-  var color   : vec4<f32>;
+  var rect  = vec4<f32>(0.0);       // left, top, right, bottom
+  var hole  = vec4<f32>(0.0);
+  var color = inst.bodyColor;
 
   if u.renderMode == 1u {
     // OHLC mode
-    let ohw   = u.ohlcHalfSize * pr;
-    let tickH = ohw * 2.0;
-    if isWick {
-      screenX = cx - ohw + unit.x * ohw * 2.0;
-      screenY = highY + (lowY - highY) * unit.y;
-      color   = inst.bodyColor;
-    } else if isBodyOuter {
-      let left  = cx - bhw;
-      let right = cx - ohw;
-      screenX = left + unit.x * max(right - left, 0.0);
-      screenY = openY + unit.y * tickH;
-      color   = inst.bodyColor;
+    let size      = u.ohlcHalfSize * 2.0 * pr;
+    let halfFloor = floor(u.ohlcHalfSize) * pr;
+    if quad == 0u {
+      rect = vec4(x - halfFloor, top, x - halfFloor + size, bottom);
+    } else if quad == 1u {
+      let y = min(openY, bottom - size);
+      rect = vec4(x - hw, y, max(x - halfFloor, x - hw), y + size);
     } else {
-      let left  = cx + ohw;
-      let right = cx + bhw;
-      screenX = left + unit.x * max(right - left, 0.0);
-      screenY = closeY + unit.y * tickH;
-      color   = inst.bodyColor;
+      let y = min(closeY, bottom - size);
+      rect = vec4(x + halfFloor, y, max(x + hw, x + halfFloor), y + size);
     }
   } else {
     // Candle mode (solid / stroke)
-    var bodyTop    = min(openY, closeY);
-    var bodyBottom = max(openY, closeY);
-    bodyBottom     = max(bodyBottom, bodyTop + 1.0);
+    let bodyTop    = min(openY, closeY);
+    let bodyBottom = max(max(openY, closeY), bodyTop + pr);
+    let body       = vec4(x - hw, bodyTop, x + hw + pr, bodyBottom);
+    let inner      = vec4(body.xy + pr, body.zw - pr);
+    let hasInner   = inner.z > inner.x && inner.w > inner.y;
+    let hollow     = inst.bodyColor.a == 0.0;
 
-    if isWick {
-      screenX = cx - 0.5 + unit.x;
-      screenY = highY + (lowY - highY) * unit.y;
-      color   = inst.wickColor;
-    } else if isBodyOuter {
-      screenX = cx - bhw + unit.x * bhw * 2.0;
-      screenY = bodyTop + (bodyBottom - bodyTop) * unit.y;
-      color   = inst.borderColor;
-    } else {
-      let inset   = 1.0;
-      let innerHW = max(bhw - inset, 0.5);
-      screenX = cx - innerHW + unit.x * innerHW * 2.0;
-      let innerTop    = bodyTop + inset;
-      let innerBottom = max(bodyBottom - inset, innerTop);
-      screenY = innerTop + (innerBottom - innerTop) * unit.y;
-      color   = inst.bodyColor;
+    if quad == 0u {
+      rect  = vec4(x, top, x + pr, bottom);
+      color = inst.wickColor;
+      if hollow { hole = body; }
+    } else if quad == 1u {
+      rect = body;
+      // A body too small for a border is filled with one colour.
+      if hasInner || hollow { color = inst.borderColor; }
+      if hasInner { hole = inner; }
+    } else if hasInner {
+      rect = inner;
     }
   }
 
-  return VertOut(physToNdc(screenX, screenY), color);
+  return VertOut(physToNdc(mix(rect.x, rect.z, unit.x), mix(rect.y, rect.w, unit.y)), color, hole);
 }
 
 @fragment
-fn fs_main(@location(0) color: vec4<f32>) -> @location(0) vec4<f32> {
-  return color;
+fn fs_main(in: VertOut) -> @location(0) vec4<f32> {
+  let pos = in.pos.xy;
+  if all(pos >= in.hole.xy) && all(pos < in.hole.zw) { discard; }
+  return in.color;
 }
 `
 
@@ -210,27 +197,50 @@ async function _checkGpuSupport(): Promise<boolean> {
 
 // ── Per-widget factory (same pattern as CandleWebGLRenderer) ─────────────────
 const _renderers = new WeakMap<object, CandleWebGPURenderer>()
+/** Widgets whose renderer is being created, each with a token for that attempt. */
+const _pending = new WeakMap<object, symbol>()
+/** Widgets that stay with the WebGL renderers: no adapter, or the device was lost. */
+const _failedWidgets = new WeakSet<object>()
 
 export function getWebGPURenderer(key: object): CandleWebGPURenderer | null {
   return _renderers.get(key) ?? null
 }
 
-export async function getOrCreateWebGPURenderer(
+/**
+ * Starts creating the WebGPU renderer of a widget, unless that is under way.
+ * @param onChange called when the renderer is ready, or not available (any more)
+ * @returns whether the renderer may still come; false means use another one
+ */
+export function requestWebGPURenderer(
   key: object,
-  container: HTMLElement
-): Promise<CandleWebGPURenderer | null> {
-  const existing = _renderers.get(key)
-  if (existing !== undefined) return existing
-  try {
-    const renderer = await CandleWebGPURenderer.create(container)
-    _renderers.set(key, renderer)
-    return renderer
-  } catch {
-    return null
+  container: HTMLElement,
+  onChange: () => void
+): boolean {
+  if (_failedWidgets.has(key) || typeof navigator === 'undefined' || !('gpu' in navigator)) return false
+  if (_pending.has(key)) return true
+  const token = Symbol('pending')
+  _pending.set(key, token)
+  const fail = (): void => {
+    _failedWidgets.add(key)
+    destroyWebGPURenderer(key)
+    onChange()
   }
+  CandleWebGPURenderer.create(container, fail).then(renderer => {
+    if (_pending.get(key) !== token) {
+      renderer.destroy() // the widget is gone or no longer draws candles
+      return
+    }
+    _pending.delete(key)
+    _renderers.set(key, renderer)
+    onChange()
+  }).catch(() => {
+    if (_pending.get(key) === token) fail()
+  })
+  return true
 }
 
 export function destroyWebGPURenderer(key: object): void {
+  _pending.delete(key)
   const r = _renderers.get(key)
   if (r !== undefined) {
     r.destroy()
@@ -256,10 +266,11 @@ export function destroyWebGPURenderer(key: object): void {
  */
 const UBO_SIZE = 48
 
-export class CandleWebGPURenderer {
+export class CandleWebGPURenderer implements CandleRenderer {
   private readonly _canvas: HTMLCanvasElement
   private readonly _context: GPUCanvasContext
   private readonly _device: GPUDevice
+  private readonly _format: GPUTextureFormat
   private readonly _pipeline: GPURenderPipeline
   private readonly _uniformBuffer: GPUBuffer
   private readonly _uniformBindGroup: GPUBindGroup
@@ -268,53 +279,22 @@ export class CandleWebGPURenderer {
   private _instanceBuffer: GPUBuffer | null = null
   private _instanceCapacity = 0
 
-  // CPU staging buffers — same packed layout as WebGL path.
-  private _stagingBuf: ArrayBuffer = new ArrayBuffer(512 * BYTES_PER_BAR)
-  private _stagingF32: Float32Array = new Float32Array(this._stagingBuf)
-  private _stagingU8: Uint8Array = new Uint8Array(this._stagingBuf)
-
-  private readonly _singleBarBuf = new ArrayBuffer(BYTES_PER_BAR)
-  private readonly _singleBarF32 = new Float32Array(this._singleBarBuf)
-  private readonly _singleBarU8 = new Uint8Array(this._singleBarBuf)
+  private readonly _frame = new CandleFrame()
 
   // Pre-allocated uniform data — avoids a new Float32Array every draw() call.
   private readonly _uniformData = new Float32Array(UBO_SIZE / 4)
+  private readonly _uniformU32 = new Uint32Array(this._uniformData.buffer)
 
-  // Color parse cache
-  private readonly _colorCache = new Map<string, readonly [number, number, number, number]>()
+  private _lastDraw: [number, number, number, number, number] | null = null
+  private _destroyed = false
 
-  // Dirty / fingerprint state (identical logic to WebGL path)
-  private _barCount = 0
-  private _fingerprintBarCount = -1
-  private _fingerprintFirstX = 0
-  private _fingerprintLastX = 0
-  private _fingerprintLastClose = 0
-  private _fingerprintLastBodyColor = ''
-  private _fingerprintFirstOpen = NaN
-  private _fingerprintFirstClose = NaN
-  private _fingerprintBarStep = 0
-  private _panOffsetCss = 0
-
-  private _vboVersion = 0
-  private _drawnVersion = -1
-  private _lastPriceFrom = NaN
-  private _lastPriceRange = NaN
-  private _lastBarHalfWidth = NaN
-  private _lastRenderMode = -1
-  private _lastOhlcHalfSize = NaN
-
-  private _canvasWidthCss = 0
-  private _lodActive = false
-  private readonly _lodBuf: BarRenderData[] = []
-
-  // P2-A: Render bundle — pre-recorded GPU command sequence for VBO-clean frames.
-  // Replays at ~0.1 ms vs ~0.8 ms for a full render-pass encode.
+  // P2-A: Render bundle — pre-recorded GPU command sequence, valid for one
+  // instance buffer. Replays at ~0.1 ms vs ~0.8 ms for a full render-pass encode.
   private _renderBundle: GPURenderBundle | null = null
-  private _bundleVboVersion = -1   // version when bundle was recorded
 
   // P2-C: Indirect draw buffer — GPU reads instance count, eliminating a
   // device.queue.writeBuffer call for the draw args per frame.
-  private _indirectBuffer: GPUBuffer | null = null
+  private readonly _indirectBuffer: GPUBuffer
 
   // P6-B: Timestamp query set for GPU execution timing.
   private _tsQuerySet: GPUQuerySet | null = null
@@ -323,12 +303,14 @@ export class CandleWebGPURenderer {
   private _tsSampleCount = 0
   private _tsTotalNs = 0
   private _tsCanQuery = false
+  private _tsReadbackPending = false
 
   // Private constructor — use `CandleWebGPURenderer.create()`.
   private constructor(
     canvas: HTMLCanvasElement,
     context: GPUCanvasContext,
     device: GPUDevice,
+    format: GPUTextureFormat,
     pipeline: GPURenderPipeline,
     uniformBuffer: GPUBuffer,
     uniformBindGroup: GPUBindGroup
@@ -336,6 +318,7 @@ export class CandleWebGPURenderer {
     this._canvas = canvas
     this._context = context
     this._device = device
+    this._format = format
     this._pipeline = pipeline
     this._uniformBuffer = uniformBuffer
     this._uniformBindGroup = uniformBindGroup
@@ -363,8 +346,11 @@ export class CandleWebGPURenderer {
     }
   }
 
-  /** Async factory — requests adapter + device, compiles pipeline. */
-  static async create(container: HTMLElement): Promise<CandleWebGPURenderer> {
+  /**
+   * Async factory — requests adapter + device, compiles pipeline.
+   * @param onLost called when the browser takes the device away
+   */
+  static async create(container: HTMLElement, onLost: () => void): Promise<CandleWebGPURenderer> {
     if (!('gpu' in navigator)) throw new Error('[CandleWebGPURenderer] WebGPU not supported')
 
     // P2-D: re-use shared device across all panes in the same page
@@ -375,7 +361,6 @@ export class CandleWebGPURenderer {
     // canvas is created asynchronously, often after the indicator layer, so DOM
     // order alone would put candles over the indicator lines.
     canvas.style.cssText = 'position:absolute;top:0;left:0;z-index:0;pointer-events:none;'
-    container.appendChild(canvas)
 
     const gpuCtx = canvas.getContext('webgpu') as GPUCanvasContext | null
     if (gpuCtx === null) throw new Error('[CandleWebGPURenderer] Cannot get WebGPU canvas context')
@@ -426,7 +411,9 @@ export class CandleWebGPURenderer {
       ]
     }
 
-    const pipeline = device.createRenderPipeline({
+    // The async variant rejects when the shader or the pipeline is not accepted;
+    // the synchronous one returns an unusable pipeline that draws nothing.
+    const pipeline = await device.createRenderPipelineAsync({
       layout: device.createPipelineLayout({ bindGroupLayouts: [bindGroupLayout] }),
       vertex: {
         module: shaderModule,
@@ -447,7 +434,13 @@ export class CandleWebGPURenderer {
       primitive: { topology: 'triangle-list' }
     })
 
-    return new CandleWebGPURenderer(canvas, gpuCtx, device, pipeline, uniformBuffer, uniformBindGroup)
+    const renderer = new CandleWebGPURenderer(canvas, gpuCtx, device, format, pipeline, uniformBuffer, uniformBindGroup)
+    void device.lost.then(() => {
+      if (!renderer._destroyed) onLost()
+    })
+    // Last, so that a failed attempt leaves nothing in the page.
+    container.appendChild(canvas)
+    return renderer
   }
 
   // ── Capability check ──────────────────────────────────────────────────────
@@ -460,292 +453,79 @@ export class CandleWebGPURenderer {
   // ── Resize ────────────────────────────────────────────────────────────────
 
   resize(width: number, height: number): void {
-    if (this._canvasWidthCss === width && this._canvas.style.width === `${width}px`) return
-    this._canvasWidthCss = width
     const pr = getPixelRatio(this._canvas)
     const pw = Math.round(width * pr)
     const ph = Math.round(height * pr)
+    this._canvas.style.width = `${width}px`
+    this._canvas.style.height = `${height}px`
     if (this._canvas.width === pw && this._canvas.height === ph) return
     this._canvas.width = pw
     this._canvas.height = ph
-    this._canvas.style.width = `${width}px`
-    this._canvas.style.height = `${height}px`
-    this._vboVersion++  // dimension reset → must re-render
-  }
-
-  // ── Colour helpers ────────────────────────────────────────────────────────
-
-  private _parseColorCached(color: string): readonly [number, number, number, number] {
-    return getOrCreateColor(color, this._colorCache)
-  }
-
-  private _packColor(
-    rgba: readonly [number, number, number, number],
-    u8: Uint8Array,
-    byteOffset: number
-  ): void {
-    _packColorUtil(rgba, u8, byteOffset)
-  }
-
-  private _writeBarIntoViews(
-    bar: BarRenderData,
-    f32: Float32Array,
-    u8: Uint8Array,
-    f32Base: number,
-    byteBase: number
-  ): void {
-    f32[f32Base + 0] = bar.centerX - this._panOffsetCss
-    f32[f32Base + 1] = bar.open
-    f32[f32Base + 2] = bar.high
-    f32[f32Base + 3] = bar.low
-    f32[f32Base + 4] = bar.close
-    this._packColor(this._parseColorCached(bar.wickColor), u8, byteBase + COLOR_BYTE_OFF)
-    this._packColor(this._parseColorCached(bar.bodyColor), u8, byteBase + COLOR_BYTE_OFF + 4)
-    this._packColor(this._parseColorCached(bar.borderColor), u8, byteBase + COLOR_BYTE_OFF + 8)
-  }
-
-  // ── LOD ───────────────────────────────────────────────────────────────────
-
-  private _applyLod(rawBars: BarRenderData[], targetCount: number): void {
-    while (this._lodBuf.length < targetCount) {
-      this._lodBuf.push({
-        centerX: 0, open: 0, high: 0, low: 0, close: 0,
-        wickColor: '', bodyColor: '', borderColor: ''
-      })
-    }
-    const n = rawBars.length
-    const step = n / targetCount
-    for (let i = 0; i < targetCount; i++) {
-      const startIdx = Math.floor(i * step)
-      const endIdx = Math.min(Math.floor((i + 1) * step) - 1, n - 1)
-      const first = rawBars[startIdx]
-      const last = rawBars[endIdx]
-      let high = first.high
-      let low = first.low
-      for (let j = startIdx + 1; j <= endIdx; j++) {
-        if (rawBars[j].high > high) high = rawBars[j].high
-        if (rawBars[j].low < low) low = rawBars[j].low
-      }
-      const out = this._lodBuf[i]
-      out.centerX = first.centerX
-      out.open = first.open
-      out.high = high
-      out.low = low
-      out.close = last.close
-      out.wickColor = last.wickColor
-      out.bodyColor = last.bodyColor
-      out.borderColor = last.borderColor
-    }
-  }
-
-  // ── GPU buffer management ─────────────────────────────────────────────────
-
-  private _ensureInstanceBuffer(count: number): GPUBuffer {
-    if (this._instanceBuffer !== null && count <= this._instanceCapacity) {
-      return this._instanceBuffer
-    }
-    const newCap = Math.max(count, this._instanceCapacity * 2, 512)
-    this._instanceBuffer?.destroy()
-    // Align to 4 bytes (WebGPU requirement)
-    const byteSize = newCap * BYTES_PER_BAR
-    this._instanceBuffer = this._device.createBuffer({
-      size: (byteSize + 3) & ~3,
-      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST
-    })
-    this._instanceCapacity = newCap
-    // Grow CPU staging buffers in lock-step
-    this._stagingBuf = new ArrayBuffer(newCap * BYTES_PER_BAR)
-    this._stagingF32 = new Float32Array(this._stagingBuf)
-    this._stagingU8 = new Uint8Array(this._stagingBuf)
-    return this._instanceBuffer
+    this._frame.invalidate()
   }
 
   // ── Data upload ───────────────────────────────────────────────────────────
 
-  /**
-   * Full VBO upload — same fingerprint / LOD / pan-offset logic as the WebGL path.
-   */
-  setData(rawBars: BarRenderData[]): void {
-    const LOD_THRESHOLD = 1.5
-    let bars: BarRenderData[]
-    if (this._canvasWidthCss > 0 && rawBars.length > this._canvasWidthCss * LOD_THRESHOLD) {
-      const targetCount = Math.max(1, Math.floor(this._canvasWidthCss))
-      this._applyLod(rawBars, targetCount)
-      bars = this._lodBuf
-      this._lodActive = true
-    } else {
-      bars = rawBars
-      this._lodActive = false
+  setData(bars: BarRenderData[]): void {
+    const frame = this._frame
+    if (!frame.pack(bars)) return
+    const { queue } = this._device
+    if (frame.count > 0) {
+      if (this._instanceBuffer === null || frame.count > this._instanceCapacity) {
+        this._instanceCapacity = Math.max(frame.count, this._instanceCapacity * 2, 512)
+        this._instanceBuffer?.destroy()
+        this._instanceBuffer = this._device.createBuffer({
+          size: this._instanceCapacity * BYTES_PER_BAR,
+          usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST
+        })
+        this._renderBundle = null // recorded with the old buffer
+      }
+      queue.writeBuffer(this._instanceBuffer, 0, frame.bytes())
     }
-    const visibleBarCount = bars.length
-    this._barCount = visibleBarCount
-    if (visibleBarCount === 0) {
-      this._fingerprintBarCount = 0
-      return
-    }
-
-    const firstBar = bars[0]
-    const lastBar = bars[visibleBarCount - 1]
-
-    // O(1) fingerprint — identical to WebGL path
-    if (
-      visibleBarCount === this._fingerprintBarCount &&
-      firstBar.centerX === this._fingerprintFirstX &&
-      lastBar.centerX === this._fingerprintLastX &&
-      lastBar.close === this._fingerprintLastClose &&
-      lastBar.bodyColor === this._fingerprintLastBodyColor
-    ) return
-
-    const currentBarStep = visibleBarCount >= 2
-      ? bars[1].centerX - firstBar.centerX
-      : this._fingerprintBarStep
-    // Pure pan → update only pan offset uniform
-    if (
-      visibleBarCount === this._fingerprintBarCount &&
-      lastBar.close === this._fingerprintLastClose &&
-      lastBar.bodyColor === this._fingerprintLastBodyColor &&
-      firstBar.open === this._fingerprintFirstOpen &&
-      firstBar.close === this._fingerprintFirstClose &&
-      currentBarStep === this._fingerprintBarStep
-    ) {
-      this._panOffsetCss += firstBar.centerX - this._fingerprintFirstX
-      this._fingerprintFirstX = firstBar.centerX
-      this._fingerprintLastX = lastBar.centerX
-      this._vboVersion++
-      return
-    }
-
-    // Full re-upload
-    this._panOffsetCss = 0
-    this._fingerprintBarCount = visibleBarCount
-    this._fingerprintFirstX = firstBar.centerX
-    this._fingerprintLastX = lastBar.centerX
-    this._fingerprintLastClose = lastBar.close
-    this._fingerprintLastBodyColor = lastBar.bodyColor
-    this._fingerprintFirstOpen = firstBar.open
-    this._fingerprintFirstClose = firstBar.close
-    this._fingerprintBarStep = currentBarStep
-
-    this._ensureInstanceBuffer(visibleBarCount)
-
-    const f32 = this._stagingF32
-    const u8 = this._stagingU8
-    for (let i = 0; i < visibleBarCount; i++) {
-      this._writeBarIntoViews(bars[i], f32, u8, i << 3, i * BYTES_PER_BAR)
-    }
-
-    this._device.queue.writeBuffer(
-      this._instanceBuffer!,
-      0,
-      this._stagingBuf,
-      0,
-      visibleBarCount * BYTES_PER_BAR
-    )
-
-    // P2-C: write indirect draw buffer (vertexCount, instanceCount, 0, 0)
-    if (this._indirectBuffer !== null) {
-      const indirectData = new Uint32Array([VERTS_PER_BAR, visibleBarCount, 0, 0])
-      this._device.queue.writeBuffer(this._indirectBuffer, 0, indirectData)
-    }
-
-    // P2-A: invalidate render bundle whenever VBO changes
-    this._renderBundle = null
-    this._vboVersion++
-  }
-
-  /**
-   * O(1) partial update for the live tick.  No-op when LOD is active.
-   */
-  updateLastBar(bar: BarRenderData): void {
-    if (this._barCount === 0 || this._lodActive || this._instanceBuffer === null) return
-    this._fingerprintLastClose = bar.close
-    this._writeBarIntoViews(bar, this._singleBarF32, this._singleBarU8, 0, 0)
-    this._device.queue.writeBuffer(
-      this._instanceBuffer,
-      (this._barCount - 1) * BYTES_PER_BAR,
-      this._singleBarBuf
-    )
-    // P2-A: partial update also invalidates bundle (last bar color/price changed)
-    this._renderBundle = null
-    this._vboVersion++
+    // P2-C: the draw arguments (vertexCount, instanceCount, 0, 0)
+    queue.writeBuffer(this._indirectBuffer, 0, new Uint32Array([VERTS_PER_BAR, frame.count, 0, 0]))
   }
 
   // ── Render ────────────────────────────────────────────────────────────────
 
-  draw(
-    priceFrom: number,
-    priceRange: number,
-    barHalfWidth: number,
-    renderMode = 0,
-    ohlcHalfSize = 0
-  ): void {
-    if (this._barCount === 0 || this._instanceBuffer === null) return
+  /** Draws one frame. Parameters as in CandleWebGLRenderer. */
+  draw(priceFrom: number, priceRange: number, barHalfWidth: number, renderMode = 0, ohlcHalfSize = 0): void {
+    // A pane without any height has no texture to draw to.
+    if (this._canvas.width === 0 || this._canvas.height === 0) return
+    const frame = this._frame
+    if (!frame.shouldDraw(priceFrom, priceRange, barHalfWidth, renderMode, ohlcHalfSize)) return
+    this._lastDraw = [priceFrom, priceRange, barHalfWidth, renderMode, ohlcHalfSize]
 
-    // Incremental dirty gate — same logic as WebGL path
-    if (
-      this._vboVersion === this._drawnVersion &&
-      priceFrom === this._lastPriceFrom &&
-      priceRange === this._lastPriceRange &&
-      barHalfWidth === this._lastBarHalfWidth &&
-      renderMode === this._lastRenderMode &&
-      ohlcHalfSize === this._lastOhlcHalfSize
-    ) return
-
-    this._drawnVersion = this._vboVersion
-    this._lastPriceFrom = priceFrom
-    this._lastPriceRange = priceRange
-    this._lastBarHalfWidth = barHalfWidth
-    this._lastRenderMode = renderMode
-    this._lastOhlcHalfSize = ohlcHalfSize
-
-    const pr = getPixelRatio(this._canvas)
-    const pw = this._canvas.width
-    const ph = this._canvas.height
-
-    // Write uniform buffer (float32 layout matching the WGSL struct)
-    this._uniformData[0] = priceFrom
+    // Write uniform buffer (layout matching the WGSL struct)
+    this._uniformData[0] = priceFrom - frame.originPrice
     this._uniformData[1] = priceRange
-    this._uniformData[2] = pw
-    this._uniformData[3] = ph
-    this._uniformData[4] = pr
+    this._uniformData[2] = this._canvas.width
+    this._uniformData[3] = this._canvas.height
+    this._uniformData[4] = getPixelRatio(this._canvas)
     this._uniformData[5] = barHalfWidth
-    this._uniformData[6] = renderMode as unknown as number  // reinterpreted as u32 in WGSL
+    this._uniformU32[6] = renderMode
     this._uniformData[7] = ohlcHalfSize
-    this._uniformData[8] = this._panOffsetCss
+    this._uniformData[8] = frame.originX
     this._device.queue.writeBuffer(this._uniformBuffer, 0, this._uniformData)
 
-    // P2-A: Use render bundle on VBO-clean frames (uniforms still uploaded above).
-    // The bundle records the pipeline bind + draw call; uniform writes happen outside.
-    const vboClean = this._renderBundle !== null && this._bundleVboVersion === this._vboVersion
-
-    if (!vboClean) {
-      // Record a new render bundle
-      try {
-        const format = this._context.getCurrentTexture().format
-        const bundleEncoder = this._device.createRenderBundleEncoder({
-          colorFormats: [format]
-        })
-        bundleEncoder.setPipeline(this._pipeline)
-        bundleEncoder.setBindGroup(0, this._uniformBindGroup)
-        bundleEncoder.setVertexBuffer(0, this._instanceBuffer)
-        // P2-C: Use indirect draw if available, else fallback to direct draw
-        if (this._indirectBuffer !== null) {
-          bundleEncoder.drawIndirect(this._indirectBuffer, 0)
-        } else {
-          bundleEncoder.draw(VERTS_PER_BAR, this._barCount, 0, 0)
-        }
-        this._renderBundle = bundleEncoder.finish()
-        this._bundleVboVersion = this._vboVersion
-      } catch {
-        // Bundle recording failed (e.g., format mismatch) — fall through to direct encode
-        this._renderBundle = null
-      }
+    // P2-A: the bundle records the pipeline, the buffers and the indirect draw;
+    // what is in the buffers may change without recording it again.
+    if (this._renderBundle === null && this._instanceBuffer !== null) {
+      const bundleEncoder = this._device.createRenderBundleEncoder({ colorFormats: [this._format] })
+      bundleEncoder.setPipeline(this._pipeline)
+      bundleEncoder.setBindGroup(0, this._uniformBindGroup)
+      bundleEncoder.setVertexBuffer(0, this._instanceBuffer)
+      bundleEncoder.drawIndirect(this._indirectBuffer, 0)
+      this._renderBundle = bundleEncoder.finish()
     }
 
     const commandEncoder = this._device.createCommandEncoder()
 
-    // P6-B: add timestamp writes when supported
-    const tsWrites = (this._tsCanQuery && this._tsQuerySet !== null)
+    // P6-B: add timestamp writes when supported. A frame is not sampled while
+    // the previous sample is still being read back: submitting a copy into a
+    // mapped buffer is an error that drops the whole frame.
+    const sampleTime = this._tsCanQuery && !this._tsReadbackPending
+    const tsWrites = (sampleTime && this._tsQuerySet !== null)
       ? { querySet: this._tsQuerySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 }
       : undefined
 
@@ -759,24 +539,14 @@ export class CandleWebGPURenderer {
       ...(tsWrites !== undefined ? { timestampWrites: tsWrites } : {})
     })
 
-    if (this._renderBundle !== null) {
-      // P2-A: replay pre-recorded bundle
+    // Without bars the pass only clears the canvas.
+    if (this._renderBundle !== null && frame.count > 0) {
       renderPass.executeBundles([this._renderBundle])
-    } else {
-      // Fallback full encode
-      renderPass.setPipeline(this._pipeline)
-      renderPass.setBindGroup(0, this._uniformBindGroup)
-      renderPass.setVertexBuffer(0, this._instanceBuffer)
-      if (this._indirectBuffer !== null) {
-        renderPass.drawIndirect(this._indirectBuffer, 0)
-      } else {
-        renderPass.draw(VERTS_PER_BAR, this._barCount, 0, 0)
-      }
     }
     renderPass.end()
 
     // P6-B: resolve timestamps and schedule async readback
-    if (this._tsCanQuery && this._tsQuerySet !== null && this._tsResolveBuffer !== null && this._tsReadbackBuffer !== null) {
+    if (sampleTime && this._tsQuerySet !== null && this._tsResolveBuffer !== null && this._tsReadbackBuffer !== null) {
       commandEncoder.resolveQuerySet(this._tsQuerySet, 0, 2, this._tsResolveBuffer, 0)
       commandEncoder.copyBufferToBuffer(this._tsResolveBuffer, 0, this._tsReadbackBuffer, 0, 16)
     }
@@ -784,8 +554,9 @@ export class CandleWebGPURenderer {
     this._device.queue.submit([commandEncoder.finish()])
 
     // P6-B: async readback — does not block the GPU pipeline
-    if (this._tsCanQuery && this._tsReadbackBuffer !== null) {
+    if (sampleTime && this._tsReadbackBuffer !== null) {
       const readBuf = this._tsReadbackBuffer
+      this._tsReadbackPending = true
       void readBuf.mapAsync(GPUMapMode.READ).then(() => {
         try {
           const data = new BigUint64Array(readBuf.getMappedRange())
@@ -796,7 +567,18 @@ export class CandleWebGPURenderer {
           readBuf.unmap()
         }
       }).catch(() => { /* ignore — device lost etc. */ })
+        .finally(() => { this._tsReadbackPending = false })
     }
+  }
+
+  /**
+   * Draws the last frame again. A WebGPU canvas can only be read back in the
+   * same task that drew it, so an export calls this right before copying it.
+   */
+  redraw(): void {
+    if (this._lastDraw === null) return
+    this._frame.invalidate()
+    this.draw(...this._lastDraw)
   }
 
   /** P6-B: Returns average GPU render time in milliseconds (rolling mean). */
@@ -814,10 +596,10 @@ export class CandleWebGPURenderer {
   // ── Cleanup ───────────────────────────────────────────────────────────────
 
   destroy(): void {
+    this._destroyed = true
     this._instanceBuffer?.destroy()
     this._uniformBuffer.destroy()
-    // P2-C: destroy indirect draw buffer
-    this._indirectBuffer?.destroy()
+    this._indirectBuffer.destroy()
     // P6-B: destroy timestamp query resources
     try { this._tsQuerySet?.destroy() } catch { /* ignore */ }
     try { this._tsResolveBuffer?.destroy() } catch { /* ignore */ }

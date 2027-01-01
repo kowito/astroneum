@@ -36,7 +36,8 @@ const historicalVolatility: IndicatorTemplate<Hv, number> = {
         logReturns.push(0)
       }
 
-      if (i >= n) {
+      // A sample deviation needs at least two returns
+      if (n > 1 && i >= n) {
         const returns = logReturns.slice(i - n + 1, i + 1)
         const mean = returns.reduce((s, r) => s + r, 0) / n
         let sumSqDiff = 0

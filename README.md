@@ -40,7 +40,7 @@ TradingView-class features, zero licensing fees, and MIT license.
 - **18 drawing tools** — trend lines, Fibonacci (circle, spiral, extension, segment, fan), Gann boxes, pitchforks, Elliott waves, harmonic patterns (ABCD, XABCD), and **measure/ruler tool**
 - **Magnet/Snap** — snap to bar OHLC within 8px, angle snap to 0°/30°/45°/60°/90°
 - **Drawing style presets** (7 built-in + custom) with live preview and per-drawing color
-- **Undo/Redo** — `UndoManager` with 50-entry depth via Ctrl+Z / Ctrl+Y
+- **Undo/Redo** — `UndoManager` with 50-entry depth; bind `undo()` and `redo()` to your own keys or buttons
 - **Copy/Paste drawings** — Ctrl+C/V across charts via clipboard
 - **Lock all drawings** toggle
 - **Session visualizer** — auto session high/low/open/close lines
@@ -158,7 +158,7 @@ The pages below are the plain-Markdown versions, for reading on GitHub:
 | `theme` | `string` | `'dark'`, `'light'`, or `'high-contrast'` |
 | `barStyle` | `'candle' \| 'heikin_ashi'` | Candle rendering style |
 | `priceScale` | `'linear' \| 'log' \| 'percent' \| 'indexed'` | Price axis scale |
-| `locale` | `string` | BCP-47 locale (e.g. `'ja-JP'`) |
+| `locale` | `string` | Language, e.g. `'ja-JP'`; 18 are built in, and the chart loads the one it shows |
 | `drawingBarVisible` | `boolean` | Show drawing toolbar |
 | `mainIndicators` | `IndicatorDef[]` | Main pane indicators |
 | `subIndicators` | `string[]` | Sub-pane indicators (`['VOL', 'MACD', 'RSI']`); add `'LINE'` for a live close-price line chart pane under the candles |

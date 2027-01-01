@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
-import { deepSet, deepClone } from '../utils'
+import { afterEach, beforeEach, describe, it } from 'node:test'
+import { deepSet, deepClone, rafMergeTick } from '../utils'
+import type { CandleData } from '../types'
 
 describe('deepSet', () => {
   it('sets a top-level key', () => {
@@ -42,5 +43,48 @@ describe('deepClone', () => {
     const clone = deepClone(obj)
     assert.deepEqual(clone, obj)
     assert.notStrictEqual(clone.a, obj.a)
+  })
+})
+
+describe('rafMergeTick', () => {
+  const tick = (timestamp: number, close: number): CandleData =>
+    ({ timestamp, open: close, high: close + 1, low: close - 1, close, volume: 10, turnover: 100 })
+  let frames: Array<() => void> = []
+  const runFrame = (): void => { const due = frames; frames = []; due.forEach(frame => { frame() }) }
+
+  beforeEach(() => {
+    frames = []
+    Object.assign(globalThis, { requestAnimationFrame: (cb: () => void) => frames.push(cb) })
+  })
+  afterEach(() => { Reflect.deleteProperty(globalThis, 'requestAnimationFrame') })
+
+  it('merges the ticks of one bar', () => {
+    const out: CandleData[] = []
+    const dispatch = rafMergeTick(bar => { out.push(bar) })
+    dispatch(tick(1, 5))
+    dispatch(tick(1, 9))
+    runFrame()
+    assert.deepEqual(out, [{ timestamp: 1, open: 5, high: 10, low: 4, close: 9, volume: 20, turnover: 200 }])
+  })
+
+  it('never folds a new bar into the previous one', () => {
+    const out: CandleData[] = []
+    const dispatch = rafMergeTick(bar => { out.push(bar) })
+    dispatch(tick(1, 5))
+    dispatch(tick(2, 9))
+    runFrame()
+    assert.deepEqual(out, [tick(1, 5), tick(2, 9)])
+  })
+
+  it('keeps a tick dispatched from the callback', () => {
+    const out: number[] = []
+    const dispatch = rafMergeTick(bar => {
+      out.push(bar.close)
+      if (bar.close === 5) dispatch(tick(1, 6))
+    })
+    dispatch(tick(1, 5))
+    runFrame()
+    runFrame()
+    assert.deepEqual(out, [5, 6])
   })
 })

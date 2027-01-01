@@ -277,13 +277,15 @@ export function eachFigures<D = unknown> (
     switch (figure.type) {
       case 'circle': {
         figureIndex = circleCount
-        defaultFigureStyles = polygonFigureStyles(circleStyles[circleCount % circleStyleCount])
+        const circle = circleStyles[circleCount % circleStyleCount]
+        defaultFigureStyles = { ...circle, color: circle.noChangeColor }
         circleCount++
         break
       }
       case 'bar': {
         figureIndex = barCount
-        defaultFigureStyles = polygonFigureStyles(barStyles[barCount % barStyleCount])
+        const bar = barStyles[barCount % barStyleCount]
+        defaultFigureStyles = { ...bar, color: bar.noChangeColor }
         barCount++
         break
       }
@@ -311,19 +313,6 @@ export function eachFigures<D = unknown> (
       eachFigureCallback(figure, isValid(ss) ? { ...defaultFigureStyles, ...ss } : defaultFigureStyles, figureIndex)
     }
   })
-}
-
-// A polygon style with its colour defaulted, cached per style object: the
-// default styles are shared by every bar, so this allocates once, not per bar.
-const _polygonFigureStyles = new WeakMap<IndicatorPolygonStyle, IndicatorPolygonStyle & { color: string }>()
-
-function polygonFigureStyles (styles: IndicatorPolygonStyle): IndicatorPolygonStyle & { color: string } {
-  let withColor = _polygonFigureStyles.get(styles)
-  if (withColor === undefined) {
-    withColor = { ...styles, color: styles.noChangeColor }
-    _polygonFigureStyles.set(styles, withColor)
-  }
-  return withColor
 }
 
 export default class IndicatorImp<D = unknown, C = unknown, E = unknown> implements Indicator<D, C, E> {
@@ -376,6 +365,9 @@ export default class IndicatorImp<D = unknown, C = unknown, E = unknown> impleme
 
   private _prevIndicator: Indicator<D, C, E>
   private _lockSeriesPrecision = false
+  private _calcCount = 0
+  /** Number of the `calc` call whose result is shown. */
+  private _shownCalc = 0
 
   constructor (indicator: IndicatorTemplate<D, C, E>) {
     this.override(indicator)
@@ -383,7 +375,8 @@ export default class IndicatorImp<D = unknown, C = unknown, E = unknown> impleme
   }
 
   override (indicator: Partial<Indicator<D, C, E>>): void {
-    const { result, ...currentOthers } = this
+    // Without the previous snapshot, or every override would keep all earlier ones alive.
+    const { result, _prevIndicator, ...currentOthers } = this
     this._prevIndicator = { ...clone(currentOthers), result }
     const {
       id,
@@ -445,8 +438,12 @@ export default class IndicatorImp<D = unknown, C = unknown, E = unknown> impleme
     // point.  For a tick update only the last bar's value changes, so a full
     // recompute is also the cheapest correct strategy: on a 500-bar dataset
     // the entire EMA pass takes < 1 ms and runs at background priority.
+    const call = ++this._calcCount
     try {
       const result = await this.calc(dataList, this, context)
+      // An async calc can finish after one that started later.
+      if (call < this._shownCalc) return false
+      this._shownCalc = call
       this.result = result
       return true
     } catch (e) {

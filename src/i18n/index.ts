@@ -6,9 +6,10 @@ type LocaleMap = Partial<Record<LocaleKey, string>>
 /**
  * Statically bundled locale fallback.
  *
- * In v0.3.0 only `en-US` is bundled eagerly. The other 18 locales are
- * loaded on demand by `loadLocale(key)` via dynamic `import()`, which
- * lets a bundler split them into their own chunks. Consumers that only
+ * Only `en-US` is bundled eagerly. The other 17 locales are loaded on
+ * demand by `loadLocale(key)` via dynamic `import()`, which lets a
+ * bundler split them into their own chunks. A chart does this for its
+ * own language, see `useLoadedLocale`. Consumers that only
  * use English do not pay for the other dictionaries.
  *
  * If a locale is requested before its chunk arrives, lookups fall back
@@ -49,16 +50,19 @@ export function load(key: string, ls: LocaleMap): void {
   locales[key] = ls
 }
 
+/** Whether the texts of a locale are there, built in or registered. */
+export function hasLocale(key: string): boolean {
+  return locales[key] !== undefined
+}
+
 /**
  * Asynchronously load one of the built-in locales. Resolves with the
  * dictionary, or `null` when the locale is not a built-in (already
  * loaded locales return the cached map). Subsequent lookups for that
  * locale will return its translations.
  *
- * ```ts
- * await loadLocale('ja-JP')
- * chartRef.current?.setLocale('ja-JP')
- * ```
+ * Charts load their language themselves. Call this to have it ready before
+ * the first chart appears.
  */
 export function loadLocale(key: string): Promise<LocaleMap | null> {
   const cached = locales[key]
@@ -67,9 +71,11 @@ export function loadLocale(key: string): Promise<LocaleMap | null> {
   const loader = loaders[key]
   if (!loader) return Promise.resolve(null)
   inflight[key] = loader().then(mod => {
-    locales[key] = mod.default
+    // Texts that the application registered in the meantime stay.
+    return (locales[key] ??= mod.default)
+  }).finally(() => {
+    // Also after a failure, so that the next call tries again.
     delete inflight[key]
-    return mod.default
   })
   return inflight[key]
 }

@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type { Nullable, Chart } from '@/types'
-import { DRAWING_GROUP_ID } from '@/constants'
+import type ChartImp from '@/engine/Chart'
+import type { Overlay } from '@/engine/component/Overlay'
+
+import { captureDrawing, getDrawings, restoreDrawing, type OverlayState } from './overlayState'
 
 // ---------------------------------------------------------------------------
 // useClockTick
@@ -35,128 +38,145 @@ export function useClockTick(): string {
 }
 
 // ---------------------------------------------------------------------------
-// useKeyboardShortcuts — extended with zoom, pan, scroll shortcuts
+// useKeyboardShortcuts
 // ---------------------------------------------------------------------------
 
 const SCROLL_DISTANCE = 200   // CSS pixels per arrow-key press
-const WHEEL_ZOOM_STEP = 0.15 // zoom factor per wheel tick
+
+/** The root elements of the mounted charts. */
+const mountedRoots = new Set<HTMLElement>()
+/** The chart that the keyboard belongs to: where the user last pressed the pointer. */
+let activeRoot: HTMLElement | null = null
+let pointerSeen = false
+
+function trackActiveRoot(event: PointerEvent): void {
+  pointerSeen = true
+  activeRoot = [...mountedRoots].find(root => event.composedPath().includes(root)) ?? null
+}
+
+function isActive(root: HTMLElement): boolean {
+  if (root.contains(document.activeElement)) return true
+  // Before the first press, a chart that is alone on the page needs no click.
+  return pointerSeen ? activeRoot === root : mountedRoots.size === 1
+}
+
+function isTyping(): boolean {
+  const element = document.activeElement
+  return element instanceof HTMLElement &&
+    (element.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(element.tagName))
+}
+
+function getEventOverlays(chart: Chart): { selected: Nullable<Overlay>; drawing: Nullable<Overlay> } {
+  // The store knows them; the public chart interface has no method for it.
+  const store = (chart as ChartImp).getChartStore()
+  return {
+    selected: store.getClickOverlayInfo().overlay,
+    drawing: store.getProgressOverlayInfo()?.overlay ?? null
+  }
+}
+
+async function copyDrawings(chart: Chart): Promise<void> {
+  const overlays = getDrawings(chart).map(captureDrawing)
+  if (overlays.length > 0) await navigator.clipboard.writeText(JSON.stringify({ overlays }))
+}
+
+async function pasteDrawings(chart: Chart): Promise<void> {
+  const state = JSON.parse(await navigator.clipboard.readText()) as { overlays?: OverlayState[] } | null
+  if (!Array.isArray(state?.overlays)) return
+  state.overlays.forEach(overlay => { restoreDrawing(chart, overlay) })
+}
 
 /**
- * Registers keyboard and mouse shortcuts for chart navigation.
+ * Registers keyboard shortcuts for chart navigation.
  *
- * | Shortcut            | Action                                 |
- * |---------------------|----------------------------------------|
- * | Delete / Backspace  | Remove selected overlay                |
- * | Escape              | Cancel drawing tool                     |
- * | Arrow Left / Right  | Pan chart by one step                   |
- * | Page Up / Down      | Scroll by one screen width               |
- * | Home / End          | Jump to start / end of data              |
- * | Ctrl+Z              | Undo (placeholder — UndoManager pending) |
- * | Mouse wheel         | Zoom centered on cursor                  |
+ * | Shortcut            | Action                                    |
+ * |---------------------|-------------------------------------------|
+ * | Delete / Backspace  | Remove the selected drawing               |
+ * | Escape              | Cancel the drawing in progress            |
+ * | Arrow Left / Right  | Pan chart by one step                     |
+ * | Page Up / Down      | Scroll by five steps                      |
+ * | Home / End          | Jump to start / end of data               |
+ * | Ctrl/Cmd+C, +V      | Copy and paste the drawings               |
  *
- * Returns a stable cleanup function.
+ * They work on the chart that the user pressed last, and not while typing or
+ * while one of the chart's dialogs is open. Zooming with the wheel is part of
+ * the engine.
  */
-export function useKeyboardShortcuts(widgetRef: React.RefObject<Nullable<Chart>>): () => void {
-  const latestCleanup = useRef<() => void>(() => { })
-
+export function useKeyboardShortcuts(
+  widgetRef: React.RefObject<Nullable<Chart>>,
+  rootRef: React.RefObject<HTMLElement | null>
+): void {
   useEffect(() => {
-    const handleKeyDown = (keyboardEvent: KeyboardEvent): void => {
-      const tag = (document.activeElement as HTMLElement)?.tagName?.toLowerCase()
-      if (tag === 'input' || tag === 'textarea') return
-      const widget = widgetRef.current
-      if (!widget) return
+    const root = rootRef.current
+    if (root === null) return
 
-      switch (keyboardEvent.key) {
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      const widget = widgetRef.current
+      if (
+        widget === null || event.defaultPrevented || !isActive(root) || isTyping() ||
+        root.querySelector('.astroneum-modal') !== null
+      ) return
+
+      if (event.ctrlKey || event.metaKey || event.altKey) {
+        if (event.altKey || event.shiftKey) return
+        const key = event.key.toLowerCase()
+        // Text that the user has selected on the page is what they want to copy.
+        if (key === 'c' && (window.getSelection()?.isCollapsed ?? true)) {
+          copyDrawings(widget).catch(() => { /* no clipboard access */ })
+        } else if (key === 'v') {
+          pasteDrawings(widget).catch(() => { /* no clipboard access, or not drawings */ })
+        }
+        return
+      }
+
+      switch (event.key) {
         case 'Delete':
-        case 'Backspace':
-          widget.removeOverlay()
+        case 'Backspace': {
+          const { selected } = getEventOverlays(widget)
+          if (selected === null || selected.lock) return
+          widget.removeOverlay({ id: selected.id })
           break
-        case 'Escape':
-          widget.removeOverlay({ groupId: DRAWING_GROUP_ID })
+        }
+        case 'Escape': {
+          const { drawing } = getEventOverlays(widget)
+          if (drawing === null) return
+          widget.removeOverlay({ id: drawing.id })
           break
+        }
         case 'ArrowLeft':
-          keyboardEvent.preventDefault()
           widget.scrollByDistance(SCROLL_DISTANCE)
           break
         case 'ArrowRight':
-          keyboardEvent.preventDefault()
           widget.scrollByDistance(-SCROLL_DISTANCE)
           break
         case 'PageUp':
-          keyboardEvent.preventDefault()
           widget.scrollByDistance(SCROLL_DISTANCE * 5)
           break
         case 'PageDown':
-          keyboardEvent.preventDefault()
           widget.scrollByDistance(-SCROLL_DISTANCE * 5)
           break
         case 'Home':
-          keyboardEvent.preventDefault()
           widget.scrollToDataIndex(0)
           break
         case 'End':
-          keyboardEvent.preventDefault()
           widget.scrollToRealTime()
           break
+        default: return
       }
-
-      // Copy/paste drawings via Ctrl+C / Ctrl+V
-      if (keyboardEvent.ctrlKey || keyboardEvent.metaKey) {
-        if (keyboardEvent.key === 'c' || keyboardEvent.key === 'C') {
-          const overlays = widget.getOverlays()
-          if (overlays.length > 0) {
-            const state = { overlays: overlays.map(o => ({ name: o.name, points: o.points, styles: o.styles, lock: o.lock, visible: o.visible })) }
-            navigator.clipboard.writeText(JSON.stringify(state)).catch(() => { })
-          }
-        } else if (keyboardEvent.key === 'v' || keyboardEvent.key === 'V') {
-          navigator.clipboard.readText().then(text => {
-            try {
-              const state = JSON.parse(text) as { overlays?: Array<{ name: string; points?: unknown; styles?: unknown; lock?: boolean; visible?: boolean }> }
-              if (state.overlays) {
-                for (const o of state.overlays) {
-                  widget.createOverlay({ name: o.name, points: o.points as never, styles: o.styles as never, lock: o.lock, visible: o.visible })
-                }
-              }
-            } catch { /* invalid clipboard data */ }
-          }).catch(() => { })
-        }
-      }
+      event.preventDefault()
     }
 
-    const handleWheel = (e: WheelEvent): void => {
-      const widget = widgetRef.current
-      if (!widget) return
-
-      // Only zoom if the chart container area has focus (avoid zooming when
-      // scrolling page content past the chart).
-      const chartEl = (e.target as HTMLElement)?.closest('.astroneum-widget')
-      if (!chartEl) return
-
-      e.preventDefault()
-
-      // Zoom direction: scroll up = zoom in (scale > 1), scroll down = zoom out (scale < 1)
-      const dir = e.deltaY < 0 ? 1 : -1
-      const scale = 1 + dir * WHEEL_ZOOM_STEP
-
-      // Zoom centered on the cursor's X position within the chart
-      const rect = chartEl.getBoundingClientRect()
-      const x = e.clientX - rect.left
-      const y = e.clientY - rect.top
-      widget.zoomAtCoordinate(scale, { x, y })
-    }
-
+    if (mountedRoots.size === 0) document.addEventListener('pointerdown', trackActiveRoot, true)
+    mountedRoots.add(root)
     document.addEventListener('keydown', handleKeyDown)
-    document.addEventListener('wheel', handleWheel, { passive: false })
-
-    const cleanup = (): void => {
+    return () => {
       document.removeEventListener('keydown', handleKeyDown)
-      document.removeEventListener('wheel', handleWheel)
+      mountedRoots.delete(root)
+      if (activeRoot === root) activeRoot = null
+      if (mountedRoots.size === 0) {
+        document.removeEventListener('pointerdown', trackActiveRoot, true)
+        pointerSeen = false
+      }
     }
-    latestCleanup.current = cleanup
-    return cleanup
-  }, [widgetRef])
-
-  // Return stable wrapper that delegates to latest cleanup
-  const stableCleanup = useRef<() => void>(() => { latestCleanup.current() })
-  return stableCleanup.current
+  }, [])
 }

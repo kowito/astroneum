@@ -4,20 +4,25 @@ import type Nullable from '../common/Nullable'
 import type { CandleColorCompareRule, SmoothLineStyle } from '../common/Styles'
 import { formatValue } from '../common/utils/format'
 import { logWarn } from '../common/utils/logger'
+import { createPluginViewport, type PluginViewport } from '../common/utils/pluginViewport'
 import { isFunction, isNumber, isValid } from '../common/utils/typeChecks'
 import type Coordinate from '../common/Coordinate'
+import { UpdateLevel } from '../common/Updater'
 import { INDICATOR_PLUGIN_RUNTIME_KEY } from '../../constants'
 
 import { eachFigures, type IndicatorFigure, type IndicatorFigureAttrs, type IndicatorFigureStyle } from '../component/Indicator'
-import { getLineRenderer, getOrCreateLineRenderer, getOrCreateSharedIndicatorGLCanvas, getSharedIndicatorGLCanvas } from '../common/IndicatorLineWebGLRenderer'
+import { destroyLineRenderer, getLineRenderer, getOrCreateLineRenderer } from '../common/IndicatorLineWebGLRenderer'
+import { destroySharedIndicatorGLCanvas, drawVolumeBackdrop, getOrCreateSharedIndicatorGLCanvas, getSharedIndicatorGLCanvas } from '../common/SharedIndicatorGLCanvas'
 import { getIndicatorPluginRenderer, getOrCreateIndicatorPluginRenderer } from '../common/IndicatorPluginWebGLRenderer'
-import { getOrCreateRectRenderer, getRectRenderer, isGpuRectEligible } from '../common/IndicatorRectWebGLRenderer'
+import { destroyRectRenderer, getOrCreateRectRenderer, getRectRenderer, isGpuRectEligible } from '../common/IndicatorRectWebGLRenderer'
 import {
   InstanceStaging, packRect, packSegment, type Rgba,
   RECT_BYTES, RECT_FLOATS, RECT_COLOR_OFFSET, SEGMENT_BYTES, SEGMENT_FLOATS, SEGMENT_COLOR_OFFSET
 } from '../common/instancePacking'
 import { getOrCreateColor } from '../common/candleShaders'
 import { WebGLCanvas } from '../common/WebGLCanvas'
+
+import type { YAxis } from '../component/YAxis'
 
 import CandleBarView, { type CandleBarOptions } from './CandleBarView'
 
@@ -48,63 +53,10 @@ function getPluginRuntimeData (indicator: { extendData?: unknown }): IndicatorPl
   return runtimeData as IndicatorPluginRuntimeData
 }
 
-function createPluginViewport (
-  chart: {
-    getDataList: () => Array<{ timestamp?: number }>
-    getVisibleRange: () => { realFrom: number, realTo: number }
-  },
-  yAxis: { getRange: () => { realFrom: number, realTo: number } },
-  bounding: { width: number, height: number }
-): {
-    priceMin: number
-    priceMax: number
-    timeMin: number
-    timeMax: number
-    resolution: [number, number]
-  } {
-  const dataList = chart.getDataList()
-  const visibleRange = chart.getVisibleRange()
-  const priceRange = yAxis.getRange()
-  const width = Math.max(1, Math.floor(bounding.width))
-  const height = Math.max(1, Math.floor(bounding.height))
-
-  const priceMin = Math.min(priceRange.realFrom, priceRange.realTo)
-  const priceMax = Math.max(priceRange.realFrom, priceRange.realTo)
-
-  if (dataList.length === 0) {
-    return {
-      priceMin,
-      priceMax,
-      timeMin: 0,
-      timeMax: 0,
-      resolution: [width, height]
-    }
-  }
-
-  const maxIndex = dataList.length - 1
-  const fromIndex = Math.min(maxIndex, Math.max(0, Math.floor(visibleRange.realFrom)))
-  const toExclusive = Math.min(dataList.length, Math.max(1, Math.ceil(visibleRange.realTo)))
-  const toIndex = Math.min(maxIndex, Math.max(fromIndex, toExclusive - 1))
-
-  const firstTimestamp = Number(dataList[fromIndex]?.timestamp ?? 0)
-  const lastTimestamp = Number(dataList[toIndex]?.timestamp ?? firstTimestamp)
-
-  return {
-    priceMin,
-    priceMax,
-    timeMin: Math.min(firstTimestamp, lastTimestamp),
-    timeMax: Math.max(firstTimestamp, lastTimestamp),
-    resolution: [width, height]
-  }
-}
-
-/** The backdrop behind volume bars, as CSS for the GPU layer (see drawImp). */
-const VOLUME_BACKDROP = 'linear-gradient(to top, rgba(46, 116, 255, 0.24) 0%, rgba(46, 116, 255, 0.08) 45%, rgba(46, 116, 255, 0) 100%)'
-
 /** Solid, straight lines with a plain colour go to the GPU; dashed, smooth and gradient lines stay on Canvas2D. */
 function isGpuLineEligible (styles: SmoothLineStyle): boolean {
   return styles.style !== 'dashed' &&
-    styles.smooth !== true &&
+    (styles.smooth === false || styles.smooth === undefined || styles.smooth === 0) && // a number is the amount
     typeof styles.color === 'string' &&
     styles.color !== 'transparent' &&
     styles.color !== ''
@@ -137,7 +89,20 @@ export default class IndicatorView extends CandleBarView {
   private readonly _lineStaging = new InstanceStaging(SEGMENT_BYTES, 1024)
   private readonly _rectStaging = new InstanceStaging(RECT_BYTES, 512)
   private readonly _colorCache = new Map<string, Rgba>()
-  private _backdropOnGl = false
+
+  private readonly _redraw = (): void => {
+    const pane = this.getWidget().getPane()
+    pane.getChart().updatePane(UpdateLevel.Main, pane.getId())
+  }
+
+  /** The GL context of the shared layer is gone: from now on Canvas2D draws its content. */
+  private readonly _onSharedLayerLost = (): void => {
+    const widget = this.getWidget()
+    destroyLineRenderer(widget)
+    destroyRectRenderer(widget)
+    destroySharedIndicatorGLCanvas(widget)
+    this._redraw()
+  }
 
   override getCandleBarOptions (): Nullable<CandleBarOptions> {
     const pane = this.getWidget().getPane()
@@ -192,19 +157,9 @@ export default class IndicatorView extends CandleBarView {
     const hasVolumeIndicator = indicators.some(indicator => indicator.visible && indicator.series === 'volume')
     const backdropLayer = getSharedIndicatorGLCanvas(widget)
     if (backdropLayer !== null) {
-      if (hasVolumeIndicator !== this._backdropOnGl) {
-        backdropLayer.canvas.style.background = hasVolumeIndicator ? VOLUME_BACKDROP : ''
-        this._backdropOnGl = hasVolumeIndicator
-      }
+      backdropLayer.setVolumeBackdrop(hasVolumeIndicator)
     } else if (hasVolumeIndicator) {
-      const gradient = ctx.createLinearGradient(0, bounding.height, 0, 0)
-      gradient.addColorStop(0, 'rgba(46, 116, 255, 0.24)')
-      gradient.addColorStop(0.45, 'rgba(46, 116, 255, 0.08)')
-      gradient.addColorStop(1, 'rgba(46, 116, 255, 0)')
-      ctx.save()
-      ctx.fillStyle = gradient
-      ctx.fillRect(0, 0, bounding.width, bounding.height)
-      ctx.restore()
+      drawVolumeBackdrop(ctx, bounding.width, bounding.height)
     }
 
     // GPU-eligible figures from every indicator are packed into two instance
@@ -235,13 +190,7 @@ export default class IndicatorView extends CandleBarView {
       renderGL: (
         gl: WebGL2RenderingContext,
         output: unknown[],
-        viewport: {
-          priceMin: number
-          priceMax: number
-          timeMin: number
-          timeMax: number
-          resolution: [number, number]
-        },
+        viewport: PluginViewport,
         vbo: WebGLBuffer
       ) => void
     }> = []
@@ -265,7 +214,7 @@ export default class IndicatorView extends CandleBarView {
           isFunction(pluginRenderGL)
         ) {
           if (pluginRenderer === undefined) {
-            pluginRenderer = getOrCreateIndicatorPluginRenderer(widget, widget.getContainer())
+            pluginRenderer = getOrCreateIndicatorPluginRenderer(widget, widget.getContainer(), this._redraw)
           }
           if (pluginRenderer !== null) {
             pluginGpuDraws.push({
@@ -281,6 +230,7 @@ export default class IndicatorView extends CandleBarView {
 
         if (!isCover && indicator.draw !== null) {
           ctx.save()
+          ctx.setLineDash([]) // figures drawn before may have left their dashes
           isCover = indicator.draw({
             ctx,
             chart,
@@ -485,10 +435,11 @@ export default class IndicatorView extends CandleBarView {
       activePluginRenderer.resize(width, height)
       // Always clear the plugin layer every frame to avoid stale WebGL content.
       activePluginRenderer.beginFrame()
+      activePluginRenderer.retainVbos(new Set(indicators.map(indicator => indicator.id)))
 
       if (pluginGpuDraws.length > 0) {
         const gl = activePluginRenderer.getContext()
-        const viewport = createPluginViewport(chart, yAxis, bounding)
+        const viewport = createPluginViewport(chart, xAxis, yAxis, bounding)
         pluginGpuDraws.forEach(({ indicatorId, indicator, output, runtimeData, renderGL }) => {
           try {
             const vbo = activePluginRenderer.getOrCreateVbo(indicatorId)
@@ -506,9 +457,10 @@ export default class IndicatorView extends CandleBarView {
 
             const fallbackDraw = indicator.draw
             if (isFunction(fallbackDraw)) {
+              ctx.save()
+              ctx.globalCompositeOperation = 'source-over'
+              ctx.setLineDash([])
               try {
-                ctx.save()
-                ctx.globalCompositeOperation = 'source-over'
                 fallbackDraw({
                   ctx,
                   chart,
@@ -517,7 +469,6 @@ export default class IndicatorView extends CandleBarView {
                   xAxis,
                   yAxis
                 })
-                ctx.restore()
               } catch (fallbackError) {
                 const fallbackErrorMessage = fallbackError instanceof Error ? fallbackError.message : String(fallbackError)
                 logWarn(
@@ -525,6 +476,8 @@ export default class IndicatorView extends CandleBarView {
                   'indicator.draw',
                   `plugin \`${indicatorId}\` render2D fallback failed (${fallbackErrorMessage}).`
                 )
+              } finally {
+                ctx.restore()
               }
             }
           }
@@ -532,13 +485,13 @@ export default class IndicatorView extends CandleBarView {
       }
     }
 
-    // GPU flush: one shared canvas per pane, cleared once, then grid, rects
-    // and lines in that order. The renderers upload only when their packed
+    // GPU flush: one shared canvas per pane, cleared once, then rects and
+    // lines in that order. The renderers upload only when their packed
     // bytes changed, and nothing is drawn when nothing changed.
     const { width, height } = bounding
     const hasGpuWork = rectStaging.count > 0 || lineStaging.count > 0
     const activeShared = hasGpuWork
-      ? getOrCreateSharedIndicatorGLCanvas(widget, widget.getContainer())
+      ? getOrCreateSharedIndicatorGLCanvas(widget, widget.getContainer(), this._onSharedLayerLost)
       : getSharedIndicatorGLCanvas(widget)
 
     if (activeShared !== null) {
@@ -557,11 +510,9 @@ export default class IndicatorView extends CandleBarView {
       activeLineRenderer?.upload(lineStaging)
 
       const anyDirty = (activeRectRenderer?.isDirty() ?? false) ||
-                       (activeLineRenderer?.isDirty() ?? false) ||
-                       (activeLineRenderer?.isGridDirty() ?? false)
+                       (activeLineRenderer?.isDirty() ?? false)
       if (anyDirty) {
         activeShared.beginFrame()
-        activeLineRenderer?.drawGrid()
         activeRectRenderer?.draw()
         activeLineRenderer?.draw()
       }

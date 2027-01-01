@@ -55,6 +55,7 @@ const directionalMovementIndex: IndicatorTemplate<Dmi, number> = {
     const result: Dmi[] = []
     dataList.forEach((candleData, i) => {
       const dmi: Dmi = {}
+      result.push(dmi) // first, as an average over one value reads this row
       const prevCandleData = dataList[i - 1] ?? candleData
       const preClose = prevCandleData.close
       const high = candleData.high
@@ -105,7 +106,6 @@ const directionalMovementIndex: IndicatorTemplate<Dmi, number> = {
           }
         }
       }
-      result.push(dmi)
     })
     return result
   }

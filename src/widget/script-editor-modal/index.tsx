@@ -90,7 +90,7 @@ const ScriptEditorModal: Component<ScriptEditorModalProps> = props => {
 
         <textarea
           className="script-editor-textarea"
-          spellcheck={false}
+          spellCheck={false}
           value={source}
           onInput={e => { setSource((e.target).value); props.onSourceChange?.((e.target).value); setCompiled(''); setError('') }}
           aria-label="Script source code"

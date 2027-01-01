@@ -1,21 +1,27 @@
 import type { CandleData, IndicatorPlugin, Viewport } from '@/types'
 
+import { createPriceScale, formatRowPrice, priceRowIndex } from './priceRows'
+
+/** Share of the volume that makes up the value area. */
+const VALUE_AREA = 0.7
+
 /**
  * Volume Profile indicator — horizontal histogram of volume at each price level.
  *
  * Usage:
  *   import { volumeProfilePlugin } from 'astroneum'
  *   registerIndicatorPlugin(volumeProfilePlugin)
- *   chart.createIndicator({ name: 'volume_profile' })
+ *   // On the candle pane, whose price scale it needs.
+ *   chart.createIndicator({ name: 'volume_profile' }, true, { id: 'candle_pane' })
  *
- * Or set it as a sub-indicator:
- *   <AstroneumChart subIndicators={['VOL', 'volume_profile']} />
+ * Or as a main indicator:
+ *   <AstroneumChart mainIndicators={[{ name: 'EMA' }, { name: 'volume_profile' }]} />
  */
 
 export interface VolumeProfileRow {
   price: number
   volume: number
-  /** Cumulative volume from top → this level */
+  /** Cumulative volume from the lowest level up to and including this one */
   cumulative: number
 }
 
@@ -47,8 +53,7 @@ function computeVolumeProfile(
     // Simple allocation: distribute volume uniformly across bar's HL range
     const barRange = bar.high - bar.low
     if (barRange <= 0) {
-      const row = Math.floor((bar.close - priceLow) / step)
-      if (row >= 0 && row < rowsCount) buckets[row] += vol
+      buckets[priceRowIndex(bar.close, priceLow, step, rowsCount)] += vol
     } else {
       // Proportional distribution
       const volPerUnit = vol / barRange
@@ -80,10 +85,36 @@ function computeVolumeProfile(
   return rows
 }
 
+/**
+ * The rows around the busiest one that hold 70% of the volume: the next row up
+ * or down is added, whichever has more volume, until the share is reached.
+ */
+export function findValueArea(rows: VolumeProfileRow[]): { poc: number; low: number; high: number } {
+  let poc = 0
+  let total = 0
+  rows.forEach((row, index) => {
+    total += row.volume
+    if (row.volume > rows[poc].volume) poc = index
+  })
+
+  let low = poc
+  let high = poc
+  let volume = rows[poc]?.volume ?? 0
+  while (volume < total * VALUE_AREA && (low > 0 || high < rows.length - 1)) {
+    const below = rows[low - 1]?.volume ?? -1
+    const above = rows[high + 1]?.volume ?? -1
+    if (above >= below) high++
+    else low--
+    volume += Math.max(above, below)
+  }
+  return { poc, low, high }
+}
+
 export const volumeProfilePlugin: IndicatorPlugin<VolumeProfileRow> = {
   name: 'volume_profile',
   shortName: 'VProfile',
   calcParams: [30], // default 30 rows/buckets
+  perBar: false,
 
   calc(data: CandleData[], params: number[]): VolumeProfileRow[] {
     const rowsCount = Math.max(5, Math.min(100, Math.round(params[0] ?? 30)))
@@ -95,13 +126,13 @@ export const volumeProfilePlugin: IndicatorPlugin<VolumeProfileRow> = {
     output: VolumeProfileRow[],
     viewport: Viewport
   ): void {
-    if (output.length === 0) return
+    if (output.length < 2) return
 
-    const [width, height] = viewport.resolution
-    const priceMin = viewport.priceMin as number
-    const priceMax = viewport.priceMax as number
-    const priceRange = priceMax - priceMin
-    if (priceRange <= 0) return
+    const width = viewport.resolution[0]
+    const scale = createPriceScale(viewport)
+    if (scale === null) return
+    const step = output[1].price - output[0].price
+    const rowHeight = Math.max(1, scale.height(step) - 1)
 
     // Find max volume for scaling
     let maxVol = 0
@@ -111,38 +142,24 @@ export const volumeProfilePlugin: IndicatorPlugin<VolumeProfileRow> = {
     const barMaxWidth = width * 0.25
     const barX = width - barMaxWidth - 8 // Right side of chart
 
-    // Find POC
-    let pocRow = output[0]
-    for (const row of output) {
-      if (row.volume > pocRow.volume) pocRow = row
-    }
+    const { poc, low, high } = findValueArea(output)
 
-    // Calculate value area (70% of total volume)
-    const totalVol = output[output.length - 1].cumulative
-    const vaThreshold = totalVol * 0.70
-
-    for (const row of output) {
-      // Y position: top of chart = highest price
-      const yRatio = (row.price - priceMin) / priceRange
-      const y = Math.round(height * (1 - yRatio))
-
+    output.forEach((row, index) => {
+      const y = scale.y(row.price + step / 2)
       const barWidth = Math.max(1, (row.volume / maxVol) * barMaxWidth)
 
       // Value Area: green, outside: gray
-      const inValueArea = row.cumulative >= (totalVol - vaThreshold) / 2 &&
-        row.cumulative <= totalVol - (totalVol - vaThreshold) / 2
-
-      ctx.fillStyle = row === pocRow
+      ctx.fillStyle = index === poc
         ? 'rgba(255, 235, 59, 0.7)'     // POC — amber
-        : inValueArea
+        : index >= low && index <= high
           ? 'rgba(76, 175, 80, 0.5)'    // Value Area — green
           : 'rgba(158, 158, 158, 0.4)'  // Outside — gray
 
-      ctx.fillRect(barX, y - 1, barWidth, Math.max(1, height / output.length - 1))
-    }
+      ctx.fillRect(barX, y, barWidth, rowHeight)
+    })
 
     // Draw POC line
-    const pocY = Math.round(height * (1 - (pocRow.price - priceMin) / priceRange))
+    const pocY = Math.round(scale.y(output[poc].price))
     ctx.strokeStyle = 'rgba(255, 235, 59, 0.9)'
     ctx.lineWidth = 1
     ctx.setLineDash([4, 2])
@@ -156,7 +173,7 @@ export const volumeProfilePlugin: IndicatorPlugin<VolumeProfileRow> = {
     ctx.fillStyle = 'rgba(255, 235, 59, 0.9)'
     ctx.font = '10px sans-serif'
     ctx.textAlign = 'left'
-    ctx.fillText(`POC ${pocRow.price.toFixed(2)}`, 4, pocY - 3)
+    ctx.fillText(`POC ${formatRowPrice(output[poc].price, step)}`, 4, pocY - 3)
   },
 }
 

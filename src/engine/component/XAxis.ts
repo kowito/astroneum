@@ -109,7 +109,10 @@ export default abstract class XAxisImp extends AxisImp implements XAxis {
         if (i < from) continue
         const timestamp = chartStore.dataIndexToTimestamp(i)
         if (!isNumber(timestamp)) continue
-        if (timestamp % niceIntervalMs !== 0) continue
+        // The first bar of each interval. Bars need not sit on the boundary itself: a US
+        // session opens at 13:30 UTC, so its hourly bars never do.
+        const prevTimestamp = chartStore.dataIndexToTimestamp(i - 1)
+        if (isNumber(prevTimestamp) && Math.floor(prevTimestamp / niceIntervalMs) === Math.floor(timestamp / niceIntervalMs)) continue
         const coord = this.convertToPixel(i)
         // Ensure labels don't crowd (min tickTextWidth gap)
         if (coord - lastCoord < tickTextWidth) continue

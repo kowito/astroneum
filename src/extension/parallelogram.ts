@@ -24,7 +24,10 @@ const parallelogram: OverlayTemplate = {
       ]
     }
     if (coordinates.length === 3) {
-      const coordinate = { x: coordinates[0].x + (coordinates[2].x - coordinates[1].x), y: coordinates[2].y }
+      const coordinate = {
+        x: coordinates[0].x + (coordinates[2].x - coordinates[1].x),
+        y: coordinates[0].y + (coordinates[2].y - coordinates[1].y)
+      }
       return [
         {
           type: 'polygon',
@@ -34,20 +37,6 @@ const parallelogram: OverlayTemplate = {
       ]
     }
     return []
-  },
-  performEventPressedMove: ({ points, performPointIndex, performPoint }) => {
-    if (performPointIndex < 2) {
-      // @ts-expect-error points[n].price is not typed on the engine overlay type
-      points[0].price = performPoint.price
-      // @ts-expect-error points[n].price is not typed on the engine overlay type
-      points[1].price = performPoint.price
-    }
-  },
-  performEventMoveForDrawing: ({ currentStep, points, performPoint }) => {
-    if (currentStep === 2) {
-      // @ts-expect-error points[n].price is not typed on the engine overlay type
-      points[0].price = performPoint.price
-    }
   }
 }
 

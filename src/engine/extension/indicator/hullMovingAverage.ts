@@ -11,18 +11,14 @@ interface Hma {
  *
  * Reduces lag of traditional moving averages by using weighted
  * calculations of the difference of two WMAs.
- *
- * Implementation uses a running WMA helper for O(n²) total complexity.
  */
 
-function wma(closes: number[], period: number): number {
-  if (closes.length < period) return NaN
+/** Weighted average of the `period` values ending at `end`; the newest weighs most. */
+function wma(values: number[], end: number, period: number): number {
   let sum = 0
   let weightSum = 0
-  const start = closes.length - period
-  for (let i = 0; i < period; i++) {
-    const weight = i + 1
-    sum += closes[start + i] * weight
+  for (let weight = 1; weight <= period; weight++) {
+    sum += values[end - period + weight] * weight
     weightSum += weight
   }
   return sum / weightSum
@@ -46,24 +42,14 @@ const hullMovingAverage: IndicatorTemplate<Hma, number> = {
     const result: Hma[] = []
 
     // Precompute all raw = 2*WMA(close, n/2) - WMA(close, n) values first
-    const rawValues: number[] = []
-    for (let i = 0; i < dataList.length; i++) {
-      const closes = dataList.slice(0, i + 1).map(d => d.close)
-      if (closes.length >= n) {
-        const w1 = wma(closes, n)
-        const w2 = wma(closes, halfN)
-        rawValues.push(2 * w2 - w1)
-      } else {
-        rawValues.push(NaN)
-      }
-    }
+    const closes = dataList.map(d => d.close)
+    const rawValues = closes.map((_, i) => i >= n - 1 ? 2 * wma(closes, i, halfN) - wma(closes, i, n) : NaN)
 
     // Now compute WMA of raw values over sqrtN periods
     for (let i = 0; i < dataList.length; i++) {
       const resultItem: Hma = {}
       if (i >= n + sqrtN - 2) {
-        const rawWindow = rawValues.slice(i - (sqrtN - 1), i + 1)
-        resultItem.hma = wma(rawWindow, sqrtN)
+        resultItem.hma = wma(rawValues, i, sqrtN)
       }
       result.push(resultItem)
     }

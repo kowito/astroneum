@@ -25,6 +25,8 @@ const correlationCoefficient: IndicatorTemplate<Corr, number> = {
     return dataList.map((candleData, i) => {
       const result: Corr = {}
       if (i >= n - 1) {
+        // A constant shift doesn't change the correlation, and makes a flat window exactly zero.
+        const base = candleData.close
         let sumX = 0
         let sumY = 0
         let sumXy = 0
@@ -32,7 +34,7 @@ const correlationCoefficient: IndicatorTemplate<Corr, number> = {
         let sumY2 = 0
         for (let j = 0; j < n; j++) {
           const x = j + 1
-          const y = dataList[i - (n - 1) + j].close
+          const y = dataList[i - (n - 1) + j].close - base
           sumX += x
           sumY += y
           sumXy += x * y
@@ -41,7 +43,7 @@ const correlationCoefficient: IndicatorTemplate<Corr, number> = {
         }
         const num = n * sumXy - sumX * sumY
         const den = Math.sqrt((n * sumX2 - sumX * sumX) * (n * sumY2 - sumY * sumY))
-        result.corr = den !== 0 ? num / den : 0
+        result.corr = den > 0 ? num / den : 0
       }
       return result
     })

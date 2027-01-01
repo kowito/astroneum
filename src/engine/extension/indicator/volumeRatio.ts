@@ -23,24 +23,28 @@ const volumeRatio: IndicatorTemplate<Vr, number> = {
   ],
   calc: (dataList, indicator) => {
     const params = indicator.calcParams
-    let uvs = 0
-    let dvs = 0
-    let pvs = 0
     let vrSum = 0
     const result: Vr[] = []
-    dataList.forEach((candleData, i) => {
+    dataList.forEach((_, i) => {
       const vr: Vr = {}
-      const close = candleData.close
-      const preClose = (dataList[i - 1] ?? candleData).close
-      const volume = candleData.volume ?? 0
-      if (close > preClose) {
-        uvs += volume
-      } else if (close < preClose) {
-        dvs += volume
-      } else {
-        pvs += volume
-      }
+      result.push(vr) // first, as an average over one value reads this row
       if (i >= params[0] - 1) {
+        // Summed per bar, not rolled: float residue left by a rolling sum is not zero when the window is.
+        let uvs = 0
+        let dvs = 0
+        let pvs = 0
+        for (let j = i - (params[0] - 1); j <= i; j++) {
+          const close = dataList[j].close
+          const preClose = (dataList[j - 1] ?? dataList[j]).close
+          const volume = dataList[j].volume ?? 0
+          if (close > preClose) {
+            uvs += volume
+          } else if (close < preClose) {
+            dvs += volume
+          } else {
+            pvs += volume
+          }
+        }
         const halfPvs = pvs / 2
         if (dvs + halfPvs === 0) {
           vr.vr = 0
@@ -52,20 +56,7 @@ const volumeRatio: IndicatorTemplate<Vr, number> = {
           vr.maVr = vrSum / params[1]
           vrSum -= (result[i - (params[1] - 1)].vr ?? 0)
         }
-
-        const agoData = dataList[i - (params[0] - 1)]
-        const agoPreData = dataList[i - params[0]] ?? agoData
-        const agoClose = agoData.close
-        const agoVolume = agoData.volume ?? 0
-        if (agoClose > agoPreData.close) {
-          uvs -= agoVolume
-        } else if (agoClose < agoPreData.close) {
-          dvs -= agoVolume
-        } else {
-          pvs -= agoVolume
-        }
       }
-      result.push(vr)
     })
     return result
   }

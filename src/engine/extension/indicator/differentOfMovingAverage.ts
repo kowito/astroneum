@@ -26,6 +26,7 @@ const differentOfMovingAverage: IndicatorTemplate<Dma, number> = {
     const result: Dma[] = []
     dataList.forEach((candleData, i) => {
       const dma: Dma = {}
+      result.push(dma) // first, as an average over one value reads this row
       const close = candleData.close
       closeSum1 += close
       closeSum2 += close
@@ -49,7 +50,6 @@ const differentOfMovingAverage: IndicatorTemplate<Dma, number> = {
           dmaSum -= (result[i - (params[2] - 1)].dma ?? 0)
         }
       }
-      result.push(dma)
     })
     return result
   }

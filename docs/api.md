@@ -14,7 +14,7 @@
 | `period` | `Period` | ✓ | — | Initial timeframe |
 | `datafeed` | `Datafeed` | ✓ | — | Data source implementation |
 | `theme` | `'light' \| 'dark'` | | `getSystemTheme()` | UI theme. Omit to auto-detect OS color scheme. |
-| `locale` | `string` | | `'en-US'` | UI locale key |
+| `locale` | `string` | | `'en-US'` | Language of the UI. The chart loads the built-in ones itself, see [Languages](#languages) |
 | `timezone` | `string` | | `'Asia/Shanghai'` | IANA timezone identifier for the X-axis |
 | `watermark` | `string \| Node` | | Astroneum logo SVG | Watermark rendered in the chart center |
 | `styles` | `DeepPartial<Styles>` | | `{}` | Deep-partial engine style override |
@@ -57,7 +57,7 @@ Returns the full resolved engine style object.
 ```typescript
 setLocale(locale: string): void
 ```
-Switches the UI and engine locale. The locale key must have been registered with `loadLocales()` (for UI strings) and the engine's `registerLocale()` (for OHLC/indicator labels).
+Switches the language. The chart loads the texts of a built-in language itself and keeps the previous language until they are there. Your own languages have to be registered with `loadLocales()`. See [Languages](#languages).
 
 ### `getLocale()`
 ```typescript
@@ -165,24 +165,33 @@ focus rings.
 
 ---
 
-## Lazy locales
+## Languages
 
-Only `en-US` is bundled with the main entry. Load any other built-in
-locale on demand:
+Set the `locale` prop or call `setLocale()`. The chart loads the texts
+itself: only `en-US` is part of the main entry, each of the other 17
+built-in languages is a file of its own. Until that file is there, the
+chart shows the language it had before, or English when it has just been
+created. It also shows English, with a warning in the console, when the
+file fails to load.
+
+To have a language ready before the first chart appears, load it in
+advance:
 
 ```ts
 import { loadLocale, BUILTIN_LOCALES } from 'astroneum'
 
 await loadLocale('ja-JP')
-chartRef.current?.setLocale('ja-JP')
 
 console.log(BUILTIN_LOCALES) // ['en-US', 'zh-CN', 'ja-JP', ...]
 ```
 
 `loadLocale(key)` resolves with the dictionary on success, or `null`
 when `key` is not a built-in locale. Concurrent calls for the same
-locale are de-duplicated. To register a fully custom locale,
-keep using `loadLocales(key, dictionary)`.
+locale are de-duplicated.
+
+Register your own language, or your own texts for a built-in one, with
+`loadLocales(key, dictionary)`. The dictionary replaces the built-in one;
+texts that it lacks are shown in English.
 
 ---
 
@@ -309,10 +318,8 @@ Returns a dispatcher that schedules `fn` on the next `requestAnimationFrame`, co
 ```typescript
 import { rafMergeTick } from 'astroneum'
 
-const cancel = rafMergeTick(incomingTick, (merged) => {
-  chart.updateBar(merged)
-})
-// Call cancel() to stop
+const dispatch = rafMergeTick(merged => callback(merged)) // the `subscribe` callback of your datafeed
+webSocket.onmessage = e => dispatch(parseTick(e.data)) // safe to call 500×/s
 ```
 
 OHLCV-aware frame coalescer for WebSocket burst handling. Merges all ticks arriving within the same `requestAnimationFrame` frame into one financially accurate bar:
@@ -321,6 +328,8 @@ OHLCV-aware frame coalescer for WebSocket burst handling. Merges all ticks arriv
 - `low` = min across ticks
 - `close` = last tick
 - `volume` = sum across ticks
+
+A tick with another `timestamp` starts a new bar; the bar before it is delivered first.
 
 ### `EventBus`
 
@@ -343,12 +352,10 @@ Zero-dependency, type-safe synchronous event bus.
 import { TickAnimator } from 'astroneum'
 import type { TickAnimatorOptions } from 'astroneum'
 
-const opts: TickAnimatorOptions = { duration: 120 } // ms
-const animator = new TickAnimator(opts, (frame) => {
-  chart.updateLastBar(frame)
-})
+const options: TickAnimatorOptions = { duration: 120 } // ms
+const animator = new TickAnimator(frame => callback(frame), options) // the `subscribe` callback of your datafeed
 
-animator.push(newTick)
+animator.feed(newTick)
 animator.cancel()
 ```
 
@@ -475,7 +482,8 @@ interface IndicatorPlugin<TOutput> {
   name: string
   shortName?: string
   calcParams?: number[]
-  calc(data: CandleData[], params: number[]): TOutput[]
+  calc(data: CandleData[], params: number[]): TOutput[] | Promise<TOutput[]>
+  perBar?: boolean // false: calc does not return one entry per bar
   render2D?(ctx: CanvasRenderingContext2D, output: TOutput[], viewport: Viewport): void
   renderGL?(gl: WebGL2RenderingContext, output: TOutput[], viewport: Viewport, vbo: WebGLBuffer): void
 }
@@ -556,11 +564,13 @@ interface Viewport {
   priceMax: Price
   timeMin: Timestamp
   timeMax: Timestamp
+  barFrom: number // data index at the left edge, fractional
+  barTo: number   // data index at the right edge, fractional
   resolution: readonly [width: number, height: number]
 }
 ```
 
-Represents the currently visible region of the chart canvas. Used for coordinate-space transforms in custom `IndicatorPlugin` renderers.
+Represents the currently visible region of the chart canvas. Used for coordinate-space transforms in custom `IndicatorPlugin` renderers. The centre of bar `i` is at `(i - barFrom) / (barTo - barFrom) * width`.
 
 ---
 
@@ -572,7 +582,7 @@ Represents the currently visible region of the chart canvas. Used for coordinate
 | `MultiChartLayout` | Multi-chart layout manager |
 | `BarReplay` | Historical bar replay engine |
 | `DrawingTemplates` | Save/load drawing style templates |
-| `AlertManager` | Price alert creation and monitoring |
+| `AlertManager` | Price alerts. Open charts check those of their symbol; call `check()` for symbols without a chart |
 | `ScriptEngine` | Runs [Pine Script](./pine-script.md) and JavaScript indicators (`compile()` auto-registers them) |
 | `registerIndicator` | Register a raw engine `IndicatorTemplate` |
 | `getSupportedIndicators` | List all registered indicator names |

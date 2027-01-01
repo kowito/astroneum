@@ -6,13 +6,13 @@ import { Modal, Select } from '@/component'
 import type { SelectDataSourceItem } from '@/component'
 import i18n from '@/i18n'
 
-import { createTimezoneSelectOptions } from './data'
+import { createTimezoneSelectOptions, translateTimezone } from './data'
 
 export interface TimezoneModalProps {
   locale: string
-  timezone: SelectDataSourceItem
+  timezone: string
   onClose: () => void
-  onConfirm: (timezone: SelectDataSourceItem) => void
+  onConfirm: (timezone: string) => void
 }
 
 const TimezoneModal: Component<TimezoneModalProps> = props => {
@@ -37,8 +37,8 @@ const TimezoneModal: Component<TimezoneModalProps> = props => {
       <Select
         className="astroneum-select-inline"
         style={{ width: '100%' }}
-        value={innerTimezone.text}
-        onSelected={(tz) => { setInnerTimezone(tz as SelectDataSourceItem) }}
+        value={translateTimezone(innerTimezone, props.locale)}
+        onSelected={(tz) => { setInnerTimezone((tz as SelectDataSourceItem).key) }}
         dataSource={timezoneOptions}/>
     </Modal>
   )

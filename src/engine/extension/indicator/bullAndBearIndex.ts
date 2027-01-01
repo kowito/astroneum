@@ -7,6 +7,7 @@ interface Bbi {
 /**
  * 多空指标
  * 公式: BBI = (MA(CLOSE, M) + MA(CLOSE, N) + MA(CLOSE, O) + MA(CLOSE, P)) / 4
+ * With a different number of periods, the average of that many MAs.
  *
  */
 const bullAndBearIndex: IndicatorTemplate<Bbi, number> = {
@@ -39,7 +40,7 @@ const bullAndBearIndex: IndicatorTemplate<Bbi, number> = {
         mas.forEach(ma => {
           maSum += ma
         })
-        bbi.bbi = maSum / 4
+        bbi.bbi = maSum / params.length
       }
       return bbi
     })

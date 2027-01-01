@@ -1,25 +1,29 @@
 import type { PathStyle } from '../../common/Styles'
-import { isValid } from '../../common/utils/typeChecks'
 
 import type { FigureTemplate } from '../../component/Figure'
 import { checkCoordinateOnRect } from './rect'
 
-function drawEllipticalArc (ctx: CanvasRenderingContext2D, x1: number, y1: number, args: number[], offsetX: number, offsetY: number, isRelative: boolean): void {
-  const [rx, ry, rotation, largeArcFlag, sweepFlag, x2, y2] = args
+function drawEllipticalArc (ctx: CanvasRenderingContext2D, x1: number, y1: number, args: number[], targetX: number, targetY: number): void {
+  const [rx, ry, rotation, largeArcFlag, sweepFlag] = args
 
-  const targetX = isRelative ? x1 + x2 : x2 + offsetX
-  const targetY = isRelative ? y1 + y2 : y2 + offsetY
+  if (x1 === targetX && y1 === targetY) {
+    return
+  }
+  if (rx === 0 || ry === 0) {
+    ctx.lineTo(targetX, targetY)
+    return
+  }
 
-  const segments = ellipticalArcToBeziers(x1, y1, rx, ry, rotation, largeArcFlag, sweepFlag, targetX, targetY)
+  const segments = ellipticalArcToBeziers(x1, y1, Math.abs(rx), Math.abs(ry), rotation, largeArcFlag, sweepFlag, targetX, targetY)
 
   segments.forEach(segment => {
     ctx.bezierCurveTo(segment[0], segment[1], segment[2], segment[3], segment[4], segment[5])
   })
 }
 
-function ellipticalArcToBeziers (x1: number, y1: number, rx: number, ry: number, rotation: number, largeArcFlag: number, sweepFlag: number, x2: number, y2: number): number[][] {
-  const { cx, cy, startAngle, deltaAngle } = computeEllipticalArcParameters(
-    x1, y1, rx, ry, rotation, largeArcFlag, sweepFlag, x2, y2
+function ellipticalArcToBeziers (x1: number, y1: number, radiusX: number, radiusY: number, rotation: number, largeArcFlag: number, sweepFlag: number, x2: number, y2: number): number[][] {
+  const { cx, cy, rx, ry, phi, startAngle, deltaAngle } = computeEllipticalArcParameters(
+    x1, y1, radiusX, radiusY, rotation, largeArcFlag, sweepFlag, x2, y2
   )
 
   const segments: number[][] = []
@@ -28,14 +32,14 @@ function ellipticalArcToBeziers (x1: number, y1: number, rx: number, ry: number,
     const start = startAngle + (i * deltaAngle) / numSegments
     const end = startAngle + ((i + 1) * deltaAngle) / numSegments
 
-    const bezier = ellipticalArcToBezier(cx, cy, rx, ry, rotation, start, end)
+    const bezier = ellipticalArcToBezier(cx, cy, rx, ry, phi, start, end)
     segments.push(bezier)
   }
 
   return segments
 }
 
-function computeEllipticalArcParameters (x1: number, y1: number, rx: number, ry: number, rotation: number, largeArcFlag: number, sweepFlag: number, x2: number, y2: number): { cx: number; cy: number; startAngle: number; deltaAngle: number } {
+function computeEllipticalArcParameters (x1: number, y1: number, rx: number, ry: number, rotation: number, largeArcFlag: number, sweepFlag: number, x2: number, y2: number): { cx: number; cy: number; rx: number; ry: number; phi: number; startAngle: number; deltaAngle: number } {
   const phi = (rotation * Math.PI) / 180
 
   const dx = (x1 - x2) / 2
@@ -67,7 +71,8 @@ function computeEllipticalArcParameters (x1: number, y1: number, rx: number, ry:
     deltaAngle -= 2 * Math.PI
   }
 
-  return { cx, cy, startAngle, deltaAngle }
+  // Radii too small to reach both ends were scaled up above, so they go back too.
+  return { cx, cy, rx, ry, phi, startAngle, deltaAngle }
 }
 
 /**
@@ -76,7 +81,7 @@ function computeEllipticalArcParameters (x1: number, y1: number, rx: number, ry:
  * @param cy
  * @param rx
  * @param ry
- * @param rotation
+ * @param rotation in radians
  * @param startAngle
  * @param endAngle
  * @returns
@@ -102,163 +107,115 @@ function ellipticalArcToBezier (cx: number, cy: number, rx: number, ry: number, 
   return [cp1x, cp1y, cp2x, cp2y, x2, y2]
 }
 
+/** Number of arguments that one segment of each SVG path command takes. */
+const COMMAND_SIZES: Record<string, number> = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0 }
+
+function tracePath (ctx: CanvasRenderingContext2D, path: string, offsetX: number, offsetY: number): void {
+  // The pen position carries over from one command to the next.
+  let currentX = offsetX
+  let currentY = offsetY
+  let startX = currentX
+  let startY = currentY
+  // Last control point of the previous curve, mirrored by the S and T shorthands.
+  let control: { type: 'cubic' | 'quadratic', x: number, y: number } | null = null
+
+  const commands = path.match(/[MLHVCSQTAZ][^MLHVCSQTAZ]*/gi) ?? []
+  commands.forEach(command => {
+    const isRelative = command[0] === command[0].toLowerCase()
+    let type = command[0].toUpperCase()
+    const values = (command.slice(1).match(/[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) ?? []).map(Number)
+    const size = COMMAND_SIZES[type]
+    if (type === 'Z') {
+      ctx.closePath()
+      currentX = startX
+      currentY = startY
+      control = null
+      return
+    }
+    // One letter can be followed by the arguments of several segments.
+    for (let i = 0; i + size <= values.length; i += size) {
+      const args = values.slice(i, i + size)
+      const originX = isRelative ? currentX : offsetX
+      const originY = isRelative ? currentY : offsetY
+      // Every command but H and V ends with the target point.
+      let x = args[size - 2] + originX
+      let y = args[size - 1] + originY
+      let nextControl: typeof control = null
+      switch (type) {
+        case 'M': {
+          ctx.moveTo(x, y)
+          startX = x
+          startY = y
+          type = 'L' // further pairs are lines
+          break
+        }
+        case 'L': {
+          ctx.lineTo(x, y)
+          break
+        }
+        case 'H': {
+          x = args[0] + originX
+          y = currentY
+          ctx.lineTo(x, y)
+          break
+        }
+        case 'V': {
+          x = currentX
+          y = args[0] + originY
+          ctx.lineTo(x, y)
+          break
+        }
+        case 'C': {
+          nextControl = { type: 'cubic', x: args[2] + originX, y: args[3] + originY }
+          ctx.bezierCurveTo(args[0] + originX, args[1] + originY, nextControl.x, nextControl.y, x, y)
+          break
+        }
+        case 'S': {
+          const mirrored = control?.type === 'cubic' ? control : { x: currentX, y: currentY }
+          nextControl = { type: 'cubic', x: args[0] + originX, y: args[1] + originY }
+          ctx.bezierCurveTo(2 * currentX - mirrored.x, 2 * currentY - mirrored.y, nextControl.x, nextControl.y, x, y)
+          break
+        }
+        case 'Q': {
+          nextControl = { type: 'quadratic', x: args[0] + originX, y: args[1] + originY }
+          ctx.quadraticCurveTo(nextControl.x, nextControl.y, x, y)
+          break
+        }
+        case 'T': {
+          const mirrored = control?.type === 'quadratic' ? control : { x: currentX, y: currentY }
+          nextControl = { type: 'quadratic', x: 2 * currentX - mirrored.x, y: 2 * currentY - mirrored.y }
+          ctx.quadraticCurveTo(nextControl.x, nextControl.y, x, y)
+          break
+        }
+        case 'A': {
+          // reference https://www.w3.org/TR/SVG/implnote.html#ArcImplementationNotes
+          drawEllipticalArc(ctx, currentX, currentY, args, x, y)
+          break
+        }
+        default: { break }
+      }
+      currentX = x
+      currentY = y
+      control = nextControl
+    }
+  })
+}
+
 export function drawPath (ctx: CanvasRenderingContext2D, attrs: PathAttrs | PathAttrs[], styles: Partial<PathStyle>): void {
   let paths: PathAttrs[] = []
   paths = paths.concat(attrs)
   const { lineWidth = 1, color = 'currentColor' } = styles
   ctx.lineWidth = lineWidth
   ctx.strokeStyle = color
+  ctx.fillStyle = color
   ctx.setLineDash([])
   paths.forEach(({ x, y, path }) => {
-    const commands = path.match(/[MLHVCSQTAZ][^MLHVCSQTAZ]*/gi)
-    if (isValid(commands)) {
-      const offsetX = x
-      const offsetY = y
-      ctx.beginPath()
-      commands.forEach(command => {
-        let currentX = 0
-        let currentY = 0
-        let startX = 0
-        let startY = 0
-        const type = command[0]
-        const args = command.slice(1).trim().split(/[\s,]+/).map(Number)
-        switch (type) {
-          case 'M':
-            currentX = args[0] + offsetX
-            currentY = args[1] + offsetY
-            ctx.moveTo(currentX, currentY)
-            startX = currentX
-            startY = currentY
-            break
-          case 'm':
-            currentX += args[0]
-            currentY += args[1]
-            ctx.moveTo(currentX, currentY)
-            startX = currentX
-            startY = currentY
-            break
-          case 'L':
-            currentX = args[0] + offsetX
-            currentY = args[1] + offsetY
-            ctx.lineTo(currentX, currentY)
-            break
-          case 'l':
-            currentX += args[0]
-            currentY += args[1]
-            ctx.lineTo(currentX, currentY)
-            break
-          case 'H':
-            currentX = args[0] + offsetX
-            ctx.lineTo(currentX, currentY)
-            break
-          case 'h':
-            currentX += args[0]
-            ctx.lineTo(currentX, currentY)
-            break
-          case 'V':
-            currentY = args[0] + offsetY
-            ctx.lineTo(currentX, currentY)
-            break
-          case 'v':
-            currentY += args[0]
-            ctx.lineTo(currentX, currentY)
-            break
-          case 'C':
-            ctx.bezierCurveTo(
-              args[0] + offsetX, args[1] + offsetY,
-              args[2] + offsetX, args[3] + offsetY,
-              args[4] + offsetX, args[5] + offsetY
-            )
-            currentX = args[4] + offsetX
-            currentY = args[5] + offsetY
-            break
-          case 'c':
-            ctx.bezierCurveTo(
-              currentX + args[0], currentY + args[1],
-              currentX + args[2], currentY + args[3],
-              currentX + args[4], currentY + args[5]
-            )
-            currentX += args[4]
-            currentY += args[5]
-            break
-          case 'S':
-            ctx.bezierCurveTo(
-              currentX, currentY,
-              args[0] + offsetX, args[1] + offsetY,
-              args[2] + offsetX, args[3] + offsetY
-            )
-            currentX = args[2] + offsetX
-            currentY = args[3] + offsetY
-            break
-          case 's':
-            ctx.bezierCurveTo(
-              currentX, currentY,
-              currentX + args[0], currentY + args[1],
-              currentX + args[2], currentY + args[3]
-            )
-            currentX += args[2]
-            currentY += args[3]
-            break
-          case 'Q':
-            ctx.quadraticCurveTo(
-              args[0] + offsetX, args[1] + offsetY,
-              args[2] + offsetX, args[3] + offsetY
-            )
-            currentX = args[2] + offsetX
-            currentY = args[3] + offsetY
-            break
-          case 'q':
-            ctx.quadraticCurveTo(
-              currentX + args[0], currentY + args[1],
-              currentX + args[2], currentY + args[3]
-            )
-            currentX += args[2]
-            currentY += args[3]
-            break
-          case 'T':
-            ctx.quadraticCurveTo(
-              currentX, currentY,
-              args[0] + offsetX, args[1] + offsetY
-            )
-            currentX = args[0] + offsetX
-            currentY = args[1] + offsetY
-            break
-          case 't':
-            ctx.quadraticCurveTo(
-              currentX, currentY,
-              currentX + args[0], currentY + args[1]
-            )
-            currentX += args[0]
-            currentY += args[1]
-            break
-          case 'A':
-            // arc
-            // reference https://www.w3.org/TR/SVG/implnote.html#ArcImplementationNotes
-            drawEllipticalArc(ctx, currentX, currentY, args, offsetX, offsetY, false)
-            currentX = args[5] + offsetX
-            currentY = args[6] + offsetY
-            break
-          case 'a':
-            // arc
-            // reference https://www.w3.org/TR/SVG/implnote.html#ArcImplementationNotes
-            drawEllipticalArc(ctx, currentX, currentY, args, offsetX, offsetY, true)
-            currentX += args[5]
-            currentY += args[6]
-            break
-          case 'Z':
-          case 'z':
-            ctx.closePath()
-            currentX = startX
-            currentY = startY
-            break
-          default: { break }
-        }
-      })
-      if (styles.style === 'fill') {
-        ctx.fill()
-      } else {
-        ctx.stroke()
-      }
+    ctx.beginPath()
+    tracePath(ctx, path, x, y)
+    if (styles.style === 'fill') {
+      ctx.fill()
+    } else {
+      ctx.stroke()
     }
   })
 }

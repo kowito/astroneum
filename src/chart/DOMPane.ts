@@ -1,5 +1,7 @@
 import type { IndicatorPlugin, Viewport, CandleData } from '@/types'
 
+import { createPriceScale, formatRowPrice, priceRowIndex } from './priceRows'
+
 /**
  * Depth of Market (DOM) / Order Book indicator plugin.
  *
@@ -14,7 +16,8 @@ import type { IndicatorPlugin, Viewport, CandleData } from '@/types'
  * Usage:
  *   import { domPlugin } from 'astroneum'
  *   registerIndicatorPlugin(domPlugin)
- *   chart.createIndicator({ name: 'dom', calcParams: [20] }) // 20 price levels
+ *   // On the candle pane, whose price scale it needs. 20 price levels.
+ *   chart.createIndicator({ name: 'dom', calcParams: [20] }, true, { id: 'candle_pane' })
  */
 
 export interface DOMLevel {
@@ -53,7 +56,14 @@ function computeDOM(data: CandleData[], levels = 20): DOMLevel[] {
       // Bars whose close is below this level = buying pressure (bid)
       // Bars whose close is above this level = selling pressure (ask)
       const barRange = bar.high - bar.low
-      if (barRange <= 0) continue
+      if (barRange <= 0) {
+        // The whole bar traded at one price.
+        if (levels - 1 - priceRowIndex(bar.close, priceLow, step, levels) === i) {
+          if (bar.close <= levelPrice) bidVolume += vol
+          else askVolume += vol
+        }
+        continue
+      }
 
       // Proportional volume allocation
       const volPerUnit = vol / barRange
@@ -85,6 +95,7 @@ export const domPlugin: IndicatorPlugin<DOMLevel> = {
   name: 'dom',
   shortName: 'DOM',
   calcParams: [20],
+  perBar: false,
 
   calc(data: CandleData[], params: number[]): DOMLevel[] {
     const levels = Math.max(5, Math.min(50, Math.round(params[0] ?? 20)))
@@ -96,17 +107,15 @@ export const domPlugin: IndicatorPlugin<DOMLevel> = {
     output: DOMLevel[],
     viewport: Viewport
   ): void {
-    if (output.length === 0) return
+    if (output.length < 2) return
 
     const [width, height] = viewport.resolution
-    const priceMin = viewport.priceMin as number
-    const priceMax = viewport.priceMax as number
-    const priceRange = priceMax - priceMin
-    if (priceRange <= 0) return
+    const scale = createPriceScale(viewport)
+    if (scale === null) return
 
     const barMaxWidth = width * 0.3
     const barX = width - barMaxWidth - 8
-    const rowHeight = Math.max(2, Math.floor(height / output.length))
+    const step = output[0].price - output[1].price
 
     // Find max for scaling
     let maxVol = 0
@@ -117,10 +126,9 @@ export const domPlugin: IndicatorPlugin<DOMLevel> = {
     if (maxVol === 0) return
 
     for (const row of output) {
-      const yRatio = (row.price - priceMin) / priceRange
-      if (yRatio < 0 || yRatio > 1) continue
-
-      const y = Math.round(height * (1 - yRatio))
+      const y = scale.y(row.price + step / 2)
+      const rowHeight = Math.max(1, scale.height(step) - 1)
+      if (y + rowHeight < 0 || y > height) continue
 
       const bidWidth = (row.bidVolume / maxVol) * barMaxWidth
       const askWidth = (row.askVolume / maxVol) * barMaxWidth
@@ -144,12 +152,10 @@ export const domPlugin: IndicatorPlugin<DOMLevel> = {
     ctx.textAlign = 'right'
 
     const top = output[0]
-    const topY = Math.round(height * (1 - (top.price - priceMin) / priceRange))
-    ctx.fillText(top.price.toFixed(2), width - 4, Math.max(12, topY + 4))
+    ctx.fillText(formatRowPrice(top.price, step), width - 4, Math.max(12, scale.y(top.price) + 4))
 
     const bottom = output[output.length - 1]
-    const bottomY = Math.round(height * (1 - (bottom.price - priceMin) / priceRange))
-    ctx.fillText(bottom.price.toFixed(2), width - 4, Math.min(height - 4, bottomY + 4))
+    ctx.fillText(formatRowPrice(bottom.price, step), width - 4, Math.min(height - 4, scale.y(bottom.price) + 4))
   },
 }
 

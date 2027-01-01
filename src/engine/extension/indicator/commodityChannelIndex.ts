@@ -22,24 +22,24 @@ const commodityChannelIndex: IndicatorTemplate<Cci, number> = {
   calc: (dataList, indicator) => {
     const params = indicator.calcParams
     const p = params[0] - 1
-    let tpSum = 0
     const tpList: number[] = []
     return dataList.map((candleData, i) => {
       const cci: Cci = {}
       const tp = (candleData.high + candleData.low + candleData.close) / 3
-      tpSum += tp
       tpList.push(tp)
       if (i >= p) {
-        const maTp = tpSum / params[0]
-        const sliceTpList = tpList.slice(i - p, i + 1)
+        // Measured from the current price, so that a flat window is exactly zero.
+        let offsetSum = 0
+        for (let j = i - p; j <= i; j++) {
+          offsetSum += tpList[j] - tp
+        }
+        const maOffset = offsetSum / params[0]
         let sum = 0
-        sliceTpList.forEach(tp => {
-          sum += Math.abs(tp - maTp)
-        })
+        for (let j = i - p; j <= i; j++) {
+          sum += Math.abs(tpList[j] - tp - maOffset)
+        }
         const md = sum / params[0]
-        cci.cci = md !== 0 ? (tp - maTp) / md / 0.015 : 0
-        const agoTp = (dataList[i - p].high + dataList[i - p].low + dataList[i - p].close) / 3
-        tpSum -= agoTp
+        cci.cci = md !== 0 ? -maOffset / md / 0.015 : 0
       }
       return cci
     })

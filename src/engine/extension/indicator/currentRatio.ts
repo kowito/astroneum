@@ -50,18 +50,24 @@ const currentRatio: IndicatorTemplate<Cr, number> = {
     let ma4Sum = 0
     const ma4List: number[] = []
     const result: Cr[] = []
-    dataList.forEach((candleData, dataIndex) => {
+    const prevMid = (i: number): number => {
+      const prevData = dataList[i - 1] ?? dataList[i]
+      return (prevData.high + prevData.low) / 2
+    }
+    dataList.forEach((_, dataIndex) => {
       const currentRatioValue: Cr = {}
-      const prevData = dataList[dataIndex - 1] ?? candleData
-      const prevMid = (prevData.high + prevData.close + prevData.low + prevData.open) / 4
-
-      const highSubPreMid = Math.max(0, candleData.high - prevMid)
-
-      const preMidSubLow = Math.max(0, prevMid - candleData.low)
-
+      result.push(currentRatioValue) // first, as an average over one value reads this row
       if (dataIndex >= params[0] - 1) {
-        if (preMidSubLow !== 0) {
-          currentRatioValue.cr = highSubPreMid / preMidSubLow * 100
+        // Summed per bar, not rolled: float residue left by a rolling sum is not zero when the window is.
+        let highSubPreMidSum = 0
+        let preMidSubLowSum = 0
+        for (let j = dataIndex - (params[0] - 1); j <= dataIndex; j++) {
+          const mid = prevMid(j)
+          highSubPreMidSum += Math.max(0, dataList[j].high - mid)
+          preMidSubLowSum += Math.max(0, mid - dataList[j].low)
+        }
+        if (preMidSubLowSum !== 0) {
+          currentRatioValue.cr = highSubPreMidSum / preMidSubLowSum * 100
         } else {
           currentRatioValue.cr = 0
         }
@@ -98,7 +104,6 @@ const currentRatio: IndicatorTemplate<Cr, number> = {
           ma4Sum -= (result[dataIndex - (params[4] - 1)].cr ?? 0)
         }
       }
-      result.push(currentRatioValue)
     })
     return result
   }

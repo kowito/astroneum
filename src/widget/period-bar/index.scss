@@ -9,6 +9,19 @@
   box-sizing: border-box;
   border-bottom: solid 1px var(--astroneum-border-color);
   background-color: var(--astroneum-background-color);
+  // Very narrow charts: the bar scrolls instead of running out of the chart.
+  overflow: auto hidden;
+  scrollbar-width: none;
+  white-space: nowrap;
+
+  .menu-container, .symbol, .period {
+    flex-shrink: 0;
+  }
+
+  // The bar cuts off what is outside of it.
+  &[role='toolbar'] [role='button']:focus-visible {
+    outline-offset: -2px;
+  }
 
   .menu-container {
     display: flex;
@@ -101,6 +114,11 @@
     align-items: center;
     justify-content: center;
     height: 100%;
+    // Without room for all labels only the icons are left: a button that is too
+    // narrow wraps its label to a second line, which is out of sight.
+    min-width: 37px;
+    flex-wrap: wrap;
+    overflow: hidden;
     padding: 0 10px;
     border-right: solid 1px var(--astroneum-border-color);
     color: var(--astroneum-text-second-color);
@@ -114,7 +132,7 @@
     }
     svg {
       width: 15px;
-      height: 15px;
+      height: 100%;
     }
   }
 

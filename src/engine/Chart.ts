@@ -33,6 +33,7 @@ import CandlePane from './pane/CandlePane'
 import IndicatorPane from './pane/IndicatorPane'
 import XAxisPane from './pane/XAxisPane'
 import type DrawPane from './pane/DrawPane'
+import type Pane from './pane/Pane'
 import SeparatorPane from './pane/SeparatorPane'
 
 import { type PaneOptions, PANE_DEFAULT_HEIGHT, PaneIdConstants, PANE_MIN_HEIGHT } from './pane/types'
@@ -46,6 +47,9 @@ import type { OverlayFilter, Overlay, OverlayCreate, OverlayOverride } from './c
 import { getIndicatorClass } from './extension/indicator/index'
 
 import Event from './Event'
+
+/** Quiet time after the last burst of long tasks before quality goes back up. */
+const QUALITY_RECOVERY_DELAY = 5000
 
 export type DomPosition = 'root' | 'main' | 'yAxis'
 
@@ -110,6 +114,9 @@ export default class ChartImp implements Chart {
 
   private _layoutPending = false
   private _layoutRafId = 0
+  private _destroyed = false
+
+  private _scrollAnimation: Nullable<Animation> = null
 
   private readonly _cacheYAxisWidth = { left: 0, right: 0 }
 
@@ -122,6 +129,7 @@ export default class ChartImp implements Chart {
   private _qualityTier: 'high' | 'low' = 'high'
   private _longTaskCount = 0
   private _longTaskWindowStart = 0
+  private _qualityRecoveryTimer: ReturnType<typeof setTimeout> | null = null
   private _perfObserver: PerformanceObserver | null = null
 
   // P5-E: ResizeObserver debounce — coalesce rapid resize events (e.g., split-
@@ -147,7 +155,16 @@ export default class ChartImp implements Chart {
     // P5-B: IntersectionObserver
     if (typeof IntersectionObserver !== 'undefined') {
       this._intersectionObserver = new IntersectionObserver(
-        ([entry]) => { this._visible = entry.isIntersecting },
+        entries => {
+          // Entries queue up in order, so only the last one is current.
+          const visible = entries[entries.length - 1].isIntersecting
+          const becameVisible = visible && !this._visible
+          this._visible = visible
+          if (becameVisible) {
+            // Everything that changed while off-screen was skipped.
+            this._layoutAll()
+          }
+        },
         { threshold: 0 }
       )
       this._intersectionObserver.observe(this._chartContainer)
@@ -165,8 +182,13 @@ export default class ChartImp implements Chart {
           this._longTaskCount += list.getEntries().length
           if (this._longTaskCount >= 3) {
             this._qualityTier = 'low'
-          } else if (this._qualityTier === 'low' && this._longTaskCount === 0) {
-            this._qualityTier = 'high'
+            // The observer stays silent once the long tasks stop, so recovery
+            // needs a timer of its own.
+            this._clearQualityRecoveryTimer()
+            this._qualityRecoveryTimer = setTimeout(() => {
+              this._qualityRecoveryTimer = null
+              this._qualityTier = 'high'
+            }, QUALITY_RECOVERY_DELAY)
           }
         })
         this._perfObserver.observe({ entryTypes: ['longtask'] })
@@ -190,7 +212,15 @@ export default class ChartImp implements Chart {
 
   /** P5-C: Expose current quality tier to renderers / consumers. */
   setQualityTier (tier: 'high' | 'low'): void {
+    this._clearQualityRecoveryTimer()
     this._qualityTier = tier
+  }
+
+  private _clearQualityRecoveryTimer (): void {
+    if (this._qualityRecoveryTimer !== null) {
+      clearTimeout(this._qualityRecoveryTimer)
+      this._qualityRecoveryTimer = null
+    }
   }
 
   getQualityTier (): 'high' | 'low' {
@@ -247,8 +277,7 @@ export default class ChartImp implements Chart {
 
     const createCandlePane: ((child: LayoutChild) => void) = child => {
       if (!isValid(this._candlePane)) {
-        const paneOptions = child.options ?? {}
-        merge(paneOptions, { id: PaneIdConstants.CANDLE })
+        const paneOptions = { ...child.options, id: PaneIdConstants.CANDLE }
         this._candlePane = this._createPane<CandlePane>(CandlePane, PaneIdConstants.CANDLE, paneOptions)
         const content = child.content ?? []
         content.forEach(v => {
@@ -273,11 +302,7 @@ export default class ChartImp implements Chart {
         case 'indicator': {
           const content = child.content ?? []
           if (content.length > 0) {
-            let paneId: Nullable<string> = child.options?.id ?? null
-            if (isValid(paneId)) {
-              paneId = createId(PaneIdConstants.INDICATOR)
-            }
-            const paneOptions = { ...child.options, id: paneId! }
+            const paneOptions = { ...child.options, id: child.options?.id ?? createId(PaneIdConstants.INDICATOR) }
             content.forEach(v => {
               this.createIndicator(v, true, paneOptions)
             })
@@ -409,16 +434,28 @@ export default class ChartImp implements Chart {
     if (options.cacheYAxisWidth ?? false) {
       this._layoutOptions.cacheYAxisWidth = options.cacheYAxisWidth!
     }
-    if (options.buildYAxisTick ?? false) {
+    if (options.forceBuildYAxisTick ?? false) {
       this._layoutOptions.forceBuildYAxisTick = options.forceBuildYAxisTick!
     }
-    if (!this._layoutPending) {
+    if (!this._layoutPending && !this._destroyed) {
       this._layoutPending = true
       this._layoutRafId = requestAnimationFrame(() => {
-        this._layout()
+        // Cleared first so that a request made during the layout gets a frame.
         this._layoutPending = false
+        this._layoutRafId = 0
+        this._layout()
       })
     }
+  }
+
+  private _layoutAll (): void {
+    this.layout({
+      measureHeight: true,
+      measureWidth: true,
+      update: true,
+      buildYAxisTick: true,
+      forceBuildYAxisTick: true
+    })
   }
 
   private _layout (): void {
@@ -432,6 +469,17 @@ export default class ChartImp implements Chart {
     }
 
     const { sort, measureHeight, measureWidth, update, buildYAxisTick, cacheYAxisWidth, forceBuildYAxisTick } = this._layoutOptions
+    // Reset before the work: a data loader that answers synchronously asks for
+    // another layout from inside this one, and that request must survive.
+    this._layoutOptions = {
+      sort: false,
+      measureHeight: false,
+      measureWidth: false,
+      update: false,
+      buildYAxisTick: false,
+      cacheYAxisWidth: false,
+      forceBuildYAxisTick: false
+    }
     if (sort) {
       while (isValid(this._chartContainer.firstChild)) {
         this._chartContainer.removeChild(this._chartContainer.firstChild)
@@ -443,6 +491,7 @@ export default class ChartImp implements Chart {
         if (pane.getId() !== PaneIdConstants.X_AXIS) {
           if (isValid(prevPane)) {
             const separatorPane = new SeparatorPane(this, '', prevPane, pane)
+            separatorPane.setVisible(prevPane.getVisible() && pane.getVisible())
             this._chartContainer.appendChild(separatorPane.getContainer())
             this._separatorPanes.set(pane, separatorPane)
           }
@@ -461,7 +510,7 @@ export default class ChartImp implements Chart {
       }
       this._drawPanes.forEach(pane => {
         const paneId = pane.getId()
-        if (isValid(this._separatorPanes.get(pane))) {
+        if (this._separatorPanes.get(pane)?.getVisible() ?? false) {
           remainingHeight -= separatorSize
         }
         if (paneId !== PaneIdConstants.X_AXIS && paneId !== PaneIdConstants.CANDLE && pane.getVisible()) {
@@ -484,10 +533,16 @@ export default class ChartImp implements Chart {
         const separatorPane = this._separatorPanes.get(pane)
         if (isValid(separatorPane)) {
           separatorPane.setBounding({ height: separatorSize, top })
-          top += separatorSize
+          if (separatorPane.getVisible()) {
+            top += separatorSize
+          }
         }
         pane.setBounding({ top })
-        top += pane.getBounding().height
+        // A pane hidden behind a maximized one keeps its height for later but
+        // takes no room now.
+        if (pane.getVisible()) {
+          top += pane.getBounding().height
+        }
       })
     }
     let forceMeasureWidth = measureWidth
@@ -548,7 +603,10 @@ export default class ChartImp implements Chart {
         mainRight = rightYAxisWidth
       }
 
+      const prevVisibleRange = this._chartStore.getVisibleRange()
       this._chartStore.setTotalBarSpace(mainWidth)
+      const visibleRange = this._chartStore.getVisibleRange()
+      const visibleRangeChanged = visibleRange.from !== prevVisibleRange.from || visibleRange.to !== prevVisibleRange.to
 
       const paneBounding = { width: totalWidth }
       const mainBounding = { width: mainWidth, left: mainLeft, right: mainRight }
@@ -565,19 +623,19 @@ export default class ChartImp implements Chart {
         this._separatorPanes.get(pane)?.setBounding(separatorBounding)
         pane.setBounding(paneBounding, mainBounding, leftYAxisBounding, rightYAxisBounding)
       })
+      if (visibleRangeChanged) {
+        // The ticks above were built for the bars visible at the old width. The
+        // axis width is not measured again, or the two could chase each other.
+        this._drawPanes.forEach(pane => {
+          if (pane.getId() !== PaneIdConstants.X_AXIS) {
+            (pane.getAxisComponent() as AxisImp).buildTicks(true)
+          }
+        })
+      }
     }
     if (update) {
       (this._xAxisPane.getAxisComponent() as unknown as AxisImp).buildTicks(true)
       this.updatePane(UpdateLevel.All)
-    }
-    this._layoutOptions = {
-      sort: false,
-      measureHeight: false,
-      measureWidth: false,
-      update: false,
-      buildYAxisTick: false,
-      cacheYAxisWidth: false,
-      forceBuildYAxisTick: false
     }
 
     // P6-A: Record frame end mark and accumulate frame timing.
@@ -589,6 +647,9 @@ export default class ChartImp implements Chart {
   }
 
   updatePane (level: UpdateLevel, paneId?: string): void {
+    if (this._destroyed) {
+      return
+    }
     if (isValid(paneId)) {
       const pane = this.getDrawPaneById(paneId)
       pane?.update(level)
@@ -724,13 +785,7 @@ export default class ChartImp implements Chart {
 
   private _setOptions (fuc: () => void): void {
     fuc()
-    this.layout({
-      measureHeight: true,
-      measureWidth: true,
-      update: true,
-      buildYAxisTick: true,
-      forceBuildYAxisTick: true
-    })
+    this._layoutAll()
   }
 
   setOffsetRightDistance (distance: number): void {
@@ -799,13 +854,15 @@ export default class ChartImp implements Chart {
   }
 
   createIndicator (value: string | IndicatorCreate, isStack?: boolean, paneOptions?: PaneOptions): Nullable<string> {
-    const indicator = isString(value) ? { name: value } : value
+    // Copied: ids and defaults are filled in below, and one create object may
+    // be used for several charts.
+    const indicator = isString(value) ? { name: value } : { ...value }
     if (getIndicatorClass(indicator.name) === null) {
       logWarn('createIndicator', 'value', 'indicator not supported, you may need to use registerIndicator to add one!!!')
       return null
     }
 
-    const paneOpts = paneOptions ?? {}
+    const paneOpts = { ...paneOptions }
 
     if (!isString(paneOpts.id)) {
       paneOpts.id = createId(PaneIdConstants.INDICATOR)
@@ -867,8 +924,15 @@ export default class ChartImp implements Chart {
           }
         }
       })
+      const contentPanes = this._drawPanes.filter(pane => pane.getId() !== PaneIdConstants.X_AXIS)
+      if (!contentPanes.some(pane => pane.getOptions().state === 'maximize')) {
+        // The removed pane may have been the maximized one hiding the others.
+        contentPanes.forEach(pane => {
+          pane.setVisible(true)
+          this._separatorPanes.get(pane)?.setVisible(true)
+        })
+      }
       if (this._drawPanes.length === 2) {
-        this._candlePane.setVisible(true)
         this._candlePane.setBounding({ height: this._chartBounding.height - this._xAxisPane.getBounding().height })
       }
       this.layout({
@@ -887,7 +951,9 @@ export default class ChartImp implements Chart {
     const overlays: OverlayCreate[] = []
     const appointPaneFlags: boolean[] = []
 
-    const build: ((overlay: OverlayCreate) => void) = overlay => {
+    const build: ((create: OverlayCreate) => void) = create => {
+      // Copied: pane, id, group and z level are filled in on the way.
+      const overlay = { ...create }
       if (!isValid(overlay.paneId) || this.getDrawPaneById(overlay.paneId) === null) {
         overlay.paneId = PaneIdConstants.CANDLE
         appointPaneFlags.push(false)
@@ -945,7 +1011,7 @@ export default class ChartImp implements Chart {
             shouldLayout = true
             shouldMeasureHeight = true
             currentPane.setOriginalBounding({ height })
-            this._recalculatePaneHeight(currentPane, height, -height)
+            this._recalculatePaneHeight(currentPane, height, currentPane.getBounding().height - height)
           }
           if (
             isValid(options.state) &&
@@ -1082,6 +1148,7 @@ export default class ChartImp implements Chart {
 
   scrollByDistance (distance: number, animationDuration?: number): void {
     const duration = isNumber(animationDuration) && animationDuration > 0 ? animationDuration : 0
+    this._cancelScrollAnimation()
     this._chartStore.startScroll()
     if (duration > 0) {
       const animation = new Animation({ duration })
@@ -1089,9 +1156,19 @@ export default class ChartImp implements Chart {
         const progressDistance = distance * (frameTime / duration)
         this._chartStore.scroll(progressDistance)
       })
+      this._scrollAnimation = animation
       animation.start()
     } else {
       this._chartStore.scroll(distance)
+    }
+  }
+
+  /** Two animations at once would both scroll from the same start position. */
+  private _cancelScrollAnimation (): void {
+    if (this._scrollAnimation !== null) {
+      this._scrollAnimation.doFrame(() => {})
+      this._scrollAnimation.stop()
+      this._scrollAnimation = null
     }
   }
 
@@ -1110,6 +1187,9 @@ export default class ChartImp implements Chart {
   }
 
   scrollToTimestamp (timestamp: number, animationDuration?: number): void {
+    if (this.getDataList().length === 0) {
+      return
+    }
     const dataIndex = binarySearchNearest(this.getDataList(), 'timestamp', timestamp)
     this.scrollToDataIndex(dataIndex, animationDuration)
   }
@@ -1140,6 +1220,9 @@ export default class ChartImp implements Chart {
   }
 
   zoomAtTimestamp (scale: number, timestamp: number, animationDuration?: number): void {
+    if (this.getDataList().length === 0) {
+      return
+    }
     const dataIndex = binarySearchNearest(this.getDataList(), 'timestamp', timestamp)
     this.zoomAtDataIndex(scale, dataIndex, animationDuration)
   }
@@ -1210,7 +1293,8 @@ export default class ChartImp implements Chart {
     switch (type) {
       case 'onCrosshairChange': {
         let crosshair: Nullable<Crosshair> = null
-        if (isValid(data)) {
+        // Without a position the crosshair has left the other chart.
+        if (isValid(data) && (isNumber(data.x) || isNumber(data.y))) {
           crosshair = { ...data }
           crosshair.paneId ??= PaneIdConstants.CANDLE
         }
@@ -1245,21 +1329,20 @@ export default class ChartImp implements Chart {
     ctx.fillStyle = backgroundColor ?? '#FFFFFF'
     ctx.fillRect(0, 0, width, height)
     const overlayFlag = includeOverlay ?? false
+    const drawPaneImage = (pane: Pane, left: number, paneWidth: number): void => {
+      const { top, height: paneHeight } = pane.getBounding()
+      // drawImage throws on an empty source, such as a pane squeezed to nothing
+      if (pane.getVisible() && paneWidth > 0 && paneHeight > 0) {
+        ctx.drawImage(pane.getImage(overlayFlag), left, top, paneWidth, paneHeight)
+      }
+    }
     this._drawPanes.forEach(pane => {
       const separatorPane = this._separatorPanes.get(pane)
       if (isValid(separatorPane)) {
         const separatorBounding = separatorPane.getBounding()
-        ctx.drawImage(
-          separatorPane.getImage(overlayFlag),
-          separatorBounding.left, separatorBounding.top, separatorBounding.width, separatorBounding.height
-        )
+        drawPaneImage(separatorPane, separatorBounding.left, separatorBounding.width)
       }
-
-      const bounding = pane.getBounding()
-      ctx.drawImage(
-        pane.getImage(overlayFlag),
-        0, bounding.top, width, bounding.height
-      )
+      drawPaneImage(pane, 0, width)
     })
     return canvas.toDataURL(`image/${type ?? 'jpeg'}`)
   }
@@ -1267,13 +1350,7 @@ export default class ChartImp implements Chart {
   // P5-E: Internal resize logic (debounced via ResizeObserver + _resizeTimer).
   private _applyResize (): void {
     this._cacheChartBounding()
-    this.layout({
-      measureHeight: true,
-      measureWidth: true,
-      update: true,
-      buildYAxisTick: true,
-      forceBuildYAxisTick: true
-    })
+    this._layoutAll()
   }
 
   resize (): void {
@@ -1282,6 +1359,12 @@ export default class ChartImp implements Chart {
   }
 
   destroy (): void {
+    if (this._destroyed) {
+      return
+    }
+    this._destroyed = true
+    this._cancelScrollAnimation()
+    this._clearQualityRecoveryTimer()
     if (this._layoutRafId !== 0) {
       cancelAnimationFrame(this._layoutRafId)
       this._layoutRafId = 0

@@ -44,6 +44,7 @@ export interface EventHandler {
 
   mouseUpEvent?: MouseTouchEventCallback
   touchEndEvent?: MouseTouchEventCallback
+  touchCancelEvent?: MouseTouchEventCallback
 
   mouseDownOutsideEvent?: MouseTouchEventCallback
 
@@ -207,6 +208,7 @@ export default class EventHandlerImp {
 
     this._clearLongTapTimeout()
     this._resetClickTimeout()
+    this._resetTapTimeout()
   }
 
   private _mouseEnterHandler (enterEvent: MouseEvent): void {
@@ -525,6 +527,28 @@ export default class EventHandlerImp {
     }
   }
 
+  /** The browser took the touch over, for example to scroll the page: no touchend will follow. */
+  private _touchCancelHandler (cancelEvent: TouchEvent): void {
+    this._clearLongTapTimeout()
+    const touch = this._touchWithId(cancelEvent.changedTouches, this._activeTouchId)
+    if (touch === null) {
+      return
+    }
+
+    this._activeTouchId = null
+    this._lastTouchEventTimeStamp = this._eventTimeStamp(cancelEvent)
+    this._touchMoveStartCoordinate = null
+    this._longTapActive = false
+    this._resetTapTimeout()
+
+    if (this._unsubscribeRootTouchEvents !== null) {
+      this._unsubscribeRootTouchEvents()
+      this._unsubscribeRootTouchEvents = null
+    }
+
+    this._processEvent(this._makeCompatEvent(cancelEvent, touch), this._handler.touchCancelEvent)
+  }
+
   private _mouseUpHandler (mouseUpEvent: MouseEvent): void {
     if (mouseUpEvent.button !== MouseEventButton.Left) {
       return
@@ -622,6 +646,11 @@ export default class EventHandlerImp {
 
     this._processEvent(this._makeCompatEvent(downEvent, touch), this._handler.touchStartEvent)
 
+    // Too far from the last tap to be its second half: this one counts on its own
+    if (this._tapTimeoutId !== null && this._mouseTouchMoveWithDownInfo(this._getCoordinate(touch), this._tapCoordinate).manhattanDistance >= ManhattanDistance.DoubleTap) {
+      this._resetTapTimeout()
+    }
+
     if (this._tapTimeoutId === null) {
       this._tapCount = 0
       // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
@@ -682,6 +711,11 @@ export default class EventHandlerImp {
 
     this._processEvent(this._makeCompatEvent(downEvent), this._handler.mouseDownEvent)
 
+    // Too far from the last click to be its second half: this one counts on its own
+    if (this._clickTimeoutId !== null && this._mouseTouchMoveWithDownInfo(this._getCoordinate(downEvent), this._clickCoordinate).manhattanDistance >= ManhattanDistance.DoubleClick) {
+      this._resetClickTimeout()
+    }
+
     if (this._clickTimeoutId === null) {
       this._clickCount = 0
       // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
@@ -696,7 +730,7 @@ export default class EventHandlerImp {
 
     // Do not show context menu when something went wrong
     // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-    this._target.addEventListener('touchcancel', this._clearLongTapTimeout.bind(this))
+    this._target.addEventListener('touchcancel', this._touchCancelHandler.bind(this))
 
     {
       const doc = this._target.ownerDocument
@@ -794,9 +828,9 @@ export default class EventHandlerImp {
       { passive: false }
     )
 
-    this._target.addEventListener('touchend', (event: TouchEvent) => {
-      this._checkPinchState(event.touches)
-    })
+    const checkPinchState = (event: TouchEvent): void => { this._checkPinchState(event.touches) }
+    this._target.addEventListener('touchend', checkPinchState)
+    this._target.addEventListener('touchcancel', checkPinchState)
   }
 
   private _checkPinchState (touches: TouchList): void {

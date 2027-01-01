@@ -13,56 +13,71 @@
 
 import type { CandleData } from '@/types'
 
+/** Distance between the artificial timestamps. */
+const BAR_SPACING_MS = 60_000
+
+/** Keeps a price on a box edge in its box: 100.3 / 0.1 is 1002.9999999999999. */
+const ROUNDING_TOLERANCE = 1e-9
+
 // ── Renko ──────────────────────────────────────────────────────────────────
 
 /**
  * Generate Renko bricks from OHLC data.
- * Each brick has a fixed price size. A new brick forms when price moves
- * beyond the brick size in either direction.
+ * Each brick has a fixed price size. A new brick forms when the price closes a
+ * full brick beyond the previous one. Turning around therefore takes two brick
+ * sizes, because the first one only covers the previous brick again.
  *
  * @param data      Source OHLC bars (sorted ascending)
  * @param brickSize Price size of each Renko brick
  * @returns         Array of synthetic bricks with artificial timestamps
  */
 export function generateRenko(data: CandleData[], brickSize: number): CandleData[] {
-  if (data.length === 0 || brickSize <= 0) return []
+  if (data.length === 0 || !(brickSize > 0)) return []
 
-  const bricks: CandleData[] = []
-  let prevClose = Math.round(data[0].close / brickSize) * brickSize
-  let fakeTimestamp = data[0].timestamp
+  // Edges of the last brick, counted in bricks.
+  let top = Math.round(data[0].close / brickSize)
+  let bottom = top
+  let volume = data[0].volume ?? 0
 
-  bricks.push({
-    timestamp: fakeTimestamp,
-    open: prevClose,
-    high: prevClose + brickSize,
-    low: prevClose - brickSize,
-    close: prevClose,
-    volume: data[0].volume,
-  })
+  const startPrice = top * brickSize
+  const bricks: CandleData[] = [{
+    timestamp: data[0].timestamp,
+    open: startPrice,
+    high: startPrice,
+    low: startPrice,
+    close: startPrice,
+    volume
+  }]
+  volume = 0
 
   for (let i = 1; i < data.length; i++) {
-    const bar = data[i]
-    const brickCount = Math.floor(Math.abs(bar.close - prevClose) / brickSize)
+    const position = data[i].close / brickSize
+    volume += data[i].volume ?? 0
+    const rising = Math.floor(position + ROUNDING_TOLERANCE) - top
+    const falling = bottom - Math.ceil(position - ROUNDING_TOLERANCE)
+    const brickCount = Math.max(rising, falling)
+    if (brickCount < 1) continue
 
-    if (brickCount >= 1) {
-      const direction = bar.close > prevClose ? 1 : -1
-      for (let b = 0; b < brickCount; b++) {
-        fakeTimestamp += 60_000 // artificial 1-min spacing
-        prevClose += direction * brickSize
-
-        const brickClose = prevClose
-        const brickOpen = brickClose - direction * brickSize
-
-        bricks.push({
-          timestamp: fakeTimestamp,
-          open: brickOpen,
-          high: Math.max(brickOpen, brickClose),
-          low: Math.min(brickOpen, brickClose),
-          close: brickClose,
-          volume: bar.volume ? bar.volume / brickCount : 0,
-        })
+    for (let b = 0; b < brickCount; b++) {
+      if (rising > 0) {
+        bottom = top
+        top = bottom + 1
+      } else {
+        top = bottom
+        bottom = top - 1
       }
+      const high = top * brickSize
+      const low = bottom * brickSize
+      bricks.push({
+        timestamp: data[0].timestamp + bricks.length * BAR_SPACING_MS,
+        open: rising > 0 ? low : high,
+        high,
+        low,
+        close: rising > 0 ? high : low,
+        volume: volume / brickCount
+      })
     }
+    volume = 0
   }
 
   return bricks
@@ -73,7 +88,8 @@ export function generateRenko(data: CandleData[], brickSize: number): CandleData
 /**
  * Generate Kagi line segments from OHLC data.
  * Kagi draws vertical lines (yang = rising, yin = falling) that reverse
- * when price moves beyond a threshold.
+ * when price moves beyond a threshold. Each bar runs from one turning point to
+ * the next; the last one is the line that is still being drawn.
  *
  * @param data         Source OHLC bars (sorted ascending)
  * @param reversalPct  Reversal threshold as percentage (e.g., 3 = 3%)
@@ -82,58 +98,47 @@ export function generateRenko(data: CandleData[], brickSize: number): CandleData
 export function generateKagi(data: CandleData[], reversalPct = 3): CandleData[] {
   if (data.length === 0) return []
 
-  const segments: CandleData[] = []
-  let currentHigh = data[0].close
-  let currentLow = data[0].close
-  let direction: 1 | -1 = 1
-  let fakeTimestamp = data[0].timestamp
-
   const threshold = reversalPct / 100
-
-  for (let i = 1; i < data.length; i++) {
-    const bar = data[i]
-
-    if (direction === 1) {
-      // Rising (yang)
-      if (bar.close > currentHigh) {
-        currentHigh = bar.close
-      } else if (bar.close < currentHigh * (1 - threshold)) {
-        // Reversal — switch to falling
-        fakeTimestamp += 60_000
-        segments.push({
-          timestamp: fakeTimestamp,
-          open: currentHigh,
-          high: currentHigh,
-          low: bar.close,
-          close: bar.close,
-          volume: bar.volume,
-        })
-        direction = -1
-        currentLow = bar.close
-        currentHigh = bar.close
-      }
-    } else {
-      // Falling (yin)
-      if (bar.close < currentLow) {
-        currentLow = bar.close
-      } else if (bar.close > currentLow * (1 + threshold)) {
-        // Reversal — switch to rising
-        fakeTimestamp += 60_000
-        segments.push({
-          timestamp: fakeTimestamp,
-          open: currentLow,
-          high: bar.close,
-          low: currentLow,
-          close: bar.close,
-          volume: bar.volume,
-        })
-        direction = 1
-        currentHigh = bar.close
-        currentLow = bar.close
-      }
-    }
+  const segments: CandleData[] = []
+  const addSegment = (from: number, to: number, volume: number): void => {
+    segments.push({
+      timestamp: data[0].timestamp + (segments.length + 1) * BAR_SPACING_MS,
+      open: from,
+      high: Math.max(from, to),
+      low: Math.min(from, to),
+      close: to,
+      volume
+    })
   }
 
+  // The price range since the last turning point.
+  let high = data[0].close
+  let low = data[0].close
+  let volume = data[0].volume ?? 0
+  let direction: 1 | -1 | 0 = 0 // 0 until the price first moves beyond the threshold
+
+  for (let i = 1; i < data.length; i++) {
+    const { close } = data[i]
+    const barVolume = data[i].volume ?? 0
+    const turnsDown: boolean = direction !== -1 && close < high * (1 - threshold)
+    const turnsUp: boolean = direction !== 1 && close > low * (1 + threshold)
+
+    if (turnsDown || turnsUp) {
+      if (direction !== 0) {
+        addSegment(direction === 1 ? low : high, direction === 1 ? high : low, volume)
+        volume = 0
+      }
+      direction = turnsDown ? -1 : 1
+      if (turnsDown) low = close
+      else high = close
+    } else {
+      if (direction !== -1) high = Math.max(high, close)
+      if (direction !== 1) low = Math.min(low, close)
+    }
+    volume += barVolume
+  }
+
+  if (direction !== 0) addSegment(direction === 1 ? low : high, direction === 1 ? high : low, volume)
   return segments
 }
 
@@ -148,7 +153,7 @@ export function generateKagi(data: CandleData[], reversalPct = 3): CandleData[] 
  * @returns           Aggregated tick bars
  */
 export function generateTickBars(data: CandleData[], ticksPerBar: number): CandleData[] {
-  if (data.length === 0 || ticksPerBar <= 0) return []
+  if (data.length === 0 || !(ticksPerBar > 0)) return []
 
   const result: CandleData[] = []
   let fakeTimestamp = data[0].timestamp
@@ -191,54 +196,60 @@ export function generateTickBars(data: CandleData[], ticksPerBar: number): Candl
 /**
  * Generate range bars from OHLC data.
  * Each bar covers a fixed price range. New bar forms when price moves beyond
- * the range boundary.
+ * the range boundary. Within a source bar the price is taken to go from the open
+ * to the nearer end first: down and up in a rising bar, up and down in a falling
+ * one. The last bar is the one that is still open.
  *
  * @param data       Source OHLC bars
  * @param rangeSize  Price range per bar
  * @returns           Range bars with artificial timestamps
  */
 export function generateRangeBars(data: CandleData[], rangeSize: number): CandleData[] {
-  if (data.length === 0 || rangeSize <= 0) return []
+  if (data.length === 0 || !(rangeSize > 0)) return []
 
   const bars: CandleData[] = []
-  let fakeTimestamp = data[0].timestamp
-  let barHigh = data[0].high
-  let barLow = data[0].low
-  let barOpen = data[0].open
-  let barVol = data[0].volume ?? 0
-  let barTurnover = data[0].turnover ?? 0
+  const openBar = (price: number): CandleData => ({
+    timestamp: data[0].timestamp + (bars.length + 1) * BAR_SPACING_MS,
+    open: price,
+    high: price,
+    low: price,
+    close: price,
+    volume: 0,
+    turnover: 0
+  })
+  let current = openBar(data[0].open)
 
-  for (let i = 1; i < data.length; i++) {
-    const d = data[i]
+  for (const bar of data) {
+    const path = bar.close >= bar.open
+      ? [bar.open, bar.low, bar.high, bar.close]
+      : [bar.open, bar.high, bar.low, bar.close]
+    let distance = Math.abs(path[0] - current.close)
+    for (let i = 1; i < path.length; i++) distance += Math.abs(path[i] - path[i - 1])
 
-    if (d.high > barHigh) barHigh = d.high
-    if (d.low < barLow) barLow = d.low
+    const moveTo = (price: number): void => {
+      const share = distance > 0 ? Math.abs(price - current.close) / distance : 0
+      current.high = Math.max(current.high, price)
+      current.low = Math.min(current.low, price)
+      current.close = price
+      current.volume = (current.volume ?? 0) + (bar.volume ?? 0) * share
+      current.turnover = (current.turnover ?? 0) + (bar.turnover ?? 0) * share
+    }
 
-    if (barHigh - barLow >= rangeSize) {
-      // Close this bar
-      fakeTimestamp += 60_000
-      bars.push({
-        timestamp: fakeTimestamp,
-        open: barOpen,
-        high: barHigh,
-        low: barLow,
-        close: d.close,
-        volume: barVol,
-        turnover: barTurnover,
-      })
-
-      // Start new bar
-      barOpen = d.close
-      barHigh = d.high
-      barLow = d.low
-      barVol = d.volume ?? 0
-      barTurnover = d.turnover ?? 0
-    } else {
-      barVol += d.volume ?? 0
-      barTurnover += d.turnover ?? 0
+    if (distance === 0) {
+      current.volume = (current.volume ?? 0) + (bar.volume ?? 0)
+      current.turnover = (current.turnover ?? 0) + (bar.turnover ?? 0)
+    }
+    for (const price of path) {
+      while (price > current.low + rangeSize || price < current.high - rangeSize) {
+        moveTo(price > current.close ? current.low + rangeSize : current.high - rangeSize)
+        bars.push(current)
+        current = openBar(current.close)
+      }
+      moveTo(price)
     }
   }
 
+  bars.push(current)
   return bars
 }
 

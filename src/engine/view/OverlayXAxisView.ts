@@ -40,15 +40,15 @@ export default class OverlayXAxisView extends OverlayYAxisView<XAxis> {
       let leftX = Number.MAX_SAFE_INTEGER
       let rightX = Number.MIN_SAFE_INTEGER
       coordinates.forEach((coordinate, index) => {
-        leftX = Math.min(leftX, coordinate.x)
-        rightX = Math.max(rightX, coordinate.x)
         const point = overlay.points[index]
         if (isNumber(point.timestamp)) {
+          leftX = Math.min(leftX, coordinate.x)
+          rightX = Math.max(rightX, coordinate.x)
           const text = chartStore.getInnerFormatter().formatDate(point.timestamp, 'YYYY-MM-DD HH:mm', 'crosshair')
           figures.push({ type: 'text', attrs: { x: coordinate.x, y: 0, text, align: 'center' }, ignoreEvent: true })
         }
       })
-      if (coordinates.length > 1) {
+      if (figures.length > 1) {
         figures.unshift({ type: 'rect', attrs: { x: leftX, y: 0, width: rightX - leftX, height: widget.getBounding().height }, ignoreEvent: true })
       }
     }

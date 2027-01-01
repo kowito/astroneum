@@ -1,4 +1,5 @@
 import { SymbolDefaultPrecisionConstants } from '../../common/SymbolInfo'
+import { isString } from '../../common/utils/typeChecks'
 import type { OverlayTemplate } from '../../component/Overlay'
 
 const priceLine: OverlayTemplate = {
@@ -18,6 +19,8 @@ const priceLine: OverlayTemplate = {
       })
     }
     const { value = 0 } = (overlay.points)[0]
+    const price = chart.getDecimalFold().format(chart.getThousandsSeparator().format(value.toFixed(precision)))
+    const label = isString(overlay.extendData) ? overlay.extendData : ''
     return [
       {
         type: 'line',
@@ -29,7 +32,7 @@ const priceLine: OverlayTemplate = {
         attrs: {
           x: coordinates[0].x,
           y: coordinates[0].y,
-          text: chart.getDecimalFold().format(chart.getThousandsSeparator().format(value.toFixed(precision))),
+          text: label === '' ? price : `${label}  ${price}`,
           baseline: 'bottom'
         }
       }

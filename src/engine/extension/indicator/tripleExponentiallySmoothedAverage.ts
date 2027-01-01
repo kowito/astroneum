@@ -38,6 +38,7 @@ const tripleExponentiallySmoothedAverage: IndicatorTemplate<Trix, number> = {
     const result: Trix[] = []
     dataList.forEach((candleData, i) => {
       const trix: Trix = {}
+      result.push(trix) // first, as an average over one value reads this row
       const close = candleData.close
       closeSum += close
       if (i >= params[0] - 1) {
@@ -55,25 +56,22 @@ const tripleExponentiallySmoothedAverage: IndicatorTemplate<Trix, number> = {
           }
           ema2Sum += ema2
           if (i >= params[0] * 3 - 3) {
-            let tr = 0
-            let trixValue = 0
             if (i > params[0] * 3 - 3) {
-              tr = (2 * ema2 + (params[0] - 1) * oldTr) / (params[0] + 1)
-              trixValue = (tr - oldTr) / oldTr * 100
+              const tr = (2 * ema2 + (params[0] - 1) * oldTr) / (params[0] + 1)
+              trix.trix = (tr - oldTr) / oldTr * 100
+              oldTr = tr
+              trixSum += trix.trix
+              if (i >= params[0] * 3 + params[1] - 3) {
+                trix.maTrix = trixSum / params[1]
+                trixSum -= (result[i - (params[1] - 1)].trix ?? 0)
+              }
             } else {
-              tr = ema2Sum / params[0]
-            }
-            oldTr = tr
-            trix.trix = trixValue
-            trixSum += trixValue
-            if (i >= params[0] * 3 + params[1] - 4) {
-              trix.maTrix = trixSum / params[1]
-              trixSum -= (result[i - (params[1] - 1)].trix ?? 0)
+              // The first TR has no previous one to compare with
+              oldTr = ema2Sum / params[0]
             }
           }
         }
       }
-      result.push(trix)
     })
     return result
   }

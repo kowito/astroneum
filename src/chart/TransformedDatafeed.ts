@@ -14,13 +14,15 @@
  * fixed). Each live tick updates the underlying bars, re-derives the series and
  * hands the chart only what changed: the newest bar replaced, or new bars
  * appended. Older history can't be derived from a window, so requests for bars
- * before the loaded window return nothing.
+ * before the loaded window return nothing. After a dropped connection the missed
+ * underlying bars are loaded and go through the transform as well.
  *
  * Derived series may use synthetic timestamps (Renko, Range, Kagi do): they only
  * need to increase. The chart's time axis then shows those synthetic times.
  */
 
 import type { CandleData, Datafeed, DatafeedSubscribeCallback, Period, SymbolInfo } from '@/types'
+import { subscribeWithCatchUp } from '@/datafeed/catchUp'
 
 /** Derive a series from time-based bars (ascending, newest last). */
 export type BarTransform = (bars: CandleData[]) => CandleData[]
@@ -51,14 +53,17 @@ function sameBar (a: CandleData, b: CandleData): boolean {
 
 export function createTransformedDatafeed (base: Datafeed, factory: BarTransformFactory): Datafeed {
   const series = new Map<string, Series>()
+  const stops = new Map<string, () => void>()
 
-  const onTick = (key: string, bar: CandleData): void => {
+  const onBars = (key: string, bars: CandleData[]): void => {
     const s = series.get(key)
     if (s === undefined) return
-    const last = s.raw[s.raw.length - 1]
-    if (last !== undefined && bar.timestamp < last.timestamp) return // out-of-order tick
-    if (last !== undefined && bar.timestamp === last.timestamp) s.raw[s.raw.length - 1] = bar
-    else s.raw.push(bar)
+    bars.forEach(bar => {
+      const last = s.raw[s.raw.length - 1]
+      if (last !== undefined && bar.timestamp < last.timestamp) return // out-of-order tick
+      if (last !== undefined && bar.timestamp === last.timestamp) s.raw[s.raw.length - 1] = bar
+      else s.raw.push(bar)
+    })
 
     const previous = s.output
     const next = s.transform(s.raw)
@@ -97,12 +102,15 @@ export function createTransformedDatafeed (base: Datafeed, factory: BarTransform
       const key = seriesKey(symbol, period)
       const s = series.get(key)
       if (s !== undefined) s.callback = callback
-      base.subscribe(symbol, period, bar => { onTick(key, bar) })
+      stops.get(key)?.()
+      stops.set(key, subscribeWithCatchUp(base, symbol, period, s?.raw[s.raw.length - 1]?.timestamp, bars => { onBars(key, bars) }))
     },
 
     unsubscribe (symbol, period) {
-      series.delete(seriesKey(symbol, period))
-      base.unsubscribe(symbol, period)
+      const key = seriesKey(symbol, period)
+      series.delete(key)
+      stops.get(key)?.()
+      stops.delete(key)
     }
   }
 }

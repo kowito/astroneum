@@ -109,6 +109,20 @@ describe('HistoryCache', () => {
     assert.equal(bars.find(b => b.timestamp === 49 * MIN)?.close, 555)
   })
 
+  it('refetches the window when a capped answer does not reach back to the cache', async () => {
+    const cache = new HistoryCache(new MemoryBarStore())
+    let server = series(0, 50)
+    const f = feed(() => server)
+    await cache.load(initReq(f.fetch, 0, 50))
+    await cache.flush(cache.key(SYMBOL, PERIOD))
+
+    // Back after a long time, and the datafeed sends its newest 100 bars only.
+    server = series(0, 500)
+    const capped = async (from: number, to: number): Promise<CandleData[]> => (await f.fetch(from, to)).slice(-100)
+    const bars = await cache.load(initReq(capped, 0, 500))
+    assert.deepEqual(bars.map(b => b.timestamp / MIN), Array.from({ length: 100 }, (_, i) => 401 + i))
+  })
+
   it('serves the cached window when the datafeed fails or returns nothing', async () => {
     const cache = new HistoryCache(new MemoryBarStore())
     let server = series(0, 50)

@@ -33,6 +33,8 @@ const zigzag: IndicatorTemplate<Zigzag, number> = {
 
     if (dataList.length < 3) return result
 
+    const pivots: Array<{ index: number, value: number }> = []
+
     // Determine initial direction and first pivot
     let direction = dataList[1].close > dataList[0].close ? 1 : -1
     let extremeIdx = 0
@@ -49,7 +51,7 @@ const zigzag: IndicatorTemplate<Zigzag, number> = {
         const dropPct = (extremeVal - dataList[i].low) / extremeVal
         if (dropPct >= deviationPct) {
           // Mark the peak at the extreme bar
-          result[extremeIdx].zigzag = extremeVal
+          pivots.push({ index: extremeIdx, value: extremeVal })
           // Flip to downtrend — start tracking lows from current bar
           direction = -1
           extremeIdx = i
@@ -65,7 +67,7 @@ const zigzag: IndicatorTemplate<Zigzag, number> = {
         const risePct = (dataList[i].high - extremeVal) / extremeVal
         if (risePct >= deviationPct) {
           // Mark the trough at the extreme bar
-          result[extremeIdx].zigzag = extremeVal
+          pivots.push({ index: extremeIdx, value: extremeVal })
           // Flip to uptrend — start tracking highs from current bar
           direction = 1
           extremeIdx = i
@@ -73,6 +75,16 @@ const zigzag: IndicatorTemplate<Zigzag, number> = {
         }
       }
     }
+
+    // A line figure only joins neighbouring bars, so the bars between two pivots need values too
+    pivots.forEach(({ index, value }, p) => {
+      result[index].zigzag = value
+      const next = pivots[p + 1]
+      if (next === undefined) return
+      for (let i = index + 1; i < next.index; i++) {
+        result[i].zigzag = value + (next.value - value) * (i - index) / (next.index - index)
+      }
+    })
 
     return result
   }

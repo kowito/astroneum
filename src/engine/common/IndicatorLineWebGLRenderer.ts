@@ -3,7 +3,7 @@ import type { SharedIndicatorGLCanvas } from './SharedIndicatorGLCanvas'
 import { type InstanceStaging, SEGMENT_BYTES, SEGMENT_COLOR_OFFSET } from './instancePacking'
 
 // ---------------------------------------------------------------------------
-// GPU line renderer for indicator figure lines and grid lines.
+// GPU line renderer for indicator figure lines.
 //
 // Instanced rendering: one instance per line segment. The vertex shader expands
 // each (x0,y0)→(x1,y1) segment into a screen-aligned quad (two triangles via
@@ -12,8 +12,7 @@ import { type InstanceStaging, SEGMENT_BYTES, SEGMENT_COLOR_OFFSET } from './ins
 //
 // The view packs segments into an InstanceStaging (see instancePacking.ts) and
 // hands it to upload() once per frame. The staging's hash decides whether the
-// GPU buffer is rewritten, so redraws that keep the data cost no upload. Grid
-// lines have their own buffer: they change on zoom and resize but not on pan.
+// GPU buffer is rewritten, so redraws that keep the data cost no upload.
 // ---------------------------------------------------------------------------
 
 const VERTS_PER_SEG = 6   // two triangles, no index buffer
@@ -180,7 +179,6 @@ export class IndicatorLineWebGLRenderer {
   private readonly _uPixelRatio: WebGLUniformLocation
 
   private readonly _lines: SegmentBuffer
-  private readonly _grid: SegmentBuffer
   private _lastSizeVersion = -1
 
   constructor (sharedCanvas: SharedIndicatorGLCanvas) {
@@ -195,23 +193,14 @@ export class IndicatorLineWebGLRenderer {
     this._uPixelRatio = gl.getUniformLocation(this._program, 'u_pixelRatio')!
 
     this._lines = new SegmentBuffer(gl, this._program)
-    this._grid = new SegmentBuffer(gl, this._program)
   }
 
   /** Upload this frame's indicator line segments (packed with packSegment). */
   upload (staging: InstanceStaging): void { this._lines.upload(this._gl, staging) }
 
-  /** Upload this frame's grid line segments (packed with packSegment). */
-  uploadGrid (staging: InstanceStaging): void { this._grid.upload(this._gl, staging) }
-
   /** True when the line layer must be redrawn: new data, or the canvas was resized. */
   isDirty (): boolean {
     return this._lines.version !== this._lines.drawnVersion ||
-      this._lastSizeVersion !== this._sharedCanvas.sizeVersion
-  }
-
-  isGridDirty (): boolean {
-    return this._grid.version !== this._grid.drawnVersion ||
       this._lastSizeVersion !== this._sharedCanvas.sizeVersion
   }
 
@@ -223,17 +212,7 @@ export class IndicatorLineWebGLRenderer {
   draw (): void {
     this._lines.drawnVersion = this._lines.version
     this._lastSizeVersion = this._sharedCanvas.sizeVersion
-    this._drawBuffer(this._lines)
-  }
-
-  /** Draw the grid lines; call before draw() so the grid sits behind the lines. */
-  drawGrid (): void {
-    this._grid.drawnVersion = this._grid.version
-    this._lastSizeVersion = this._sharedCanvas.sizeVersion
-    this._drawBuffer(this._grid)
-  }
-
-  private _drawBuffer (buffer: SegmentBuffer): void {
+    const buffer = this._lines
     if (buffer.uploadedCount === 0) return
     const canvas = this._sharedCanvas.canvas
     const gl = this._gl
@@ -247,7 +226,6 @@ export class IndicatorLineWebGLRenderer {
 
   destroy (): void {
     const gl = this._gl
-    this._grid.destroy(gl)
     this._lines.destroy(gl)
     gl.deleteProgram(this._program)
     // The context and canvas belong to SharedIndicatorGLCanvas.
@@ -280,5 +258,3 @@ export function destroyLineRenderer (widgetKey: object): void {
     _lineRendererCache.delete(widgetKey)
   }
 }
-
-export { getOrCreateSharedIndicatorGLCanvas, getSharedIndicatorGLCanvas } from './SharedIndicatorGLCanvas'

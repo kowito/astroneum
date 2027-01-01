@@ -20,6 +20,9 @@ const FAN_RATIOS = [
   { label: '8x1', ratio: 0.125 }
 ]
 
+/** Room that a label needs above its anchor point. */
+const LABEL_HEIGHT = 16
+
 const gannFan: OverlayTemplate = {
   name: 'gannFan',
   totalStep: 3,
@@ -40,7 +43,7 @@ const gannFan: OverlayTemplate = {
     const baseSlope = dy / dx
 
     const lines: { coordinates: { x: number; y: number }[] }[] = []
-    const texts: { x: number; y: number; text: string; baseline?: string }[] = []
+    const texts: { x: number; y: number; text: string; align: string; baseline: string }[] = []
 
     for (const { label, ratio } of FAN_RATIOS) {
       const slope = baseSlope * ratio
@@ -49,12 +52,13 @@ const gannFan: OverlayTemplate = {
       const far = getFanRayEnd(origin, slope, dx > 0, bounding)
       lines.push({ coordinates: [origin, far] })
 
-      // Place label near the far end, offset slightly
+      // The far end lies on the chart's edge, so the label is turned inwards
       texts.push({
         x: far.x,
         y: far.y,
         text: label,
-        baseline: 'bottom'
+        align: dx > 0 ? 'right' : 'left',
+        baseline: far.y < LABEL_HEIGHT ? 'top' : 'bottom'
       })
     }
 

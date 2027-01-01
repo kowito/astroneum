@@ -2,60 +2,70 @@
   {
     "name": "root entry (full library)",
     "path": "dist/index.js",
+    "import": "*",
     "limit": "200 KB",
     "ignore": ["react", "react-dom"]
   },
   {
     "name": "astroneum/replay",
     "path": "dist/entries/replay.js",
+    "import": "*",
     "limit": "15 KB",
     "ignore": ["react", "react-dom"]
   },
   {
     "name": "astroneum/multichart",
     "path": "dist/entries/multichart.js",
+    "import": "*",
     "limit": "175 KB",
     "ignore": ["react", "react-dom"]
   },
   {
     "name": "astroneum/watchlist",
     "path": "dist/entries/watchlist.js",
+    "import": "*",
     "limit": "10 KB",
     "ignore": ["react", "react-dom"]
   },
   {
     "name": "astroneum/portfolio",
     "path": "dist/entries/portfolio.js",
+    "import": "*",
     "limit": "10 KB",
     "ignore": ["react", "react-dom"]
   },
   {
     "name": "astroneum/alerts",
     "path": "dist/entries/alerts.js",
+    "import": "*",
     "limit": "10 KB",
     "ignore": ["react", "react-dom"]
   },
   {
     "name": "astroneum/script",
     "path": "dist/entries/script.js",
+    "import": "*",
     "limit": "90 KB",
     "ignore": ["react", "react-dom"]
   },
   {
     "name": "astroneum/datafeeds/polygon",
     "path": "dist/entries/datafeeds/polygon.js",
+    "import": "*",
     "limit": "30 KB",
     "ignore": ["react", "react-dom"]
   },
   {
     "name": "astroneum/datafeeds/crypto",
     "path": "dist/entries/datafeeds/crypto.js",
+    "import": "*",
     "limit": "30 KB",
     "ignore": ["react", "react-dom"]
   },
   {
     "name": "astroneum/datafeeds/webtransport",
     "path": "dist/entries/datafeeds/webtransport.js",
+    "import": "*",
     "limit": "10 KB",
     "ignore": ["react", "react-dom"]
   }

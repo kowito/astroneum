@@ -38,6 +38,7 @@ const ichimokuCloud: IndicatorTemplate<Ichimoku, number> = {
     const params = indicator.calcParams
     const [tenkanPeriod, kijunPeriod, senkouBPeriod] = params
     const result: Ichimoku[] = []
+    const spanB: number[] = []
     dataList.forEach((candleData, i) => {
       const ichi: Ichimoku = {}
 
@@ -71,7 +72,7 @@ const ichimokuCloud: IndicatorTemplate<Ichimoku, number> = {
           highMax = Math.max(highMax, dataList[j].high)
           lowMin = Math.min(lowMin, dataList[j].low)
         }
-        ichi.senkouB = (highMax + lowMin) / 2
+        spanB[i] = (highMax + lowMin) / 2
       }
 
       result.push(ichi)
@@ -82,15 +83,14 @@ const ichimokuCloud: IndicatorTemplate<Ichimoku, number> = {
       }
     })
 
-    // Senkou Span A (shifted forward by kijunPeriod): (tenkan + kijun) / 2
-    // Place at the index where both tenkan and kijun are available
-    for (let i = 0; i < result.length; i++) {
+    // Both Senkou spans are plotted kijunPeriod bars ahead of the bar they are computed on
+    for (let i = 0; i + kijunPeriod < result.length; i++) {
+      const target = result[i + kijunPeriod]
       if (result[i].tenkan !== undefined && result[i].kijun !== undefined) {
-        const sa = (result[i].tenkan! + result[i].kijun!) / 2
-        const targetIdx = i + kijunPeriod
-        if (targetIdx < result.length) {
-          result[targetIdx].senkouA = sa
-        }
+        target.senkouA = (result[i].tenkan! + result[i].kijun!) / 2
+      }
+      if (spanB[i] !== undefined) {
+        target.senkouB = spanB[i]
       }
     }
 

@@ -25,6 +25,7 @@ const psychologicalLine: IndicatorTemplate<Psy, number> = {
     const result: Psy[] = []
     dataList.forEach((candleData, i) => {
       const psy: Psy = {}
+      result.push(psy) // first, as an average over one value reads this row
       const prevClose = (dataList[i - 1] ?? candleData).close
       const upFlag = candleData.close - prevClose > 0 ? 1 : 0
       upList.push(upFlag)
@@ -38,7 +39,6 @@ const psychologicalLine: IndicatorTemplate<Psy, number> = {
         }
         upCount -= upList[i - (params[0] - 1)]
       }
-      result.push(psy)
     })
     return result
   }

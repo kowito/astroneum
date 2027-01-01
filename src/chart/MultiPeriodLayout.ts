@@ -29,7 +29,7 @@ export interface MultiPeriodLayoutOptions extends Omit<AstroneumOptions, 'symbol
   symbol: SymbolInfo
   /** Periods for each pane (top to bottom). Default: [4H, 1H, 15m] */
   periods?: Period[]
-  /** localStorage key for persistence. Pass null to disable. */
+  /** Reserved for persistence; nothing is stored yet. */
   storageKey?: string | null
 }
 
@@ -142,7 +142,7 @@ export class MultiPeriodLayout {
     }
     this._charts = []
     if (this._wrapperEl) {
-      this._container.removeChild(this._wrapperEl)
+      this._wrapperEl.remove()
       this._wrapperEl = null
     }
   }

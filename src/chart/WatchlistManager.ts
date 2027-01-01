@@ -23,6 +23,21 @@ export interface Watchlist {
 
 export type WatchlistsChangedCallback = (lists: Watchlist[]) => void
 
+/** Moves an entry of a list. Returns false when an index is outside of the list. */
+function moveEntry<T> (entries: T[], from: number, to: number): boolean {
+  const isIndex = (index: number): boolean => Number.isInteger(index) && index >= 0 && index < entries.length
+  if (from === to || !isIndex(from) || !isIndex(to)) return false
+  entries.splice(to, 0, ...entries.splice(from, 1))
+  return true
+}
+
+function isWatchlist (value: unknown): value is Watchlist {
+  if (value === null || typeof value !== 'object') return false
+  const { id, name, symbols } = value as Partial<Record<keyof Watchlist, unknown>>
+  return typeof id === 'string' && typeof name === 'string' && Array.isArray(symbols) &&
+    symbols.every((symbol: unknown) => symbol !== null && typeof symbol === 'object' && typeof (symbol as WatchSymbol).ticker === 'string')
+}
+
 function uuid (): string {
   return Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
 }
@@ -70,10 +85,7 @@ export class WatchlistManager {
   }
 
   reorderLists (from: number, to: number): void {
-    if (from === to) return
-    const [item] = this._lists.splice(from, 1)
-    this._lists.splice(to, 0, item)
-    this._persist()
+    if (moveEntry(this._lists, from, to)) this._persist()
   }
 
   // ─── Symbol management ────────────────────────────────────────────────────
@@ -97,10 +109,7 @@ export class WatchlistManager {
 
   reorderSymbols (listId: string, from: number, to: number): void {
     const list = this._find(listId)
-    if (!list || from === to) return
-    const [item] = list.symbols.splice(from, 1)
-    list.symbols.splice(to, 0, item)
-    this._persist()
+    if (list && moveEntry(list.symbols, from, to)) this._persist()
   }
 
   // ─── Internals ────────────────────────────────────────────────────────────
@@ -118,8 +127,8 @@ export class WatchlistManager {
     try {
       const raw = localStorage.getItem(STORAGE_KEY)
       if (raw) {
-        const parsed: Watchlist[] = JSON.parse(raw)
-        if (Array.isArray(parsed)) this._lists = parsed
+        const parsed: unknown = JSON.parse(raw)
+        if (Array.isArray(parsed)) this._lists = parsed.filter(isWatchlist)
       }
     } catch { /* corrupt data — start fresh */ }
 

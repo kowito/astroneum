@@ -38,12 +38,15 @@ export default class Canvas {
   private _nextPixelHeight = 0
 
   private _requestAnimationId = DEFAULT_REQUEST_ID
+  private _resizePending = false
+  private _destroyed = false
 
   private readonly _mediaQueryListener: () => void = () => {
     const pixelRatio = getPixelRatio(this._element)
     this._nextPixelWidth = Math.round(this._element.clientWidth * pixelRatio)
     this._nextPixelHeight = Math.round(this._element.clientHeight * pixelRatio)
     this._resetPixelRatio()
+    this._watchPixelRatio() // the query only matches the ratio it was made for
   }
 
   constructor (style: Partial<CSSStyleDeclaration>, listener: DrawListener) {
@@ -51,6 +54,7 @@ export default class Canvas {
     this._element = createDom('canvas', style)
     this._ctx = this._element.getContext('2d')!
     isSupportedDevicePixelContentBox().then(result => {
+      if (this._destroyed) return
       this._supportedDevicePixelContentBox = result
       if (result) {
         this._resizeObserver = new ResizeObserver((entries: ResizeObserverEntry[]) => {
@@ -66,38 +70,53 @@ export default class Canvas {
         })
         this._resizeObserver.observe(this._element, { box: 'device-pixel-content-box' })
       } else {
-        this._mediaQueryList = window.matchMedia(`(resolution: ${getPixelRatio(this._element)}dppx)`)
-        // eslint-disable-next-line @typescript-eslint/no-deprecated -- ignore
-        this._mediaQueryList.addListener(this._mediaQueryListener)
+        this._watchPixelRatio()
       }
     }).catch((_: unknown) => false)
   }
 
-  private _resetPixelRatio (): void {
-    this._executeListener(() => {
-      const width = this._element.clientWidth
-      const height = this._element.clientHeight
-      this._width = width
-      this._height = height
-      this._pixelWidth = this._nextPixelWidth
-      this._pixelHeight = this._nextPixelHeight
-      this._element.width = this._nextPixelWidth
-      this._element.height = this._nextPixelHeight
-      const horizontalPixelRatio = this._nextPixelWidth / width
-      const verticalPixelRatio = this._nextPixelHeight / height
-      this._ctx.scale(horizontalPixelRatio, verticalPixelRatio)
-    })
+  private _watchPixelRatio (): void {
+    if (isValid(this._mediaQueryList)) {
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- ignore
+      this._mediaQueryList.removeListener(this._mediaQueryListener)
+    }
+    this._mediaQueryList = window.matchMedia(`(resolution: ${getPixelRatio(this._element)}dppx)`)
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- ignore
+    this._mediaQueryList.addListener(this._mediaQueryListener)
   }
 
-  private _executeListener (fn?: () => void): void {
-    if (this._requestAnimationId === DEFAULT_REQUEST_ID) {
-      this._requestAnimationId = requestAnimationFrame(() => {
-        this._ctx.clearRect(0, 0, this._width, this._height)
-        fn?.()
-        this._listener()
-        this._requestAnimationId = DEFAULT_REQUEST_ID
-      })
-    }
+  private _resetPixelRatio (): void {
+    this._resizePending = true
+    this._executeListener()
+  }
+
+  private _resize (): void {
+    const width = this._element.clientWidth
+    const height = this._element.clientHeight
+    this._width = width
+    this._height = height
+    this._pixelWidth = this._nextPixelWidth
+    this._pixelHeight = this._nextPixelHeight
+    this._element.width = this._nextPixelWidth
+    this._element.height = this._nextPixelHeight
+    const horizontalPixelRatio = this._nextPixelWidth / width
+    const verticalPixelRatio = this._nextPixelHeight / height
+    this._ctx.scale(horizontalPixelRatio, verticalPixelRatio)
+  }
+
+  private _executeListener (): void {
+    if (this._destroyed || this._requestAnimationId !== DEFAULT_REQUEST_ID) return
+    this._requestAnimationId = requestAnimationFrame(() => {
+      // First, so that a listener that throws costs one frame and not all later ones
+      this._requestAnimationId = DEFAULT_REQUEST_ID
+      this._ctx.clearRect(0, 0, this._width, this._height)
+      // A flag rather than an argument: a resize may come in while a redraw is already scheduled
+      if (this._resizePending) {
+        this._resizePending = false
+        this._resize()
+      }
+      this._listener()
+    })
   }
 
   update (w: number, h: number): void {
@@ -108,8 +127,9 @@ export default class Canvas {
         const pixelRatio = getPixelRatio(this._element)
         this._nextPixelWidth = Math.round(w * pixelRatio)
         this._nextPixelHeight = Math.round(h * pixelRatio)
-        this._resetPixelRatio()
       }
+      // The ResizeObserver stays silent when the new CSS size rounds to the same device pixels
+      this._resetPixelRatio()
     } else {
       this._executeListener()
     }
@@ -124,6 +144,10 @@ export default class Canvas {
   }
 
   destroy (): void {
+    this._destroyed = true
+    if (this._requestAnimationId !== DEFAULT_REQUEST_ID) {
+      cancelAnimationFrame(this._requestAnimationId)
+    }
     if (isValid(this._resizeObserver)) {
       this._resizeObserver.unobserve(this._element)
     }

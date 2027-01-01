@@ -25,7 +25,8 @@ export default class Action {
   }
 
   execute (data?: unknown): void {
-    this._callbacks.forEach(callback => {
+    // A copy, because a callback may unsubscribe itself
+    this._callbacks.slice().forEach(callback => {
       callback(data)
     })
   }

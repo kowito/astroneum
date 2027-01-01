@@ -65,9 +65,9 @@ const volume: IndicatorTemplate<Vol, number> = {
   precision: 0,
   minValue: 0,
   figures: [
-    { key: 'ma1', title: 'MA5: ', type: 'line' },
-    { key: 'ma2', title: 'MA10: ', type: 'line' },
-    { key: 'ma3', title: 'MA20: ', type: 'line' },
+    { key: 'ma1', title: 'MA7: ', type: 'line' },
+    { key: 'ma2', title: 'MA25: ', type: 'line' },
+    { key: 'ma3', title: 'MA99: ', type: 'line' },
     getVolumeFigure()
   ],
   regenerateFigures: (params) => {

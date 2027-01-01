@@ -35,7 +35,8 @@ function getSupportedLocales (): string[] {
 }
 
 function i18n (key: string, locale: string): string {
-  return locales[locale][key] ?? key
+  // An unknown locale must not throw: this runs while the chart is drawing.
+  return locales[locale]?.[key] ?? enUS[key] ?? key
 }
 
 export { i18n, registerLocale, getSupportedLocales }

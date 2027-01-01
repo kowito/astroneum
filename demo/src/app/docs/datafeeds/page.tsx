@@ -59,7 +59,7 @@ export default function DatafeedsPage() {
         <tbody>
           <tr><td><code>searchSymbols(search?)</code></td><td>you type in the symbol box</td><td><code>Promise&lt;SymbolInfo[]&gt;</code></td></tr>
           <tr><td><code>getHistoryData(symbol, period, from, to)</code></td><td>the chart loads, and when you scroll back</td><td><code>Promise&lt;CandleData[]&gt;</code>, oldest first</td></tr>
-          <tr><td><code>subscribe(symbol, period, callback)</code></td><td>history has loaded</td><td>nothing; call <code>callback(bar)</code> as prices change</td></tr>
+          <tr><td><code>subscribe(symbol, period, callback, onReconnect)</code></td><td>history has loaded</td><td>nothing; call <code>callback(bar)</code> as prices change, and <code>onReconnect()</code> when a lost connection is back, so that the chart loads the bars it missed</td></tr>
           <tr><td><code>unsubscribe(symbol, period)</code></td><td>the symbol or period changes</td><td>nothing; stop sending</td></tr>
         </tbody>
       </table>

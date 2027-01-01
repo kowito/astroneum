@@ -12,7 +12,10 @@
  *   - Otherwise re-fetch from a couple of bars before the newest cached bar (it
  *     may have still been forming, and some datafeeds treat `from` as
  *     exclusive). If a closed bar in that overlap no longer matches, the data
- *     was adjusted upstream: drop the cache and fetch the whole window.
+ *     was adjusted upstream: drop the cache and fetch the whole window. The same
+ *     goes for a tail that starts after the newest cached bar, which a datafeed
+ *     that caps its responses sends after a long absence: joining it to the cache
+ *     would leave a hole in the series.
  *   - An empty or failed tail fetch serves the cached window instead (offline).
  *
  * Older history ("forward" in the engine's terms) is anchored on the chart's
@@ -106,6 +109,11 @@ function closeEnough (a: number | undefined, b: number | undefined): boolean {
 function sameBar (a: CandleData, b: CandleData): boolean {
   return closeEnough(a.open, b.open) && closeEnough(a.high, b.high) && closeEnough(a.low, b.low) &&
     closeEnough(a.close, b.close) && closeEnough(a.volume, b.volume)
+}
+
+/** True when `tail` (both sorted) doesn't reach back to the cached bars, so bars may be missing in between. */
+function leavesHole (cached: CandleData[], tail: CandleData[]): boolean {
+  return tail[0].timestamp > cached[cached.length - 1].timestamp
 }
 
 /**
@@ -226,7 +234,7 @@ export class HistoryCache {
     }
     const tail = normalize(rawTail)
 
-    if (wasAdjusted(cached, tail)) {
+    if (leavesHole(cached, tail) || wasAdjusted(cached, tail)) {
       const bars = normalize(await req.fetch(req.from, req.to))
       return { result: bars, persist: bars.length > 0 ? { kind: 'replace', bars } : { kind: 'remove' } }
     }

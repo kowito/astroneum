@@ -1,4 +1,4 @@
-import { startTransition, forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { startTransition, forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 
 import { useClockTick, useKeyboardShortcuts } from './hooks'
 
@@ -6,11 +6,11 @@ import { useClockTick, useKeyboardShortcuts } from './hooks'
 import logoSvgRaw from '@/assets/logo.svg'
 
 import { init, dispose, utils } from '@/engine'
+import { getStyles as getThemeStyles } from '@/engine/extension/styles/index'
 
-import type { Nullable, Chart, OverlayMode, PaneOptions, TooltipFeatureStyle, DataLoader, Datafeed, IndicatorDef, CandleData, SymbolInfo } from '@/types'
-import type { HistoryCache } from '@/datafeed/HistoryCache'
+import type { Nullable, Chart, Styles, DeepPartial, Coordinate, OverlayCreate, OverlayMode, PaneOptions, TooltipFeatureStyle, IndicatorDef, CandleData } from '@/types'
 
-import { deepSet, deepClone } from '@/utils'
+import { deepEqual, deepSet, deepClone } from '@/utils'
 
 import { type SelectDataSourceItem, Loading } from '@/component'
 
@@ -21,14 +21,14 @@ import {
 } from '@/widget'
 
 import DrawingSnapper from './DrawingSnapper'
-import { heikinAshi } from './PerformanceMode'
-import { transformCandles } from './PriceScaleTransform'
+import { createChartDataLoader } from './chartDataLoader'
+import { captureDrawing, getDrawings, restoreDrawing } from './overlayState'
 import { showScriptHints } from './scriptHints'
 import { mountChartPlugins } from '@/plugin'
 import ScriptEngine from '@/scripting/ScriptEngine'
 import type { PineInput } from '@/scripting/pine'
 
-import { translateTimezone } from '@/widget/timezone-modal/data'
+import { useLoadedLocale } from '@/i18n/useLoadedLocale'
 
 import { type Period, type AstroneumOptions, type AstroneumHandle, type SerializedChartState } from '@/types'
 
@@ -75,6 +75,9 @@ interface IndicatorTooltipFeatureClickData {
   feature: { id: string }
 }
 
+/** What the engine reports with onCrosshairChange; empty when the pointer has left the chart. */
+type Crosshair = Partial<Coordinate> & { paneId?: string; timestamp?: number; candleData?: CandleData }
+
 export type AstroneumChartProps = AstroneumOptions
 
 function makeTooltipFeatures(color: string): TooltipFeatureStyle[] {
@@ -117,58 +120,24 @@ const REPORT_FEATURE: Partial<TooltipFeatureStyle> = {
 const TOOLTIP_STYLES_LIGHT = { indicator: { tooltip: { features: TOOLTIP_FEATURES_LIGHT } } }
 const TOOLTIP_STYLES_DARK = { indicator: { tooltip: { features: TOOLTIP_FEATURES_DARK } } }
 
-const MS_PER: Partial<Record<Period['timespan'], number>> = {
-  minute: 60_000,
-  hour: 3_600_000,
-  day: 86_400_000
-} as const
+/** The engine's name of the axis for each price scale. */
+const PRICE_AXIS_NAMES = { linear: 'normal', log: 'logarithm', percent: 'percentage' } as const
 
-function adjustFromTo(period: Period, toTimestamp: number, count: number): [from: number, to: number] {
-  const unit = MS_PER[period.timespan]
-  if (unit) {
-    const to = toTimestamp - (toTimestamp % unit)
-    return [to - count * period.multiplier * unit, to]
-  }
-  if (period.timespan === 'week') {
-    // Pure integer week alignment — epoch 1970-01-01 was a Thursday.
-    // Shift by 3 days so Monday=0, then floor-align to week start.
-    const dayMs = 86_400_000
-    const weekMs = 7 * dayMs
-    const mondayEpoch = 3 * dayMs  // Days from Unix epoch to first Monday
-    const alignedMs = toTimestamp + mondayEpoch
-    const to = alignedMs - (alignedMs % weekMs) - mondayEpoch
-    return [to - count * period.multiplier * weekMs, to]
-  }
-  if (period.timespan === 'month') {
-    // Use Date.UTC directly — avoids intermediate Date objects.
-    const d = new Date(toTimestamp)
-    const to = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)
-    const months = d.getUTCFullYear() * 12 + d.getUTCMonth() - count * period.multiplier
-    const from = Date.UTC(Math.floor(months / 12), months % 12, 1)
-    return [from, to]
-  }
-  // year
-  const d = new Date(toTimestamp)
-  const to = Date.UTC(d.getUTCFullYear(), 0, 1)
-  const from = Date.UTC(d.getUTCFullYear() - count * period.multiplier, 0, 1)
-  return [from, to]
-}
+/** The settings dialog calls the logarithmic axis 'log'. */
+const AXIS_NAME_OF_SETTING: Record<string, string> = { log: 'logarithm' }
 
-/** Is `ticker` a name of this symbol? The exchange may be part of the name on either side. */
-function isSymbol(symbol: SymbolInfo, ticker: string): boolean {
-  const name = ticker.toUpperCase()
-  const own = symbol.ticker.toUpperCase()
-  const bare = own.slice(own.indexOf(':') + 1)
-  return name === own || name === bare || name === `${symbol.exchange ?? ''}:${bare}`.toUpperCase()
-}
-
-/** Finds a symbol by the name a script uses for it, such as 'BTCUSDT' or 'BINANCE:BTCUSDT'. */
-async function findSymbol(datafeed: Datafeed, ticker: string): Promise<SymbolInfo> {
-  for (const search of new Set([ticker, ticker.slice(ticker.indexOf(':') + 1)])) {
-    const found = (await datafeed.searchSymbols(search)).find(symbol => isSymbol(symbol, ticker))
-    if (found !== undefined) return found
-  }
-  throw new Error('the datafeed does not know this symbol')
+/**
+ * Applies a prop when its value changes. Parents often pass object literals, so
+ * a new object with the same content must not undo what the user has chosen on
+ * the chart in the meantime.
+ */
+function usePropSync<T>(value: T | undefined, apply: (value: T) => void): void {
+  const appliedRef = useRef(value)
+  useEffect(() => {
+    if (value === undefined || deepEqual(appliedRef.current, value)) return
+    appliedRef.current = value
+    apply(value)
+  }, [value])
 }
 
 type IndicatorParams = NonNullable<IndicatorDef['calcParams']>
@@ -201,26 +170,31 @@ function createIndicator(widget: Nullable<Chart>, indicator: IndicatorDef, isSta
   }, isStack, paneOptions) ?? null
 }
 
+/** Changes every drawing, but not the overlays that the library draws for itself. */
+function overrideDrawings(widget: Nullable<Chart>, override: Partial<Pick<OverlayCreate, 'lock' | 'mode' | 'visible'>>): void {
+  if (!widget) return
+  getDrawings(widget).forEach(({ id }) => { widget.overrideOverlay({ ...override, id }) })
+}
+
 const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, ref) => {
   const widgetRef = useRef<Chart | null>(null)
   const widgetContainerRef = useRef<HTMLDivElement | null>(null)
   const snapperRef = useRef<DrawingSnapper | null>(null)
   const priceUnitDomRef = useRef<HTMLElement | null>(null)
   const ariaLiveRef = useRef<HTMLDivElement | null>(null)
+  const barStyleRef = useRef(props.barStyle)
 
   // ---------------------------------------------------------------------------
   // Focused stores — each slice owns a single concern
   // ---------------------------------------------------------------------------
   const initialTheme = props.theme ?? getSystemTheme()
-  const initialLocale = props.locale ?? 'en-US'
-  const initialTimezone = props.timezone ?? 'Asia/Shanghai'
 
   const chart = useChartStore({
     theme: initialTheme,
-    locale: initialLocale,
+    locale: props.locale ?? 'en-US',
     symbol: props.symbol,
     period: props.period,
-    timezone: { key: initialTimezone, text: translateTimezone(initialTimezone, initialLocale) },
+    timezone: props.timezone ?? 'Asia/Shanghai',
     styles: props.styles ?? {}
   })
   const indicators = useIndicatorStore({ mainIndicators: props.mainIndicators ?? DEFAULT_MAIN_INDICATORS })
@@ -231,66 +205,85 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
   const [scriptReport, setScriptReport] = useState<{ name: string; paneId: string } | null>(null)
   const [scriptSetting, setScriptSetting] = useState<{ name: string; paneId: string; inputs: PineInput[]; values: IndicatorParams } | null>(null)
 
+  /** The styles the application asked for, without what the user changed in the settings. */
+  const requestedStylesRef = useRef<DeepPartial<Styles>>(props.styles ?? {})
+  /** The styles of the engine before a theme is applied. */
+  const baseStylesRef = useRef<Styles | null>(null)
+
+  const mergeStyles = (styles: DeepPartial<Styles>): void => {
+    // A new object, so that the styles effect runs.
+    const merged = utils.clone(chart.styles() ?? {})
+    utils.merge(merged, styles)
+    chart.setStyles(merged)
+  }
+  const applyStyles = (styles: DeepPartial<Styles>): void => {
+    const requested = utils.clone(requestedStylesRef.current)
+    utils.merge(requested, styles)
+    requestedStylesRef.current = requested
+    mergeStyles(styles)
+  }
+
   // Sync controlled props from parent into internal chart store.
-  useEffect(() => {
-    const current = chart.period()
-    if (
-      current.multiplier !== props.period.multiplier ||
-      current.timespan !== props.period.timespan ||
-      current.text !== props.period.text
-    ) {
-      chart.setPeriod(props.period)
-    }
-  }, [props.period])
-
-  useEffect(() => {
-    const current = chart.symbol()
-    if (
-      current.ticker !== props.symbol.ticker ||
-      current.pricePrecision !== props.symbol.pricePrecision ||
-      current.volumePrecision !== props.symbol.volumePrecision
-    ) {
-      chart.setSymbol(props.symbol)
-    }
-  }, [props.symbol])
-
-  useEffect(() => {
-    if (props.theme !== undefined && chart.theme() !== props.theme) {
-      chart.setTheme(props.theme)
-    }
-  }, [props.theme])
-
-  useEffect(() => {
-    if (props.locale !== undefined && chart.locale() !== props.locale) {
-      chart.setLocale(props.locale)
-    }
-  }, [props.locale])
-
-  useEffect(() => {
-    if (props.timezone !== undefined && chart.timezone().key !== props.timezone) {
-      chart.setTimezone({ key: props.timezone, text: translateTimezone(props.timezone, chart.locale()) })
-    }
-  }, [props.timezone])
-
-  useEffect(() => {
-    if (props.styles !== undefined) {
-      chart.setStyles(props.styles)
-    }
-  }, [props.styles])
+  usePropSync(props.period, chart.setPeriod)
+  usePropSync(props.symbol, chart.setSymbol)
+  usePropSync(props.theme, chart.setTheme)
+  usePropSync(props.locale, chart.setLocale)
+  usePropSync(props.timezone, chart.setTimezone)
+  usePropSync(props.styles, applyStyles)
 
   const clockTime = useClockTick()
-  useKeyboardShortcuts(widgetRef)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  useKeyboardShortcuts(widgetRef, rootRef)
 
   // chart.* getters are stable useCallback refs — stable identity, empty deps is intentional
+  const serializeState = (): SerializedChartState => {
+    const widget = widgetRef.current
+    // The parameters as they are on the chart: they can be changed in its settings.
+    const paramsOf = (filter: { id?: string; paneId?: string; name?: string }, fallback?: unknown[]): IndicatorParams | undefined =>
+      (widget?.getIndicators(filter)[0]?.calcParams ?? fallback) as IndicatorParams | undefined
+    const subIndicators = Object.entries(indicators.subIndicators())
+    return {
+      version: 1,
+      theme: chart.theme(),
+      locale: chart.locale(),
+      timezone: chart.timezone(),
+      symbol: chart.symbol(),
+      period: chart.period(),
+      styles: deepClone(chart.styles() ?? {}),
+      mainIndicators: indicators.mainIndicators().map(({ name, calcParams }) => ({
+        name,
+        calcParams: deepClone(paramsOf({ paneId: 'candle_pane', name }, calcParams))
+      })),
+      subIndicators: subIndicators.map(([name]) => name),
+      subIndicatorParams: Object.fromEntries(subIndicators.map(([name, id]) => [name, deepClone(paramsOf({ id })) ?? []])),
+      overlays: widget ? getDrawings(widget).map(captureDrawing) : [],
+    }
+  }
+
+  const restoreIndicators = (widget: Chart, state: SerializedChartState): void => {
+    indicators.mainIndicators().forEach(({ name }) => { widget.removeIndicator({ paneId: 'candle_pane', name }) })
+    state.mainIndicators.forEach(indicator => { createIndicator(widget, indicator, true, { id: 'candle_pane' }) })
+    indicators.setMainIndicators(state.mainIndicators.map(indicator => ({ ...indicator })))
+
+    Object.values(indicators.subIndicators()).forEach(id => { widget.removeIndicator({ id }) })
+    const subIndicators: Record<string, string> = {}
+    state.subIndicators.forEach(name => {
+      const calcParams = state.subIndicatorParams?.[name]
+      const id = createIndicator(widget, { name, ...(calcParams !== undefined && calcParams.length > 0 ? { calcParams } : {}) }, true)
+      if (id) subIndicators[name] = id
+    })
+    indicators.setSubIndicators(subIndicators)
+  }
+
   useImperativeHandle(ref, () => ({
     setTheme: chart.setTheme,
     getTheme: () => chart.theme(),
-    setStyles: chart.setStyles,
+    setStyles: applyStyles,
     getStyles: () => widgetRef.current!.getStyles(),
     setLocale: chart.setLocale,
     getLocale: () => chart.locale(),
-    setTimezone: (tz: string) => { chart.setTimezone({ key: tz, text: translateTimezone(tz, chart.locale()) }) },
-    getTimezone: () => chart.timezone().key,
+    setTimezone: chart.setTimezone,
+    getTimezone: () => chart.timezone(),
     setSymbol: chart.setSymbol,
     getSymbol: () => chart.symbol(),
     setPeriod: chart.setPeriod,
@@ -301,54 +294,32 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
       return dataList.length > 0 ? (dataList[dataList.length - 1].timestamp ?? null) : null
     },
     getIndicators: filter => widgetRef.current?.getIndicators(filter) ?? [],
-    serializeState: (): SerializedChartState => {
-      const widget = widgetRef.current
-      const overlays = widget
-        ? widget.getOverlays().map(o => ({
-          name: o.name,
-          points: o.points,
-          styles: o.styles,
-          lock: o.lock,
-          visible: o.visible,
-        }))
-        : []
-      return {
-        version: 1,
-        theme: chart.theme(),
-        locale: chart.locale(),
-        timezone: chart.timezone().key,
-        symbol: chart.symbol(),
-        period: chart.period(),
-        styles: structuredClone(chart.styles() ?? {}),
-        mainIndicators: indicators.mainIndicators().map(i => ({ ...i })),
-        subIndicators: Object.keys(indicators.subIndicators()),
-        overlays,
-      }
-    },
+    serializeState,
     loadState: (state: SerializedChartState): void => {
-      const widget = widgetRef.current
       if (state.version !== 1) {
         // Forward-compatible: ignore states from a newer format we don't understand.
         return
       }
+      // Only what differs: a new symbol or period loads the history again.
+      const current = serializeState()
       chart.setTheme(state.theme)
       chart.setLocale(state.locale)
-      chart.setTimezone({ key: state.timezone, text: translateTimezone(state.timezone, state.locale) })
-      chart.setSymbol(state.symbol)
-      chart.setPeriod(state.period)
-      if (state.styles) chart.setStyles(state.styles)
+      chart.setTimezone(state.timezone)
+      if (!deepEqual(state.symbol, current.symbol)) chart.setSymbol(state.symbol)
+      if (!deepEqual(state.period, current.period)) chart.setPeriod(state.period)
+      if (state.styles && !deepEqual(state.styles, current.styles)) chart.setStyles(state.styles)
+      const widget = widgetRef.current
       if (!widget) return
-      // Replace overlays: drop existing user drawings, then recreate.
-      widget.removeOverlay()
-      for (const o of state.overlays) {
-        widget.createOverlay({
-          name: o.name,
-          points: o.points as never,
-          styles: o.styles as never,
-          lock: o.lock,
-          visible: o.visible,
-        })
+      if (
+        !deepEqual(state.mainIndicators, current.mainIndicators) ||
+        !deepEqual(state.subIndicators, current.subIndicators) ||
+        (state.subIndicatorParams !== undefined && !deepEqual(state.subIndicatorParams, current.subIndicatorParams))
+      ) {
+        restoreIndicators(widget, state)
       }
+      // Replace the drawings. Overlays of the library itself stay.
+      getDrawings(widget).forEach(({ id }) => { widget.removeOverlay({ id }) })
+      state.overlays.forEach(overlay => { restoreDrawing(widget, overlay as Parameters<typeof restoreDrawing>[1]) })
     },
     onCrosshairMove: (callback: (data: unknown) => void): () => void => {
       const widget = widgetRef.current
@@ -358,15 +329,21 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
       return () => { widget.unsubscribeAction('onCrosshairChange', callback) }
     },
     setCrosshair: (data: unknown): void => {
-      widgetRef.current?.executeAction('onCrosshairChange', data as never)
+      const widget = widgetRef.current
+      if (!widget) return
+      let crosshair = (data ?? {}) as Crosshair
+      if (crosshair.timestamp !== undefined && widget.getDataList().length > 0) {
+        // The other chart may show another time range or bar width: go by the
+        // time, not by the position.
+        const { x } = widget.convertToPixel({ timestamp: crosshair.timestamp }, { paneId: 'candle_pane' }) as Partial<Coordinate>
+        if (x !== undefined) crosshair = { ...crosshair, x }
+      }
+      widget.executeAction('onCrosshairChange', crosshair)
     },
     lockAllDrawings: (locked: boolean): void => {
       const widget = widgetRef.current
       if (!widget) return
-      const overlays = widget.getOverlays()
-      for (const o of overlays) {
-        widget.overrideOverlay({ id: o.id, lock: locked })
-      }
+      overrideDrawings(widget, { lock: locked })
     },
   }), [])
 
@@ -392,6 +369,12 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
         formatDate: ({ dateTimeFormat, timestamp, template, type }) => {
           const p = chart.period()
           switch (p.timespan) {
+            case 'second': {
+              if (type === 'xAxis') {
+                return utils.formatDate(dateTimeFormat, timestamp, 'HH:mm:ss')
+              }
+              return utils.formatDate(dateTimeFormat, timestamp, 'YYYY-MM-DD HH:mm:ss')
+            }
             case 'minute': {
               if (type === 'xAxis') {
                 return utils.formatDate(dateTimeFormat, timestamp, 'HH:mm')
@@ -462,74 +445,13 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
       })
     indicators.setSubIndicators(subIndicatorMap)
 
-    // Loaded on first use so charts without a cache never download the module.
-    const historyCacheOption = props.historyCache
-    let historyCache: Promise<HistoryCache | null> | null = null
-    const getHistoryCache = async (): Promise<HistoryCache | null> => {
-      if (historyCacheOption === undefined || historyCacheOption === false) return null
-      historyCache ??= import('@/datafeed/HistoryCache')
-        .then(({ HistoryCache }) => HistoryCache.createDefault(historyCacheOption === true ? {} : historyCacheOption))
-        .catch(() => null)
-      return await historyCache
-    }
-    // Bumped by every initial load (symbol or period change). A response that
-    // arrives after a newer initial load started is dropped, so a slow answer
-    // for the previous symbol can't replace the new symbol's bars.
-    let loadGeneration = 0
-    const toChartBars = (bars: CandleData[]): CandleData[] => {
-      if (props.barStyle === 'heikin_ashi') bars = heikinAshi(bars)
-      if (props.priceScale && props.priceScale !== 'linear') bars = transformCandles(bars, props.priceScale)
-      return bars
-    }
-    const dataLoader: DataLoader = {
-      getBars: async ({ type, timestamp, symbol: sym, period: per, callback }) => {
-        if (type !== 'init' && type !== 'forward') {
-          // Bars newer than the latest arrive through the subscription, never as
-          // history. Answer anyway: the engine stays in its loading state until
-          // the callback runs, which would block loading older history.
-          callback([], false)
-          return
-        }
-        const generation = type === 'init' ? ++loadGeneration : loadGeneration
-        ui.setLoadingVisible(true)
-        try {
-          const fetch = async (from: number, to: number): Promise<CandleData[]> => await props.datafeed.getHistoryData(sym, per, from, to)
-          const cache = await getHistoryCache()
-          let dataList: CandleData[]
-          if (type === 'init') {
-            const [from, to] = adjustFromTo(per, Date.now(), 500)
-            dataList = cache !== null
-              ? await cache.load({ type, symbol: sym, period: per, from, to, fetch })
-              : await fetch(from, to)
-          } else {
-            const [to] = adjustFromTo(per, timestamp!, 1)
-            const [from] = adjustFromTo(per, to, 500)
-            dataList = cache !== null
-              ? await cache.load({ type, symbol: sym, period: per, from, to, anchor: timestamp ?? undefined, count: 500, fetch })
-              : await fetch(from, to)
-          }
-          if (generation !== loadGeneration) return
-          dataList = toChartBars(dataList)
-          callback(dataList, dataList.length > 0)
-        } finally {
-          ui.setLoadingVisible(false)
-        }
-      },
-      subscribeBar: ({ symbol, period, callback }) => {
-        props.datafeed.subscribe(symbol, period, callback)
-      },
-      unsubscribeBar: ({ symbol, period }) => {
-        props.datafeed.unsubscribe(symbol, period)
-      },
-      requestBars: async ({ ticker, period: per, from, to }) => {
-        const shown = chart.symbol()
-        const isOwn = isSymbol(shown, ticker)
-        const bars = await props.datafeed.getHistoryData(isOwn ? shown : await findSymbol(props.datafeed, ticker), per, from, to)
-        // They are joined to the bars of the chart, so they have to be of the same kind.
-        return isOwn ? toChartBars(bars) : bars
-      }
-    }
-    widget?.setDataLoader(dataLoader)
+    const dataLoader = createChartDataLoader({
+      datafeed: props.datafeed,
+      historyCache: props.historyCache,
+      getBarStyle: () => barStyleRef.current,
+      onLoadingChange: ui.setLoadingVisible
+    })
+    widget?.setDataLoader(dataLoader.loader)
 
     // Accessibility: announce crosshair OHLCV via a polite aria-live region
     // so screen-reader users can read the bar under the cursor. Off unless
@@ -545,9 +467,8 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
         const now = performance.now()
         if (now - lastAnnounce < 100) return
         lastAnnounce = now
-        const c = data as { kindsData?: Record<string, { open?: number; high?: number; low?: number; close?: number; volume?: number; timestamp?: number }> } | null
-        const candle = c?.kindsData?.candle_pane
-        if (!candle || candle.open === undefined) {
+        const candle = (data as Crosshair | null)?.candleData
+        if (!candle) {
           node.textContent = ''
           return
         }
@@ -602,10 +523,8 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
           }
           case 'close': {
             if (paneId === 'candle_pane') {
-              const newMainIndicators = [...indicators.mainIndicators()]
               widget?.removeIndicator({ paneId, name: indicator.name })
-              newMainIndicators.splice(newMainIndicators.findIndex(i => i.name === indicator.name), 1)
-              indicators.setMainIndicators(newMainIndicators)
+              indicators.setMainIndicators(indicators.mainIndicators().filter(i => i.name !== indicator.name))
             } else {
               const newInds: Record<string, string> = { ...indicators.subIndicators() }
               widget?.removeIndicator({ paneId, name: indicator.name })
@@ -620,6 +539,8 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
     return () => {
       window.removeEventListener('resize', documentResize)
       snapperRef.current?.disable()
+      snapperRef.current = null // it belongs to this widget
+      dataLoader.dispose()
       if (resizeFrameRef.current !== null) {
         cancelAnimationFrame(resizeFrameRef.current)
         resizeFrameRef.current = null
@@ -692,17 +613,34 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
   const symbol = chart.symbol()
   const period = chart.period()
   const theme = chart.theme()
-  const locale = chart.locale()
+  const engineLocale = chart.locale()
+  const locale = useLoadedLocale(engineLocale)
   const timezone = chart.timezone()
   const styles = chart.styles()
 
-  // Batch all engine property syncs into one effect so multiple prop changes
-  // (e.g. symbol + period + theme during loadState) trigger a single render pass.
+  // One effect per property: the engine loads the history again on every
+  // setSymbol() and setPeriod(), and that also resets the scroll position.
   useEffect(() => {
     const widget = widgetRef.current
     if (!widget) return
+    baseStylesRef.current ??= utils.clone(widget.getStyles())
+    widget.setStyles(theme)
+    widget.setStyles(theme === 'dark' ? TOOLTIP_STYLES_DARK : TOOLTIP_STYLES_LIGHT)
+    if (styles) widget.setStyles(styles)
+  }, [theme, styles])
 
-    // Price unit label
+  // The labels of the engine are built in, so they don't have to wait.
+  useEffect(() => { widgetRef.current?.setLocale(engineLocale) }, [engineLocale])
+
+  useEffect(() => { widgetRef.current?.setTimezone(timezone) }, [timezone])
+
+  useEffect(() => {
+    // Without the prop the axis is left to the application and the settings.
+    if (props.priceScale === undefined) return
+    widgetRef.current?.setPaneOptions({ id: 'candle_pane', axis: { name: PRICE_AXIS_NAMES[props.priceScale] } })
+  }, [props.priceScale])
+
+  useEffect(() => {
     const priceUnitDom = priceUnitDomRef.current
     if (priceUnitDom) {
       if (symbol?.priceCurrency) {
@@ -712,22 +650,48 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
         priceUnitDom.style.display = 'none'
       }
     }
-
-    widget.setSymbol({
-      ticker: symbol.ticker,
+    // All of it: the datafeed gets this object and may need the exchange or the market.
+    widgetRef.current?.setSymbol({
+      ...symbol,
       pricePrecision: symbol.pricePrecision ?? 2,
       volumePrecision: symbol.volumePrecision ?? 0
     })
-    widget.setPeriod(period)
-    widget.setStyles(theme)
-    widget.setStyles(theme === 'dark' ? TOOLTIP_STYLES_DARK : TOOLTIP_STYLES_LIGHT)
-    widget.setLocale(locale)
-    widget.setTimezone(timezone.key)
-    if (styles) {
-      widget.setStyles(styles)
-      chart.setWidgetDefaultStyles(deepClone(widget.getStyles()))
-    }
-  }, [symbol, period, theme, locale, timezone, styles])
+    // Snap levels are prices of the previous symbol now.
+    snapperRef.current?.refresh()
+  }, [symbol])
+
+  useEffect(() => { widgetRef.current?.setPeriod(period) }, [period])
+
+  useEffect(() => {
+    if (barStyleRef.current === props.barStyle) return
+    barStyleRef.current = props.barStyle
+    widgetRef.current?.resetData()
+  }, [props.barStyle])
+
+  const searchSymbols = useCallback<typeof props.datafeed.searchSymbols>(
+    async search => await props.datafeed.searchSymbols(search),
+    [props.datafeed]
+  )
+
+  /** The values the settings dialog starts with. The axis is not part of the styles in the engine. */
+  const getSettings = (): Styles => {
+    const settings = utils.clone(widgetRef.current!.getStyles())
+    const axis = (widgetRef.current!.getPaneOptions('candle_pane') as Nullable<PaneOptions>)?.axis
+    deepSet(settings, 'yAxis.type', axis?.name === 'logarithm' ? 'log' : axis?.name ?? 'normal')
+    deepSet(settings, 'yAxis.reverse', axis?.reverse ?? false)
+    return settings
+  }
+
+  /** What "restore default" goes back to: the engine, the theme and the application, in this order. */
+  const getDefaultSettings = (): object => {
+    const defaults = utils.clone(baseStylesRef.current ?? {})
+    utils.merge(defaults, getThemeStyles(theme) ?? {})
+    utils.merge(defaults, requestedStylesRef.current)
+    const scale = props.priceScale ?? 'linear'
+    deepSet(defaults, 'yAxis.type', scale === 'log' ? 'log' : PRICE_AXIS_NAMES[scale])
+    deepSet(defaults, 'yAxis.reverse', false)
+    return defaults
+  }
 
   /** Puts a compiled script on the chart, in place of an earlier version of it. */
   const addScript = (name: string): void => {
@@ -753,8 +717,24 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
     }
   }
 
+  const changeSettings = (settings: object): void => {
+    const { yAxis, ...styles } = settings as DeepPartial<Styles> & { yAxis?: DeepPartial<Styles['yAxis']> & { type?: string; reverse?: boolean } }
+    const { type, reverse, ...yAxisStyles } = yAxis ?? {}
+    if (type !== undefined || reverse !== undefined) {
+      widgetRef.current?.setPaneOptions({
+        id: 'candle_pane',
+        axis: {
+          ...(type !== undefined ? { name: AXIS_NAME_OF_SETTING[type] ?? type } : {}),
+          ...(reverse !== undefined ? { reverse } : {})
+        }
+      })
+    }
+    mergeStyles(Object.keys(yAxisStyles).length > 0 ? { ...styles, yAxis: yAxisStyles } : styles)
+  }
+
   return (
     <div
+      ref={(el) => { rootRef.current = el }}
       className={`astroneum${props.className ? ` ${props.className}` : ''}`}
       data-theme={theme}
       style={props.style}
@@ -777,7 +757,7 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
       {ui.symbolSearchModalVisible() && (
         <SymbolSearchModal
           locale={locale}
-          searchSymbols={props.datafeed.searchSymbols.bind(props.datafeed)}
+          searchSymbols={searchSymbols}
           onSymbolSelected={s => { chart.setSymbol(s) }}
           onClose={() => { ui.setSymbolSearchModalVisible(false) }} />
       )}
@@ -788,15 +768,14 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
           subIndicators={indicators.subIndicators()}
           onClose={() => { ui.setIndicatorModalVisible(false) }}
           onMainIndicatorChange={data => {
-            const newMain = [...indicators.mainIndicators()]
+            const others = indicators.mainIndicators().filter(i => i.name !== data.name)
             if (data.added) {
               createIndicator(widgetRef.current, { name: data.name }, true, { id: 'candle_pane' })
-              newMain.push({ name: data.name })
+              indicators.setMainIndicators([...others, { name: data.name }])
             } else {
               widgetRef.current?.removeIndicator({ paneId: 'candle_pane', name: data.name })
-              newMain.splice(newMain.findIndex(i => i.name === data.name), 1)
+              indicators.setMainIndicators(others)
             }
-            indicators.setMainIndicators(newMain)
           }}
           onSubIndicatorChange={data => {
             const newSub: Record<string, string> = { ...indicators.subIndicators() }
@@ -825,18 +804,16 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
       {ui.settingModalVisible() && (
         <SettingModal
           locale={locale}
-          currentStyles={utils.clone(widgetRef.current!.getStyles())}
+          currentStyles={getSettings()}
           onClose={() => { ui.setSettingModalVisible(false) }}
-          onChange={style => {
-            widgetRef.current?.setStyles(style)
-          }}
+          onChange={changeSettings}
           onRestoreDefault={(options: SelectDataSourceItem[]) => {
+            const defaults = getDefaultSettings()
             const style = {}
-            options.forEach(option => {
-              const key = option.key
-              deepSet(style, key, utils.formatValue(chart.widgetDefaultStyles(), key))
+            options.forEach(({ key }) => {
+              deepSet(style, key, utils.formatValue(defaults, key))
             })
-            widgetRef.current?.setStyles(style)
+            changeSettings(style)
           }}
         />
       )}
@@ -937,9 +914,9 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
           <DrawingBar
             locale={locale}
             onDrawingItemClick={overlay => { widgetRef.current?.createOverlay(overlay) }}
-            onModeChange={mode => { widgetRef.current?.overrideOverlay({ mode: mode as OverlayMode }) }}
-            onLockChange={lock => { widgetRef.current?.overrideOverlay({ lock }) }}
-            onVisibleChange={visible => { widgetRef.current?.overrideOverlay({ visible }) }}
+            onModeChange={mode => { overrideDrawings(widgetRef.current, { mode: mode as OverlayMode }) }}
+            onLockChange={lock => { overrideDrawings(widgetRef.current, { lock }) }}
+            onVisibleChange={visible => { overrideDrawings(widgetRef.current, { visible }) }}
             onRemoveClick={groupId => { widgetRef.current?.removeOverlay({ groupId }) }}
             onSnapLevelsChange={active => {
               const widget = widgetRef.current

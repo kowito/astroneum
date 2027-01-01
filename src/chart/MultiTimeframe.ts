@@ -9,12 +9,12 @@ import type { CandleData, Period } from '@/types'
  *
  * @example
  * ```ts
- * // Resample 15m bars to 4H bars
+ * // Resample 15m bars to 4H bars. Weeks start on Monday; months and years are calendar ones (UTC).
  * const h4Bars = resampleBars(bars15m, { multiplier: 4, timespan: 'hour', text: '4H' })
  * const ema4h = sma(h4Bars.map(b => b.close), 21)
  *
  * // Forward-fill to align with lower-TF bars
- * const aligned = forwardFill(h4Bars, bars15m)
+ * const aligned = forwardFill(ema4h, h4Bars, bars15m)
  * ```
  *
  * @param data   Source lower-timeframe bars (must be sorted ascending by timestamp)
@@ -24,15 +24,14 @@ import type { CandleData, Period } from '@/types'
 export function resampleBars(data: CandleData[], period: Period): CandleData[] {
   if (data.length === 0) return []
 
-  const periodMs = periodMultiplierMs(period)
-  if (periodMs <= 0) return data
+  if (!(period.multiplier > 0)) return data
 
   const result: CandleData[] = []
-  let bucketStart = Math.floor(data[0].timestamp / periodMs) * periodMs
+  let bucketStart = periodStart(data[0].timestamp, period)
   let bucket: CandleData | null = null
 
   for (const bar of data) {
-    const alignedTs = Math.floor(bar.timestamp / periodMs) * periodMs
+    const alignedTs = periodStart(bar.timestamp, period)
 
     if (alignedTs !== bucketStart || bucket === null) {
       // Flush previous bucket
@@ -72,7 +71,8 @@ export function resampleBars(data: CandleData[], period: Period): CandleData[] {
  * @param htValues   Higher-TF indicator values (one per higher-TF bar)
  * @param htBars     Higher-TF bars (same length as htValues)
  * @param ltBars     Lower-TF bars to align to
- * @returns          Array of length ltBars.length, with forward-filled values
+ * @returns          Array of length ltBars.length, with forward-filled values;
+ *                   NaN for bars before the first higher-TF bar
  */
 export function forwardFill(
   htValues: number[],
@@ -84,7 +84,7 @@ export function forwardFill(
   }
 
   const result: number[] = new Array(ltBars.length)
-  let htIdx = 0
+  let htIdx = -1
 
   for (let ltIdx = 0; ltIdx < ltBars.length; ltIdx++) {
     // Advance HT index until we find the bucket containing this LT bar
@@ -94,23 +94,38 @@ export function forwardFill(
     ) {
       htIdx++
     }
-    result[ltIdx] = htValues[Math.min(htIdx, htValues.length - 1)]
+    result[ltIdx] = htValues[htIdx] ?? NaN
   }
 
   return result
 }
 
-function periodMultiplierMs(period: Period): number {
-  const map: Record<string, number> = {
-    second: 1_000,
-    minute: 60_000,
-    hour: 3_600_000,
-    day: 86_400_000,
-    week: 604_800_000,
-    month: 2_592_000_000,
-    year: 31_536_000_000,
+const DAY_MS = 86_400_000
+
+const FIXED_PERIOD_MS: Partial<Record<Period['timespan'], number>> = {
+  second: 1_000,
+  minute: 60_000,
+  hour: 3_600_000,
+  day: DAY_MS,
+  week: 7 * DAY_MS
+}
+
+/** 1970-01-01 was a Thursday; weeks are counted from the Monday after it. */
+const FIRST_MONDAY_MS = 4 * DAY_MS
+
+/** The start of the period (UTC) that contains the timestamp. */
+function periodStart(timestamp: number, { multiplier, timespan }: Period): number {
+  const unit = FIXED_PERIOD_MS[timespan]
+  if (unit !== undefined) {
+    const origin = timespan === 'week' ? FIRST_MONDAY_MS : 0
+    const length = unit * multiplier
+    return Math.floor((timestamp - origin) / length) * length + origin
   }
-  return (map[period.timespan] ?? 60_000) * period.multiplier
+  const year = new Date(timestamp).getUTCFullYear()
+  if (timespan === 'year') return Date.UTC(Math.floor(year / multiplier) * multiplier, 0, 1)
+  const month = year * 12 + new Date(timestamp).getUTCMonth()
+  const firstMonth = Math.floor(month / multiplier) * multiplier
+  return Date.UTC(Math.floor(firstMonth / 12), firstMonth % 12, 1)
 }
 
 /**
@@ -130,22 +145,15 @@ export function mtfIndicator<T>(
 ): { getValue: (index: number) => T | null; result: T[] } {
   const htBars = resampleBars(data, higherPeriod)
   const htValues = indicatorFn(htBars)
+  const htIndexes = new Map(htBars.map((bar, index) => [bar.timestamp, index]))
 
   return {
     result: htValues,
     getValue(index: number): T | null {
       if (index < 0 || index >= data.length) return null
       // Find the HT bucket this LT bar belongs to
-      const barTs = data[index].timestamp
-      const periodMs = periodMultiplierMs(higherPeriod)
-      const bucketStart = Math.floor(barTs / periodMs) * periodMs
-
-      for (let i = htBars.length - 1; i >= 0; i--) {
-        if (htBars[i].timestamp <= bucketStart) {
-          return htValues[i] ?? null
-        }
-      }
-      return null
+      const htIndex = htIndexes.get(periodStart(data[index].timestamp, higherPeriod))
+      return htIndex === undefined ? null : htValues[htIndex] ?? null
     },
   }
 }

@@ -34,9 +34,8 @@ const doubleExponentialMovingAverage: IndicatorTemplate<Dema, number> = {
       closeSum += close
       if (i >= n - 1) {
         if (i > n - 1) {
-          const prevEma1 = ema1
           ema1 = (2 * close + (n - 1) * ema1) / (n + 1)
-          ema2 = (2 * prevEma1 + (n - 1) * ema2) / (n + 1)
+          ema2 = (2 * ema1 + (n - 1) * ema2) / (n + 1)
         } else {
           ema1 = closeSum / n
           ema2 = ema1
