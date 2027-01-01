@@ -25,7 +25,7 @@ import { createChartDataLoader } from './chartDataLoader'
 import { captureDrawing, getDrawings, restoreDrawing } from './overlayState'
 import { showScriptHints } from './scriptHints'
 import { mountChartPlugins } from '@/plugin'
-import ScriptEngine from '@/scripting/ScriptEngine'
+import { loadedScripts } from '@/scripting/loaded'
 import type { PineInput } from '@/scripting/pine'
 
 import { useLoadedLocale } from '@/i18n/useLoadedLocale'
@@ -158,10 +158,10 @@ function createIndicator(widget: Nullable<Chart>, indicator: IndicatorDef, isSta
       const selected = indicator.visible
         ? [features[1], features[2], features[3]]
         : [features[0], features[2], features[3]]
-      const engine = ScriptEngine.getInstance()
-      const script = engine.get(indicator.name)
+      const engine = loadedScripts()?.engine
+      const script = engine?.get(indicator.name)
       const inputs = script?.inputs
-      if (script?.kind === 'strategy' || (script?.language === 'pine' && engine.getTiles(indicator).length > 0)) selected.splice(1, 0, { ...features[2], ...REPORT_FEATURE })
+      if (script?.kind === 'strategy' || (script?.language === 'pine' && engine!.getTiles(indicator).length > 0)) selected.splice(1, 0, { ...features[2], ...REPORT_FEATURE })
       return {
         features: selected,
         ...(inputs !== undefined ? { calcParamsText: describeInputs(inputs, indicator.calcParams) } : {})
@@ -501,7 +501,7 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
           case 'setting': {
             const ind = widget?.getIndicators({ paneId, name: indicator.name })?.[0]
             const rawParams = ind?.calcParams ?? []
-            const inputs = ScriptEngine.getInstance().get(indicator.name)?.inputs
+            const inputs = loadedScripts()?.engine.get(indicator.name)?.inputs
             if (inputs !== undefined) {
               setScriptSetting({ name: indicator.name, paneId, inputs, values: rawParams as IndicatorParams })
               break
@@ -700,7 +700,7 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
     const main = indicators.mainIndicators().filter(i => i.name !== name)
     const sub = { ...indicators.subIndicators() }
     delete sub[name]
-    if (ScriptEngine.getInstance().get(name)?.overlay === true) {
+    if (loadedScripts()?.engine.get(name)?.overlay === true) {
       createIndicator(widget, { name }, true, { id: 'candle_pane' })
       main.push({ name })
     } else {
@@ -710,7 +710,7 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
     indicators.setMainIndicators(main)
     indicators.setSubIndicators(sub)
     // Some scripts want their user to choose values before they run.
-    const inputs = ScriptEngine.getInstance().get(name)?.inputs
+    const inputs = loadedScripts()?.engine.get(name)?.inputs
     const added = widget?.getIndicators({ name })[0]
     if (added !== undefined && inputs?.some(input => input.confirm === true) === true) {
       setScriptSetting({ name, paneId: added.paneId, inputs, values: added.calcParams as IndicatorParams })
@@ -860,7 +860,7 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
           title={scriptSetting.name}
           inputs={scriptSetting.inputs}
           values={scriptSetting.values}
-          describe={ScriptEngine.getInstance().get(scriptSetting.name)?.describe}
+          describe={loadedScripts()?.engine.get(scriptSetting.name)?.describe}
           onClose={() => { setScriptSetting(null) }}
           onConfirm={calcParams => {
             widgetRef.current?.overrideIndicator({ name: scriptSetting.name, paneId: scriptSetting.paneId, calcParams })
@@ -872,9 +872,9 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
           title={scriptReport.name}
           pricePrecision={chart.symbol().pricePrecision ?? 2}
           read={() => {
-            const engine = ScriptEngine.getInstance()
+            const engine = loadedScripts()?.engine
             const indicator = widgetRef.current?.getIndicators(scriptReport)[0]
-            return indicator === undefined ? { report: null, tiles: [] } : { report: engine.getReport(indicator), tiles: engine.getTiles(indicator) }
+            return indicator === undefined || engine === undefined ? { report: null, tiles: [] } : { report: engine.getReport(indicator), tiles: engine.getTiles(indicator) }
           }}
           onClose={() => { setScriptReport(null) }} />
       )}

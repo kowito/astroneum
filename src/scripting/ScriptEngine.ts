@@ -26,9 +26,10 @@
 import { getSupportedIndicators, registerIndicator, type CandleData } from '@/engine'
 import type { IndicatorTemplate, IndicatorFigure } from '@/engine/component/Indicator'
 import {
-  PineError, compilePine, isPineScript, onPineAlert, strategyReport, tilesOf,
+  PineError, compilePine, isPineScript, onPineAlert, strategyReport, tilesOf, tooltipAt,
   type PineInput, type ScriptAlert, type ScriptTile, type StrategyReport
 } from './pine'
+import { setLoadedScripts } from './loaded'
 import { TimeLimitError, addTimeChecks, createTimeLimit, type TimeLimit } from './timeLimit'
 
 // ---------------------------------------------------------------------------
@@ -337,7 +338,10 @@ export class ScriptEngine {
   private constructor() { }
 
   static getInstance(): ScriptEngine {
-    if (!ScriptEngine._instance) ScriptEngine._instance = new ScriptEngine()
+    if (!ScriptEngine._instance) {
+      ScriptEngine._instance = new ScriptEngine()
+      setLoadedScripts({ engine: ScriptEngine._instance, tooltipAt })
+    }
     return ScriptEngine._instance
   }
 

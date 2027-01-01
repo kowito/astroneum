@@ -24,7 +24,6 @@ export type { StrategyReport, TradeStats } from './report'
 export type { StrategyTrade } from './broker'
 export type { ScriptTable, ScriptTableCell, ScriptTile, ScriptTileChart, TileFormat } from './tiles'
 export { PineError } from './values'
-export { SOURCES } from './builtins/core'
 
 /** What a script needs to know about the chart it runs on. */
 export interface PineChart {

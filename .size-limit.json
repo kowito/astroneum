@@ -1,5 +1,12 @@
 [
   {
+    "name": "app that shows one chart",
+    "path": "dist/index.js",
+    "import": "{ AstroneumChart }",
+    "limit": "110 KB",
+    "ignore": ["react", "react-dom"]
+  },
+  {
     "name": "root entry (full library)",
     "path": "dist/index.js",
     "import": "*",
@@ -17,7 +24,7 @@
     "name": "astroneum/multichart",
     "path": "dist/entries/multichart.js",
     "import": "*",
-    "limit": "175 KB",
+    "limit": "115 KB",
     "ignore": ["react", "react-dom"]
   },
   {

@@ -30,6 +30,7 @@ export default defineConfig({
     'src/entries/portfolio.ts',
     'src/entries/alerts.ts',
     'src/entries/script.ts',
+    'src/entries/tools.ts',
     'src/entries/datafeeds/polygon.ts',
     'src/entries/datafeeds/crypto.ts',
     'src/entries/datafeeds/webtransport.ts',

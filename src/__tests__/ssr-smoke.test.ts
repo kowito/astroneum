@@ -21,6 +21,7 @@ const entries = [
   '../../dist/entries/portfolio.js',
   '../../dist/entries/alerts.js',
   '../../dist/entries/script.js',
+  '../../dist/entries/tools.js',
   '../../dist/entries/datafeeds/polygon.js',
   '../../dist/entries/datafeeds/crypto.js',
   '../../dist/entries/datafeeds/webtransport.js',

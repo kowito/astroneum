@@ -1,5 +1,5 @@
 import type { Chart } from '@/types'
-import { tooltipAt } from '@/scripting/pine'
+import { loadedScripts } from '@/scripting/loaded'
 
 const CANDLES = 'candle_pane'
 
@@ -12,13 +12,15 @@ export function showScriptHints (chart: Chart, container: HTMLElement): () => vo
   container.appendChild(box)
 
   const textAt = (clientX: number, clientY: number): string | null => {
+    const scripts = loadedScripts()
+    if (scripts === null) return null
     for (const indicator of chart.getIndicators()) {
       if (!indicator.visible) continue
       const places = indicator.paneId === CANDLES ? [['own', CANDLES]] as const : [['own', indicator.paneId], ['candles', CANDLES]] as const
       for (const [place, paneId] of places) {
         const area = chart.getDom(paneId, 'main')?.getBoundingClientRect()
         if (area === undefined || clientX < area.left || clientX > area.right || clientY < area.top || clientY > area.bottom) continue
-        const text = tooltipAt(indicator, place, clientX - area.left, clientY - area.top)
+        const text = scripts.tooltipAt(indicator, place, clientX - area.left, clientY - area.top)
         if (text !== null) return text
       }
     }
