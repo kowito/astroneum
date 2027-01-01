@@ -62,8 +62,10 @@ Thank you for helping keep Astroneum users safe.
   protection). The auto-version-bump CI workflow publishes to npm on every
   push to `main` — an unreviewed merge from an untrusted contributor would
   automatically ship to the public registry.
-- The npm token is only available to workflow jobs that run no code from the
-  repository. Tests, builds and dependencies run in separate read-only jobs.
+- Releases use npm [trusted publishing](https://docs.npmjs.com/trusted-publishers),
+  so the repository stores no npm token. Only the `publish` job can obtain a
+  publish credential, and it runs no code from the repository. Tests, builds and
+  dependencies run in separate read-only jobs.
 - CI runs `pnpm audit --audit-level moderate` on every pull request and release.
   Advisories put a warning on the run but do not block it, so review the audit
   output periodically to catch known CVEs in the dependency tree.
