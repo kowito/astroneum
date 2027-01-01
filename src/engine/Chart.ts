@@ -88,6 +88,9 @@ export interface Chart extends Store {
   resize: () => void
 }
 
+/** How many frames keep their performance marks. */
+const MAX_FRAME_MARKS = 1000
+
 export default class ChartImp implements Chart {
   id!: string
 
@@ -229,8 +232,8 @@ export default class ChartImp implements Chart {
   }
 
   /**
-   * P6-A: Returns accumulated PerformanceMark frame timing entries.
-   * Each frame records astroneum:frame-start and astroneum:frame-end marks.
+   * P6-A: Returns the frame timing of this chart, and the PerformanceMark entries of
+   * the latest frames. Each frame records astroneum:frame-start and astroneum:frame-end.
    */
   getPerformanceMetrics (): { frameCount: number; avgFrameMs: number; entries: PerformanceEntry[] } {
     const entries = typeof performance !== 'undefined'
@@ -658,6 +661,11 @@ export default class ChartImp implements Chart {
       performance.mark('astroneum:frame-end')
       this._frameTotalMs += performance.now() - frameStart
       this._frameCount++
+      // Browsers keep marks until they are cleared, about 100 MB for an hour of live ticks.
+      if (this._frameCount % MAX_FRAME_MARKS === 0) {
+        performance.clearMarks('astroneum:frame-start')
+        performance.clearMarks('astroneum:frame-end')
+      }
     }
   }
 

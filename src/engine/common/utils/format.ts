@@ -77,10 +77,25 @@ export function formatTimestampToDateTime (dateTimeFormat: Intl.DateTimeFormat, 
   return date as unknown as DateTime
 }
 
+/** The time axis and the legend ask for the same few dates in every frame, and formatting one is slow. */
+const MAX_DATE_TEXTS = 2000
+const dateTexts = new WeakMap<Intl.DateTimeFormat, Map<string, string>>()
+
 export function formatTimestampByTemplate (dateTimeFormat: Intl.DateTimeFormat, timestamp: number, template: string): string {
-  const date = formatTimestampToDateTime(dateTimeFormat, timestamp)
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-return -- ignore
-  return template.replace(/YYYY|MM|DD|HH|mm|ss/g, key => date[key as keyof DateTime])
+  let texts = dateTexts.get(dateTimeFormat)
+  if (texts === undefined) {
+    texts = new Map()
+    dateTexts.set(dateTimeFormat, texts)
+  }
+  const key = `${timestamp} ${template}`
+  let text = texts.get(key)
+  if (text === undefined) {
+    const date = formatTimestampToDateTime(dateTimeFormat, timestamp)
+    text = template.replace(/YYYY|MM|DD|HH|mm|ss/g, part => date[part as keyof DateTime])
+    if (texts.size >= MAX_DATE_TEXTS) texts.clear()
+    texts.set(key, text)
+  }
+  return text
 }
 
 export function formatPrecision (value: string | number, precision?: number): string {

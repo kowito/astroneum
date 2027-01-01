@@ -7,6 +7,22 @@
 // Number formatting
 // ---------------------------------------------------------------------------
 
+/**
+ * Making a formatter takes much longer than using it, so each is made once.
+ * (Not those for dates: they would stay in the time zone the computer had then.)
+ */
+const numberFormats = new Map<string, Intl.NumberFormat>()
+
+function numberFormat(key: string, locale: string, options: Intl.NumberFormatOptions): Intl.NumberFormat {
+  const id = `${locale} ${key}`
+  let format = numberFormats.get(id)
+  if (format === undefined) {
+    format = new Intl.NumberFormat(locale, options)
+    numberFormats.set(id, format)
+  }
+  return format
+}
+
 export interface FormatPriceOptions {
   /** Number of decimal places. Defaults to 2. */
   precision?: number
@@ -31,7 +47,7 @@ export function formatPrice(value: number, locale: string, options: FormatPriceO
   if (!isFinite(value)) return String(value)
 
   if (currency) {
-    return new Intl.NumberFormat(locale, {
+    return numberFormat(`${currency} ${precision}`, locale, {
       style: 'currency',
       currency,
       minimumFractionDigits: precision,
@@ -40,13 +56,13 @@ export function formatPrice(value: number, locale: string, options: FormatPriceO
   }
 
   if (compact) {
-    return new Intl.NumberFormat(locale, {
+    return numberFormat('compact', locale, {
       notation: 'compact',
       maximumFractionDigits: 1
     }).format(value)
   }
 
-  return new Intl.NumberFormat(locale, {
+  return numberFormat(`${precision}`, locale, {
     minimumFractionDigits: precision,
     maximumFractionDigits: precision
   }).format(value)
@@ -61,7 +77,7 @@ export function formatPrice(value: number, locale: string, options: FormatPriceO
  */
 export function formatVolume(value: number, locale: string): string {
   if (!isFinite(value)) return String(value)
-  return new Intl.NumberFormat(locale, {
+  return numberFormat('volume', locale, {
     notation: 'compact',
     maximumFractionDigits: 2
   }).format(value)
@@ -76,7 +92,7 @@ export function formatVolume(value: number, locale: string): string {
  */
 export function formatPercent(value: number, locale: string, precision = 2): string {
   if (!isFinite(value)) return String(value)
-  return new Intl.NumberFormat(locale, {
+  return numberFormat(`% ${precision}`, locale, {
     style: 'percent',
     minimumFractionDigits: precision,
     maximumFractionDigits: precision
