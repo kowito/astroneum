@@ -388,10 +388,14 @@ edit the workflow, because any test or dependency that runs in that job could pu
 
 Betas happen on every merge. A stable version is a deliberate click:
 
-1. Make sure everything you want is merged and the changelog describes it.
+1. Make sure everything you want is merged and the changelog describes it, under a heading with the
+   new version: `## [0.6.0] — 2027-01-02`. Without that section the workflow stops before it
+   publishes anything.
 2. On GitHub: **Actions → Auto Version Bump → Run workflow**, and pick the bump type.
 3. The workflow runs the full checks, publishes with the `latest` tag, commits the
-   version, and tags it.
+   version, tags it, and adds a page under **Releases**. The page shows the "Highlights" and
+   "Upgrade notes" of that section, or all of it if it has no highlights. To see the text first, run
+   `node scripts/release-notes.mjs 0.6.0`.
 
 | Bump type | Example: from `0.4.1-beta.7` you get | Use it for |
 |---|---|---|

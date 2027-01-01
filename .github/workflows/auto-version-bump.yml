@@ -18,7 +18,7 @@ on:
           - major
 
 # Tests, builds and dependencies run in jobs that can only read the repository.
-# Only `publish` can write, and it runs no code from the repository.
+# Only `publish` and `release` can write, and they run no code from the repository.
 permissions:
   contents: read
 
@@ -59,6 +59,26 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "dist_tag=$DIST_TAG" >> "$GITHUB_OUTPUT"
+
+      # Before anything is published: without notes in the changelog, a stable release stops here.
+      - name: Write release notes
+        if: steps.version.outputs.dist_tag == 'latest'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if ! node scripts/release-notes.mjs "$VERSION" > "$RUNNER_TEMP/release-notes.md"; then
+            echo "::error title=No release notes::CHANGELOG.md needs a section for $VERSION. Nothing was published."
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload release notes
+        if: steps.version.outputs.dist_tag == 'latest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes.md
+          if-no-files-found: error
 
   verify:
     needs: prepare
@@ -160,3 +180,27 @@ jobs:
           # Annotated: --follow-tags does not push lightweight tags.
           git tag -a "v${VERSION}" -m "v${VERSION}"
           git push origin "HEAD:${BRANCH}" --follow-tags
+
+  # Stable versions get a page under Releases; betas, which every merge makes, don't.
+  # A job of its own: if it fails, "Re-run failed jobs" repeats it without publishing again.
+  release:
+    if: needs.prepare.outputs.dist_tag == 'latest'
+    needs: [prepare, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download release notes
+        uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release
+
+      - name: Create release page
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "Astroneum $VERSION" --notes-file "$RUNNER_TEMP/release/release-notes.md"

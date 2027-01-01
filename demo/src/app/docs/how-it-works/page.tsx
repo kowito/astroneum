@@ -125,7 +125,7 @@ export default function HowItWorksPage() {
       </table>
       <p>
         On GitHub: <strong>Actions, Auto Version Bump, Run workflow</strong>. A published npm version can never be reused, so a bump to a number
-        that already exists fails.
+        that already exists fails. A stable version also needs its own section in the changelog, which becomes the release page on GitHub.
       </p>
       <PageNav slug="how-it-works" />
     </>
