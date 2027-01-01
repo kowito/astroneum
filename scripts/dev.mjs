@@ -3,7 +3,7 @@
 //
 // The demo (./demo) imports `astroneum` through the workspace link, which
 // resolves to ./dist. So dev mode needs three things running side by side:
-//   lib   tsup --watch          rebuilds dist/**/*.js when src/ changes
+//   lib   tsdown --watch        rebuilds dist/**/*.js when src/ changes
 //   css   build:css on change   rebuilds dist/astroneum.css when styles change
 //   demo  next dev              serves the demo with HMR
 // If dist/ doesn't exist yet it is built once up front so the demo can start.
@@ -29,7 +29,7 @@ let shuttingDown = false
 
 function run (name, args) {
   // POSIX: give each child its own process group so the whole tree
-  // (pnpm → tsup / next → workers) can be stopped with one signal.
+  // (pnpm → tsdown / next → workers) can be stopped with one signal.
   const child = spawn(pnpm, args, { cwd: root, stdio: 'inherit', shell: isWin, detached: !isWin })
   children.push(child)
   child.on('exit', (code, signal) => {
@@ -69,7 +69,7 @@ process.on('SIGINT', () => shutdown(0))
 process.on('SIGTERM', () => shutdown(0))
 
 // lib: JS bundles
-run('lib', ['exec', 'tsup', '--config', 'tsup.config.ts', '--watch', 'src'])
+run('lib', ['exec', 'tsdown', '--watch', 'src'])
 
 // css: sass + esbuild bundle (fonts inlined), debounced
 let cssTimer

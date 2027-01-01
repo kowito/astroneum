@@ -9,7 +9,7 @@ on:
       - "src/**"
       - "package.json"
       - "pnpm-lock.yaml"
-      - "tsup.config.ts"
+      - "tsdown.config.ts"
       - ".github/workflows/demo-pages.yml"
   workflow_dispatch:
 

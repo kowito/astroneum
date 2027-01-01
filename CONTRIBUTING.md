@@ -100,7 +100,7 @@ pull request.
 ## Adding a new subpath export
 
 1. Create a thin re-export file under `src/entries/<name>.ts`.
-2. Add the file to `entry` in [tsup.config.ts](tsup.config.ts).
+2. Add the file to `entry` in [tsdown.config.ts](tsdown.config.ts).
 3. Add an `"./<name>": { ... }` block under `exports` in
    [package.json](package.json).
 4. Add a size budget in [.size-limit.json](.size-limit.json), with

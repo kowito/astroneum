@@ -73,6 +73,8 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
   40% of the height. They grow back with the chart.
 - `figure.attrs` of an indicator may return `null`, which leaves the shape to the chart. The type now
   allows it, and `figure.styles` may return a `dashed` line style.
+- The package is built with tsdown instead of tsup. `astroneum/script` is 11% smaller, and the type
+  declarations no longer contain errors that show up with `skipLibCheck: false`.
 
 - Every diagram in `docs/*.md` carries a `%% diagram: <id>` tag so the website can draw the same diagrams.
 
