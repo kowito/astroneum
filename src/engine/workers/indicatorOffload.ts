@@ -5,9 +5,8 @@
  * `calc` operation for operation, so:
  *   - A tick (last bar changed) or newly appended bars are recomputed by
  *     stepping only those bars from the kernel state kept from the last run,
- *     O(period) per bar instead of O(bars). This always applies: a full
- *     recompute of every indicator on every tick was the largest per-tick cost
- *     in the chart, larger than all drawing.
+ *     O(period) per bar instead of O(bars). This always applies. The other
+ *     built-in indicators do the same without kernels, see stepByStep.ts.
  *   - A full recompute (new data, new params) runs in a Web Worker when
  *     `configureIndicatorWorkers({ enabled: true })` is set and the series has
  *     at least `minBars` bars; otherwise the kernel runs on the main thread,
@@ -119,7 +118,9 @@ function trackerFor (indicator: Indicator): Tracker {
 }
 
 function outputKeys (kind: IndicatorKind, indicator: Indicator, outputs: number): string[] | null {
+  // These templates write fixed keys, whatever order a caller lists the figures in.
   if (kind === 'BOLL') return ['up', 'mid', 'dn']
+  if (kind === 'MACD') return ['dif', 'dea', 'macd']
   const keys = indicator.figures.slice(0, outputs).map(figure => figure.key)
   return keys.length === outputs ? keys : null
 }
@@ -144,8 +145,8 @@ function toRow (kind: IndicatorKind, kernel: Kernel, keys: string[], values: Arr
   return row
 }
 
-function rowsOf (kind: IndicatorKind, kernel: Kernel, keys: string[], run: KernelRun, dataList: CandleData[]): Row[] {
-  const n = dataList.length
+/** Rows of a run over the first `n` bars; `dataList` may have grown since the run started. */
+function rowsOf (kind: IndicatorKind, kernel: Kernel, keys: string[], run: KernelRun, dataList: CandleData[], n: number): Row[] {
   const rows = new Array<Row>(n)
   const values = new Array<number>(kernel.outputs)
   for (let i = 0; i < n; i++) {
@@ -156,7 +157,7 @@ function rowsOf (kind: IndicatorKind, kernel: Kernel, keys: string[], run: Kerne
 }
 
 function snapshotOf (dataList: CandleData[], paramsKey: string, run: KernelRun, rows: Row[]): Snapshot | null {
-  const n = dataList.length
+  const n = rows.length
   if (run.stateBeforeLast === null) return null
   return {
     dataList,
@@ -186,6 +187,20 @@ function canStepFrom (snap: Snapshot, dataList: CandleData[], paramsKey: string)
     dataList[snap.n - 2].timestamp === snap.checkTimestamp
 }
 
+/** What a run depends on besides the data: figure keys name the values in its rows. */
+function paramsKeyOf (params: number[], keys: string[]): string {
+  return JSON.stringify([params, keys])
+}
+
+/** Make `rows` the newest result, so a full run still in flight can't land after it. */
+function supersede (tracker: Tracker, rows: Row[]): Row[] {
+  if (tracker.pending !== null) {
+    tracker.seq++
+    tracker.latest = Promise.resolve(rows)
+  }
+  return rows
+}
+
 function stepFrom (kind: IndicatorKind, kernel: Kernel, snap: Snapshot, dataList: CandleData[], keys: string[]): Row[] {
   const n = dataList.length
   const series = seriesOf(kind, dataList)
@@ -211,13 +226,13 @@ function stepFrom (kind: IndicatorKind, kernel: Kernel, snap: Snapshot, dataList
  */
 function stepped (kind: IndicatorKind, dataList: CandleData[], indicator: Indicator, params: number[], keys: string[], kernel: Kernel): Row[] {
   const tracker = trackerFor(indicator)
-  const paramsKey = JSON.stringify(params)
+  const paramsKey = paramsKeyOf(params, keys)
   const snap = tracker.snapshot
   if (snap !== null && canStepFrom(snap, dataList, paramsKey)) {
-    return stepFrom(kind, kernel, snap, dataList, keys)
+    return supersede(tracker, stepFrom(kind, kernel, snap, dataList, keys))
   }
   const run = runKernel(kernel, seriesOf(kind, dataList), dataList.length)
-  const rows = rowsOf(kind, kernel, keys, run, dataList)
+  const rows = rowsOf(kind, kernel, keys, run, dataList, dataList.length)
   // A worker run still in flight (workers were just disabled) is now stale.
   tracker.seq++
   tracker.snapshot = snapshotOf(dataList, paramsKey, run, rows)
@@ -235,8 +250,12 @@ async function fullRun (kind: IndicatorKind, params: number[], kernel: Kernel, d
     try {
       return await workers.run(kind, params, values)
     } catch {
-      workersFailed = true
-      dropPool()
+      // Changing the worker options destroys the pool under a running job; that says
+      // nothing about whether workers work here.
+      if (pool !== null && await pool === workers) {
+        workersFailed = true
+        dropPool()
+      }
     }
   }
   return runKernel(kernel, series, n)
@@ -253,9 +272,13 @@ async function newest (tracker: Tracker): Promise<Row[]> {
   return rows
 }
 
-/** Worker path: full runs off the main thread, ticks and new bars stepped here. */
+/**
+ * Worker path: full runs off the main thread, ticks and new bars stepped here.
+ * `restart` runs the calculation again from the indicator's current settings.
+ */
 async function accelerated (
-  kind: IndicatorKind, dataList: CandleData[], indicator: Indicator, params: number[], keys: string[], kernel: Kernel
+  kind: IndicatorKind, dataList: CandleData[], indicator: Indicator, params: number[], keys: string[], kernel: Kernel,
+  restart: () => Row[] | Promise<Row[]>
 ): Promise<Row[]> {
   const tracker = trackerFor(indicator)
   // A tick or new bar on the data a full run is computing steps from that run's
@@ -265,20 +288,23 @@ async function accelerated (
     await tracker.pending.catch(() => undefined)
     // Newer data arrived while we waited; this call's data is already stale.
     if (tracker.seq !== seqBefore) return await newest(tracker)
+    // The params may have changed again while we waited.
+    return await restart()
   }
 
-  const paramsKey = JSON.stringify(params)
+  const paramsKey = paramsKeyOf(params, keys)
   const snap = tracker.snapshot
   if (snap !== null && canStepFrom(snap, dataList, paramsKey)) {
-    return stepFrom(kind, kernel, snap, dataList, keys)
+    return supersede(tracker, stepFrom(kind, kernel, snap, dataList, keys))
   }
 
   if (snap === null || snap.paramsKey !== paramsKey || signature(snap.dataList) !== signature(dataList)) {
     indicator.result = []
   }
   const seq = ++tracker.seq
+  const n = dataList.length
   const job = fullRun(kind, params, kernel, dataList).then(run => {
-    const rows = rowsOf(kind, kernel, keys, run, dataList)
+    const rows = rowsOf(kind, kernel, keys, run, dataList, n)
     if (seq === tracker.seq) tracker.snapshot = snapshotOf(dataList, paramsKey, run, rows)
     return rows
   })
@@ -300,22 +326,27 @@ async function accelerated (
 /** Wrap a built-in template so its kernel handles ticks, and workers its full runs when enabled. */
 export function withWorkerOffload<D, C, E> (template: IndicatorTemplate<D, C, E>, kind: IndicatorKind): IndicatorTemplate<D, C, E> {
   const original = template.calc
-  return {
-    ...template,
-    calc: (dataList, indicator) => {
-      const params = indicator.calcParams as unknown[]
-      if (validParams(kind, params)) {
-        const kernel = createKernel(kind, params)
-        const keys = outputKeys(kind, indicator as unknown as Indicator, kernel.outputs)
-        if (keys !== null) {
-          const useWorkers = config.enabled && dataList.length >= Math.max(2, config.minBars)
-          return (useWorkers
-            ? accelerated(kind, dataList, indicator as unknown as Indicator, params, keys, kernel)
-            : stepped(kind, dataList, indicator as unknown as Indicator, params, keys, kernel)) as unknown as D[]
-        }
+  // The kernels and the template produce the same rows; only their types differ.
+  const calc: typeof original = (dataList, indicator) => {
+    const params = indicator.calcParams as unknown[]
+    if (validParams(kind, params)) {
+      const kernel = createKernel(kind, params)
+      const keys = outputKeys(kind, indicator as unknown as Indicator, kernel.outputs)
+      if (keys !== null) {
+        const useWorkers = config.enabled && dataList.length >= Math.max(2, config.minBars)
+        return (useWorkers
+          ? accelerated(kind, dataList, indicator as unknown as Indicator, params, keys, kernel, () => calc(dataList, indicator) as unknown as Row[] | Promise<Row[]>)
+          : stepped(kind, dataList, indicator as unknown as Indicator, params, keys, kernel)) as unknown as D[]
       }
-      trackers.delete(indicator)
-      return original(dataList, indicator)
     }
+    const result = original(dataList, indicator)
+    const tracker = trackers.get(indicator)
+    if (tracker !== undefined) {
+      tracker.snapshot = null
+      tracker.seq++
+      tracker.latest = Promise.resolve(result as unknown as Row[] | Promise<Row[]>)
+    }
+    return result
   }
+  return { ...template, calc }
 }

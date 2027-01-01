@@ -45,7 +45,7 @@ test('an OKX candle frame becomes a tick', () => {
     high: 48564.8,
     low: 48548.3,
     close: 48563.9,
-    volume: 2854.62,
+    volume: 28.5462,
     turnover: 1386055.23648,
   })
 })

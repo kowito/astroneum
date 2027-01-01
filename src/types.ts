@@ -63,6 +63,11 @@ export interface SymbolInfo {
   priceCurrency?: string
   type?: string
   logo?: string
+  /**
+   * IANA time zone of the exchange, such as 'America/New_York'. A trading day
+   * starts at its midnight, e.g. for VWAP. Default: UTC.
+   */
+  timezone?: string
   [key: string]: unknown
 }
 
@@ -78,7 +83,11 @@ export type DatafeedSubscribeCallback = (data: CandleData) => void
 export interface Datafeed {
   searchSymbols(search?: string): Promise<SymbolInfo[]>
   getHistoryData(symbol: SymbolInfo, period: Period, from: number, to: number): Promise<CandleData[]>
-  subscribe(symbol: SymbolInfo, period: Period, callback: DatafeedSubscribeCallback): void
+  /**
+   * Start live bars. Call `onReconnect` when the connection is back after it was
+   * lost: the chart then loads the bars that it missed from `getHistoryData`.
+   */
+  subscribe(symbol: SymbolInfo, period: Period, callback: DatafeedSubscribeCallback, onReconnect?: () => void): void
   unsubscribe(symbol: SymbolInfo, period: Period): void
 }
 
@@ -86,6 +95,7 @@ export interface AstroneumOptions {
   styles?: DeepPartial<Styles>
   watermark?: string | Node
   theme?: string
+  /** Language, `'en-US'` by default. The texts of the built-in languages are loaded when they are needed. */
   locale?: string
   drawingBarVisible?: boolean
   symbol: SymbolInfo
@@ -154,12 +164,17 @@ export interface SerializedChartState {
   styles: DeepPartial<Styles>
   mainIndicators: IndicatorDef[]
   subIndicators: string[]
+  /** Parameters of the sub-indicators by name. Missing in states saved by older versions. */
+  subIndicatorParams?: Record<string, NonNullable<IndicatorDef['calcParams']>>
   overlays: Array<{
     name: string
     points?: ReadonlyArray<{ timestamp?: number; value?: number; dataIndex?: number }>
     styles?: unknown
     lock?: boolean
     visible?: boolean
+    groupId?: string
+    extendData?: unknown
+    mode?: OverlayMode
   }>
 }
 
@@ -220,7 +235,15 @@ export interface Viewport {
   timeMin: Timestamp
   /** Latest visible candle timestamp (ms). */
   timeMax: Timestamp
-  /** Physical canvas resolution [width, height] in device pixels. */
+  /**
+   * Data index at the left edge of the canvas. Fractional, and outside of the
+   * data when there is empty space. The centre of bar `i` is at
+   * `(i - barFrom) / (barTo - barFrom) * width`.
+   */
+  barFrom: number
+  /** Data index at the right edge of the canvas, see `barFrom`. */
+  barTo: number
+  /** Size of the drawing area [width, height], the unit of all positions. */
   resolution: readonly [width: number, height: number]
 }
 
@@ -240,8 +263,15 @@ export interface IndicatorPlugin<TOutput> {
   /**
    * Pure calculation function. Must NOT mutate `data`.
    * Called on every data update; keep it fast (O(n) or better).
+   * Return a promise when the values have to be downloaded first.
    */
-  calc(data: CandleData[], params: number[]): TOutput[]
+  calc(data: CandleData[], params: number[]): TOutput[] | Promise<TOutput[]>
+  /**
+   * Set to `false` when `calc` does not return one entry per bar, such as the
+   * rows of a volume profile. Its values then stay out of the legend and do not
+   * stretch the price scale; only the render hook shows them. Default: `true`.
+   */
+  perBar?: boolean
   /** Canvas 2D renderer — for lightweight overlays and small datasets. */
   render2D?(ctx: CanvasRenderingContext2D, output: TOutput[], viewport: Viewport): void
   /**

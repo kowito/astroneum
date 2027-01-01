@@ -29,6 +29,14 @@ export interface PnLResult {
 
 export type PortfolioChangedCallback = (positions: Position[]) => void
 
+function isPosition (value: unknown): value is Position {
+  if (value === null || typeof value !== 'object') return false
+  const position = value as Partial<Record<keyof Position, unknown>>
+  return typeof position.id === 'string' && typeof position.symbol === 'string' &&
+    (position.side === 'long' || position.side === 'short') &&
+    typeof position.quantity === 'number' && typeof position.entryPrice === 'number'
+}
+
 function uuid (): string {
   return Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
 }
@@ -140,8 +148,8 @@ export class PortfolioTracker {
     try {
       const raw = localStorage.getItem(STORAGE_KEY)
       if (raw) {
-        const parsed: Position[] = JSON.parse(raw)
-        if (Array.isArray(parsed)) this._positions = parsed
+        const parsed: unknown = JSON.parse(raw)
+        if (Array.isArray(parsed)) this._positions = parsed.filter(isPosition)
       }
     } catch { /* corrupt data */ }
   }

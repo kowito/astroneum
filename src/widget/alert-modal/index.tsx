@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 import { type Component } from '@/react-shared'
 
@@ -29,6 +29,9 @@ const AlertModal: Component<AlertModalProps> = props => {
   const [tab, setTab] = useState<'create' | 'history'>('create')
 
   const refresh = (): void => { setAlerts(manager.getForSymbol(props.symbol)) }
+
+  // An alert can fire while the dialog is open.
+  useEffect(() => manager.onTriggered(() => { setAlerts(manager.getForSymbol(props.symbol)) }), [manager, props.symbol])
 
   const activeAlerts = useMemo(() => alerts.filter(a => a.status === 'active'), [alerts])
   const historyAlerts = useMemo(() => alerts.filter(a => a.status !== 'active'), [alerts])

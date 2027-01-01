@@ -38,16 +38,20 @@ const IndicatorSettingModal: Component<IndicatorSettingModalProps> = props => {
           onClick: () => {
             const config = getConfig(props.params.indicatorName)
             const params: number[] = []
-            ;(utils.clone(calcParams)).forEach((param, i) => {
-              if (!utils.isValid(param) || param === '') {
-                if ('default' in config[i]) {
-                  params.push(config[i].default!)
-                }
-              } else {
+            // Clearing the period of a line removes the line. The ones after it
+            // move up and keep their own style.
+            const keptStyles = [...lineStyles]
+            const removedStyles: LineStyleEntry[] = []
+            calcParams.forEach((param, i) => {
+              if (utils.isValid(param) && param !== '') {
                 params.push(Number(param))
+              } else if (config[i]?.default !== undefined) {
+                params.push(config[i].default)
+              } else {
+                removedStyles.push(...keptStyles.splice(params.length, 1))
               }
             })
-            props.onConfirm(params, lineStyles)
+            props.onConfirm(params, [...keptStyles, ...removedStyles])
             props.onClose()
           }
         }

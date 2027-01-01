@@ -34,8 +34,10 @@ const fibonacciLine: OverlayTemplate = {
         const yDif = coordinates[0].y - coordinates[1].y
         const valueDif = points[0].value - points[1].value
         percents.forEach(percent => {
-          const y = coordinates[1].y + yDif * percent
-          const value = chart.getDecimalFold().format(chart.getThousandsSeparator().format(((points[1].value ?? 0) + valueDif * percent).toFixed(precision)))
+          const price = (points[1].value ?? 0) + valueDif * percent
+          // Asked from the axis: on a logarithmic one the levels are not evenly spread.
+          const y = yAxis?.convertToPixel(price) ?? coordinates[1].y + yDif * percent
+          const value = chart.getDecimalFold().format(chart.getThousandsSeparator().format(price.toFixed(precision)))
           lines.push({ coordinates: [{ x: startX, y }, { x: endX, y }] })
           texts.push({
             x: startX,

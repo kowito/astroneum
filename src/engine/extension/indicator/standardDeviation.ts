@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Stddev {
   stddev?: number
@@ -18,26 +19,26 @@ const standardDeviation: IndicatorTemplate<Stddev, number> = {
   figures: [
     { key: 'stddev', title: 'STDDEV: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
+  calc: stepByStep(({ dataList, params }) => {
     const n = params[0]
-    return dataList.map((candleData, i) => {
-      const result: Stddev = {}
-      if (i >= n - 1) {
+    return {
+      state: {},
+      step: (_, i, row) => {
+        if (i < n - 1) return
         let sum = 0
         for (let j = i - (n - 1); j <= i; j++) {
           sum += dataList[j].close
         }
         const mean = sum / n
+
         let sumSqDiff = 0
         for (let j = i - (n - 1); j <= i; j++) {
           sumSqDiff += (dataList[j].close - mean) ** 2
         }
-        result.stddev = Math.sqrt(sumSqDiff / n)
+        row.stddev = Math.sqrt(sumSqDiff / n)
       }
-      return result
-    })
-  }
+    }
+  })
 }
 
 export default standardDeviation

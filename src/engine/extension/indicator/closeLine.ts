@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface CloseLine {
   close?: number
@@ -16,7 +17,10 @@ const closeLine: IndicatorTemplate<CloseLine> = {
   figures: [
     { key: 'close', title: 'Close: ', type: 'line' }
   ],
-  calc: (dataList) => dataList.map(({ close }) => ({ close }))
+  calc: stepByStep(() => ({
+    state: {},
+    step: ({ close }, _, row) => { row.close = close }
+  }))
 }
 
 export default closeLine

@@ -1,14 +1,15 @@
 /**
  * Client-side price / indicator alerts engine.
  *
- * Alerts are persisted to localStorage and evaluated on every new bar
- * or price tick via `AlertManager.check()`.
+ * Alerts are persisted to localStorage. Every open AstroneumChart checks those
+ * of its symbol against its live bars. For symbols without an open chart, pass
+ * the prices to `AlertManager.check()`.
  *
  * Usage:
  *   const alerts = AlertManager.getInstance()
  *   alerts.add({ symbol: 'AAPL', condition: 'above', price: 200, note: 'ATH break' })
- *   // In your datafeed tick handler:
- *   alerts.check({ symbol: 'AAPL', price: latestPrice, timestamp: Date.now() })
+ *   // Only without a chart of this symbol on the page:
+ *   alerts.check({ symbol: 'AAPL', price: bar.close, timestamp: bar.timestamp })
  */
 
 // ---------------------------------------------------------------------------
@@ -30,7 +31,7 @@ export interface Alert {
   price: number
   /** Optional user note / label */
   note?: string
-  /** How many times to fire: 'once' disables after first trigger */
+  /** How many times to fire: 'once' disables after first trigger, 'every_bar' fires once for each newer `timestamp` that it is checked with */
   frequency: AlertFrequency
   /** Current status */
   status: AlertStatus
@@ -38,6 +39,8 @@ export interface Alert {
   createdAt: string
   /** ISO timestamp when the alert was last triggered */
   triggeredAt?: string
+  /** Start time (ms) of the bar in which an 'every_bar' alert was last triggered */
+  triggeredBar?: number
   /** Sound notification enabled */
   soundEnabled: boolean
   /** Browser notification enabled */
@@ -46,11 +49,14 @@ export interface Alert {
   webhookUrl?: string
 }
 
-export type AlertCreate = Omit<Alert, 'id' | 'status' | 'createdAt' | 'triggeredAt'> & Partial<Pick<Alert, 'frequency' | 'soundEnabled' | 'notificationEnabled'>>
+type AlertDefaults = 'frequency' | 'soundEnabled' | 'notificationEnabled'
+
+export type AlertCreate = Omit<Alert, 'id' | 'status' | 'createdAt' | 'triggeredAt' | 'triggeredBar' | AlertDefaults> & Partial<Pick<Alert, AlertDefaults>>
 
 export interface AlertCheckInput {
   symbol: string
   price: number
+  /** Start time of the current bar (ms). An 'every_bar' alert fires once for each. */
   timestamp: number
 }
 
@@ -202,7 +208,7 @@ export class AlertManager {
 
   /** Re-activate a previously triggered/dismissed alert. */
   reactivate(id: string): boolean {
-    return this.update(id, { status: 'active', triggeredAt: undefined })
+    return this.update(id, { status: 'active', triggeredAt: undefined, triggeredBar: undefined })
   }
 
   /** Delete all alerts for a symbol (or all if no symbol given). */
@@ -226,13 +232,14 @@ export class AlertManager {
   // -------------------------------------------------------------------------
 
   /**
-   * Call this on every price tick or bar close.
-   * Fires registered callbacks for any triggered alerts.
+   * Checks the alerts of a symbol against its current price and fires those that
+   * trigger. Charts do this for their own symbol; checking a price twice does no harm.
    */
   check(input: AlertCheckInput): void {
     const { symbol, price, timestamp } = input
     const last = this._lastPrice.get(symbol)
     this._lastPrice.set(symbol, price)
+    let changed = false
 
     for (const alert of this._alerts) {
       if (alert.symbol !== symbol || alert.status !== 'active') continue
@@ -255,19 +262,25 @@ export class AlertManager {
       }
 
       if (!triggered) continue
-
-      const triggeredAt = new Date(timestamp).toISOString()
-      alert.triggeredAt = triggeredAt
-      if (alert.frequency === 'once') {
+      if (alert.frequency === 'every_bar') {
+        // Older bars don't count either: charts of several periods check the same
+        // alert in turn, and would make it fire on every tick.
+        if (alert.triggeredBar !== undefined && timestamp <= alert.triggeredBar) continue
+        alert.triggeredBar = timestamp
+      } else {
         alert.status = 'triggered'
       }
+
+      changed = true
+      alert.triggeredAt = new Date().toISOString()
 
       this._fire(alert, price)
     }
 
     // Debounced persist — only write to localStorage at most once per second
-    // during active tick streams to avoid blocking the main thread.
-    this._schedulePersist()
+    // during active tick streams to avoid blocking the main thread. Only after
+    // a change: another tab may have saved alerts that this one doesn't know.
+    if (changed) this._schedulePersist()
   }
 
   private _schedulePersist(): void {
@@ -283,26 +296,29 @@ export class AlertManager {
   // Notifications
   // -------------------------------------------------------------------------
 
+  private _notify(alert: Alert, price: number): void {
+    if (typeof Notification === 'undefined') return
+    const label = alert.note ?? `${alert.symbol} ${alert.condition} ${alert.price}`
+    const show = (): void => {
+      try {
+        new Notification(`Alert: ${label}`, { body: `Current price: ${price}`, icon: '/favicon.ico' })
+      } catch {
+        // Chrome on Android only lets a service worker show notifications
+      }
+    }
+    if (Notification.permission === 'granted') {
+      show()
+    } else if (Notification.permission !== 'denied') {
+      void this.requestNotificationPermission().then(permission => { if (permission === 'granted') show() })
+    }
+  }
+
   private _fire(alert: Alert, price: number): void {
     // Audio
     if (alert.soundEnabled) { playBeep() }
 
     // Browser notification
-    if (alert.notificationEnabled && 'Notification' in window) {
-      const label = alert.note ?? `${alert.symbol} ${alert.condition} ${alert.price}`
-      if (Notification.permission === 'granted') {
-        new Notification(`Alert: ${label}`, {
-          body: `Current price: ${price}`,
-          icon: '/favicon.ico'
-        })
-      } else if (Notification.permission !== 'denied') {
-        void Notification.requestPermission().then(perm => {
-          if (perm === 'granted') {
-            new Notification(`Alert: ${label}`, { body: `Current price: ${price}` })
-          }
-        })
-      }
-    }
+    if (alert.notificationEnabled) { this._notify(alert, price) }
 
     // Webhook — validate URL to prevent SSRF / data exfiltration
     if (alert.webhookUrl && isValidWebhookUrl(alert.webhookUrl)) {
@@ -336,7 +352,7 @@ export class AlertManager {
 
   /** Request browser notification permission proactively. */
   async requestNotificationPermission(): Promise<NotificationPermission> {
-    if (!('Notification' in window)) return 'denied'
+    if (typeof Notification === 'undefined') return 'denied'
     if (Notification.permission !== 'default') return Notification.permission
     return Notification.requestPermission()
   }

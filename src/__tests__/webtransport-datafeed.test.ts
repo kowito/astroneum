@@ -195,13 +195,16 @@ describe('WebTransportDatafeed', () => {
     server.install()
     feed = new WebTransportDatafeed({ url: 'https://feed.example/wt', reconnectDelayMs: { initial: 5, max: 20 } })
     const got: CandleData[] = []
-    feed.subscribe(BTC, PERIOD, b => got.push(b))
+    let reconnects = 0
+    feed.subscribe(BTC, PERIOD, b => got.push(b), () => { reconnects++ })
     await sleep(10)
     const { id } = server.requests.find(r => r.type === 'subscribe')!
+    assert.equal(reconnects, 0)
 
     server.current.drop()
     await sleep(40)
     assert.equal(server.transports.length, 2, 'reconnected')
+    assert.equal(reconnects, 1)
     const resubscribes = server.requests.filter(r => r.type === 'subscribe')
     assert.equal(resubscribes.length, 2)
     assert.equal(resubscribes[1].id, id)
@@ -209,5 +212,38 @@ describe('WebTransportDatafeed', () => {
     server.push(id, [bar(70, 7)])
     await sleep(10)
     assert.deepEqual(got.map(b => b.close), [7])
+  })
+
+  it('keeps trying when the very first connection fails', async () => {
+    const server = new MockServer()
+    let attempts = 0
+    ;(globalThis as any).WebTransport = class extends MockTransport {
+      constructor (url: string) {
+        if (++attempts < 3) throw new Error('unreachable')
+        super(server, url)
+      }
+    }
+    feed = new WebTransportDatafeed({ url: 'https://feed.example/wt', reconnectDelayMs: { initial: 5, max: 5 } })
+    feed.subscribe(BTC, PERIOD, () => {})
+    await sleep(80)
+    assert.equal(attempts, 3)
+    assert.equal(server.requests.filter(r => r.type === 'subscribe').length, 1)
+  })
+
+  it('closes a connection that is still being set up when it is closed', async () => {
+    const server = new MockServer()
+    let closed = 0
+    ;(globalThis as any).WebTransport = class extends MockTransport {
+      override readonly ready = sleep(10)
+      constructor (url: string) { super(server, url) }
+      override close (): void { closed++; super.close() }
+    }
+    const connecting = new WebTransportDatafeed({ url: 'https://feed.example/wt' })
+    connecting.subscribe(BTC, PERIOD, () => {})
+    await sleep(2)
+    assert.equal(server.transports.length, 1)
+    connecting.close()
+    await sleep(20)
+    assert.equal(closed, 1)
   })
 })

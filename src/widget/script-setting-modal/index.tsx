@@ -5,7 +5,8 @@ import { type Component } from '@/react-shared'
 import { Modal, Input, Select, Switch } from '@/component'
 
 import i18n from '@/i18n'
-import { SOURCES, type PineInput } from '@/scripting/pine'
+import type { PineInput } from '@/scripting/pine'
+import { SOURCES } from '@/scripting/pine/sources'
 
 export type ScriptInputValue = number | string | boolean
 

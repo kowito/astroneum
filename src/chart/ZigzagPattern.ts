@@ -1,10 +1,13 @@
 import type { CandleData, IndicatorPlugin, Viewport } from '@/types'
 
+import { createPriceScale } from './priceRows'
+
 /**
- * ZigZag indicator — detects swing highs and lows using price deviation.
+ * ZigZag indicator — detects alternating swing highs and lows.
  *
  * A swing high occurs when price is the highest within a `deviation`-bar
- * window on both sides. The resulting array contains the pivot prices at
+ * window on both sides. Of several swing highs without a low in between, the
+ * highest one counts; likewise for the lows. The resulting array contains the pivot prices at
  * swing points, with NaN for non-pivot bars.
  *
  * @param data       Source candle data
@@ -17,37 +20,32 @@ export function zigzag(data: CandleData[], deviation = 5): number[] {
 
   if (n < deviation * 2 + 1) return result
 
-  let lastHigh = false
   let lastPivotIdx = -1
+  let lastHigh = false
 
   for (let i = deviation; i < n - deviation; i++) {
-    const bar = data[i]
-    const high = bar.high
-    const low = bar.low
+    const { high, low } = data[i]
 
-    // Check if this is a swing high
     let isHigh = true
-    for (let j = i - deviation; j <= i + deviation; j++) {
-      if (j === i) continue
-      if (data[j].high >= high) { isHigh = false; break }
-    }
-
-    // Check if this is a swing low
     let isLow = true
-    for (let j = i - deviation; j <= i + deviation; j++) {
+    for (let j = i - deviation; j <= i + deviation && (isHigh || isLow); j++) {
       if (j === i) continue
-      if (data[j].low <= low) { isLow = false; break }
+      if (data[j].high >= high) isHigh = false
+      if (data[j].low <= low) isLow = false
     }
+    if (!isHigh && !isLow) continue
 
-    if (isHigh && (lastPivotIdx === -1 || !lastHigh)) {
-      result[i] = high
-      lastHigh = true
-      lastPivotIdx = i
-    } else if (isLow && (lastPivotIdx === -1 || lastHigh)) {
-      result[i] = low
-      lastHigh = false
-      lastPivotIdx = i
+    // A bar can be both; then it is the end of the move that is under way.
+    const swingHigh: boolean = isHigh && (!isLow || !lastHigh)
+    const price = swingHigh ? high : low
+    if (lastPivotIdx !== -1 && swingHigh === lastHigh) {
+      const last = result[lastPivotIdx]
+      if (swingHigh ? price <= last : price >= last) continue
+      result[lastPivotIdx] = NaN
     }
+    result[i] = price
+    lastPivotIdx = i
+    lastHigh = swingHigh
   }
 
   return result
@@ -122,30 +120,19 @@ export const zigzagPlugin: IndicatorPlugin<number> = {
   ): void {
     if (output.length === 0) return
 
-    const [width, height] = viewport.resolution
-    const priceMin = viewport.priceMin as number
-    const priceMax = viewport.priceMax as number
-    const priceRange = priceMax - priceMin
-    const timeMin = viewport.timeMin as number
-    const timeMax = viewport.timeMax as number
-    const timeRange = timeMax - timeMin
+    const width = viewport.resolution[0]
+    const scale = createPriceScale(viewport)
+    if (scale === null) return
 
-    if (priceRange <= 0 || timeRange <= 0) return
-
-    // Collect pivot points
+    // Pivots outside of the screen are needed for the lines that lead to them.
     const pivots: Array<{ x: number; y: number }> = []
-    for (let i = 0; i < output.length; i++) {
-      if (isNaN(output[i])) continue
-      const bar = (() => {
-        // Access the data list from the engine — not directly available.
-        // Fall back to proportional positioning.
-        return { timestamp: timeMin + (timeRange * i) / output.length }
-      })()
-
-      const x = Math.round(((bar.timestamp - timeMin) / timeRange) * width)
-      const y = Math.round(height * (1 - (output[i] - priceMin) / priceRange))
-      pivots.push({ x: Math.max(0, Math.min(width, x)), y: Math.max(0, Math.min(height, y)) })
-    }
+    output.forEach((price, index) => {
+      if (isNaN(price)) return
+      pivots.push({
+        x: (index - viewport.barFrom) / (viewport.barTo - viewport.barFrom) * width,
+        y: scale.y(price)
+      })
+    })
 
     if (pivots.length < 2) return
 

@@ -17,6 +17,9 @@ const nextConfig: NextConfig = {
   // Plain <img>/<a> don't get the base path added; pages use this to build asset URLs.
   env: { NEXT_PUBLIC_BASE_PATH: process.env.PAGES_BASE_PATH ?? '' },
   images: { unoptimized: true },
+  // `next dev` would otherwise write an AGENTS.md into the repo.
+  agentRules: false,
+  experimental: { agentUpgrade: false },
 }
 
 export default nextConfig

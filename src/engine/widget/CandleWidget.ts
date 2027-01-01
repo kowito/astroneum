@@ -1,6 +1,6 @@
 import IndicatorWidget from './IndicatorWidget'
 
-import CandleBarView from '../view/CandleBarView'
+import CandleBarView, { destroyCandleRenderers } from '../view/CandleBarView'
 import CandleAreaView from '../view/CandleAreaView'
 import CandleHighLowPriceView from '../view/CandleHighLowPriceView'
 import CandleLastPriceLineView from '../view/CandleLastPriceLineView'
@@ -13,9 +13,6 @@ import type AxisPane from '../pane/DrawPane'
 
 import type { YAxis } from '../component/YAxis'
 import { isCandleLineType } from '../common/Styles'
-import { destroyRenderer } from '../common/CandleWebGLRenderer'
-import { destroyWorkerRenderer } from '../common/CandleWorkerRenderer'
-import { destroyWebGPURenderer } from '../common/CandleWebGPURenderer'
 
 export default class CandleWidget extends IndicatorWidget {
   private readonly _candleBarView = new CandleBarView(this)
@@ -37,6 +34,8 @@ export default class CandleWidget extends IndicatorWidget {
       this._candleHighLowPriceView.draw(ctx)
       this._candleAreaView.stopAnimation()
     } else {
+      // The line is drawn on the 2D canvas; the candles would stay behind it.
+      destroyCandleRenderers(this)
       this._candleAreaView.draw(ctx)
     }
     this._candleLastPriceLineView.draw(ctx)
@@ -48,12 +47,5 @@ export default class CandleWidget extends IndicatorWidget {
 
   override createTooltipView (): IndicatorTooltipView {
     return new CandleTooltipView(this)
-  }
-
-  override destroy (): void {
-    destroyWebGPURenderer(this)   // WebGPU renderer (if created)
-    destroyWorkerRenderer(this)   // worker renderer (if created)
-    destroyRenderer(this)         // main-thread GL renderer (if created)
-    super.destroy()
   }
 }

@@ -1,8 +1,7 @@
-// @ts-nocheck
-
+import type Nullable from '../common/Nullable'
 import type Bounding from '../common/Bounding'
 import { isFunction, isNumber, isString, isValid, merge } from '../common/utils/typeChecks'
-import { requestAnimationFrame } from '../common/utils/compatible'
+import { requestMotion } from '../common/frame'
 import { index10, getPrecision, nice, round } from '../common/utils/number'
 import { calcTextWidth } from '../common/utils/canvas'
 import { formatPrecision } from '../common/utils/format'
@@ -48,6 +47,8 @@ export interface YAxis extends Axis, Required<YAxisTemplate> {
   isInCandle: () => boolean
   convertToNicePixel: (value: number) => number
   getDisplayRange: () => { realFrom: number; realTo: number }
+  /** convertToPixel() for the values of one frame: what all of them share is looked up once. */
+  createPixelConverter: () => (value: number) => number
 }
 
 export type YAxisConstructor = new (parent: DrawPane) => YAxis
@@ -67,6 +68,7 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
   private _animVelocityFrom = 0
   private _animVelocityTo = 0
   private _animating = false
+  private _springScheduled = false
   private _prevRealFrom: number | null = null
   private _prevRealTo: number | null = null
   private _lastFrameTime = 0
@@ -153,9 +155,7 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
     const isArea = isCandleLineType(candleStyles.type)
     const areaValueKey = candleStyles.area.value
     const shouldCompareHighLow = (inCandle && !isArea) || (!inCandle && shouldOhlc)
-    visibleRangeDataList.forEach((visibleData) => {
-      const dataIndex = visibleData.dataIndex
-      const data = visibleData.data.current
+    visibleRangeDataList.forEach(({ data: { current: data } }) => {
       if (isValid(data)) {
         if (shouldCompareHighLow) {
           min = Math.min(min, data.low)
@@ -169,18 +169,18 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
           }
         }
       }
-      indicators.forEach(({ result, figures }) => {
-        const data = result[dataIndex] ?? {}
-        figures.forEach(figure => {
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- ignore
-          const value = data[figure.key]
-          if (isNumber(value)) {
-            min = Math.min(min, value)
-            max = Math.max(max, value)
-          }
-        })
-      })
     })
+    for (const { result, figures } of indicators) {
+      for (const { key } of figures) {
+        for (const { dataIndex } of visibleRangeDataList) {
+          const value = (result[dataIndex] as Nullable<Record<string, unknown>>)?.[key]
+          if (isNumber(value)) {
+            if (value < min) min = value
+            if (value > max) max = value
+          }
+        }
+      }
+    }
 
     if (min !== Number.MAX_SAFE_INTEGER && max !== Number.MIN_SAFE_INTEGER) {
       min = Math.min(specifyMin, min)
@@ -225,11 +225,11 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
     const { top, bottom } = this.gap
     let topRate = top
     if (topRate >= 1) {
-      topRate = topRate / height
+      topRate = height > 0 ? topRate / height : 0
     }
     let bottomRate = bottom
     if (bottomRate >= 1) {
-      bottomRate = bottomRate / height
+      bottomRate = height > 0 ? bottomRate / height : 0
     }
     realRange = realTo - realFrom
     realFrom = realFrom - realRange * bottomRate
@@ -297,6 +297,8 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
    * Called by YAxisView every render frame so labels track the spring position.
    */
   tickCoord (tick: AxisTick): number {
+    // Custom ticks choose their own position, and their value need not be a number.
+    if (isFunction(this.createTicks)) return tick.coord
     const range = this.getRange()
     const height = this.getParent().getYAxisWidget()?.getBounding().height ?? 0
     const value = this.realValueToValue(
@@ -333,7 +335,11 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
           const tickText = tickValue.toFixed(precision)
           ticks[tickIndex] = { text: tickText, coord: 0, value: tickText }
           ++tickIndex
-          tickValue += interval
+          // From the first tick, not the previous one: adding up float steps can overshoot
+          // `last` and lose its label.
+          const next = round(first + tickIndex * interval, precision)
+          if (next === tickValue) break // the step is below the float precision of the value
+          tickValue = next
         }
       }
     }
@@ -522,7 +528,9 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
   convertFromPixel (pixel: number): number {
     const height = this.getBounding().height
     const range = this.getRange()
-    const { realFrom, realRange } = range
+    // The range on screen, which trails getRange() while the axis animates.
+    const { realFrom, realTo } = this.getDisplayRange()
+    const realRange = realTo - realFrom
     const rate = this.reverse ? pixel / height : 1 - pixel / height
     const realValue = rate * realRange + realFrom
     return this.realValueToValue(realValue, { range })
@@ -537,8 +545,9 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
     this._lastTickBuildHeight = axisHeight
     if (wasAutoCalc) {
       const { realFrom, realTo } = this.getRange()
-      if (this._prevRealFrom === null) {
-        // First call — seed the spring position at target so no initial animation
+      if (this._prevRealFrom === null || this._isUnrelatedRange(realFrom, realTo)) {
+        // Nothing on screen to glide from — seed the spring position at the target
+        this._animating = false
         this._animRealFrom = realFrom
         this._animRealTo = realTo
         this._animVelocityFrom = 0
@@ -555,8 +564,31 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
       }
       this._prevRealFrom = realFrom
       this._prevRealTo = realTo
+    } else {
+      // A range set by hand follows the pointer: show it as is, without the spring.
+      const { realFrom, realTo } = this.getRange()
+      this._animating = false
+      this._animVelocityFrom = 0
+      this._animVelocityTo = 0
+      this._animRealFrom = realFrom
+      this._animRealTo = realTo
+      this._prevRealFrom = realFrom
+      this._prevRealTo = realTo
     }
     return result
+  }
+
+  /**
+   * True when the new range belongs to other data (another symbol, or the first
+   * bars after an empty chart) instead of being the shown range on the move.
+   * Gliding there would leave the candles off screen for seconds.
+   */
+  private _isUnrelatedRange (realFrom: number, realTo: number): boolean {
+    const shownSpan = this._animRealTo - this._animRealFrom
+    const span = realTo - realFrom
+    return !Number.isFinite(shownSpan) ||
+      realFrom > this._animRealTo || realTo < this._animRealFrom ||
+      span > shownSpan * 10 || span < shownSpan / 10
   }
 
   private _smoothDamp (
@@ -583,6 +615,7 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
     const chart = pane.getChart()
     const paneId = pane.getId()
     const step = (): void => {
+      this._springScheduled = false
       if (!this._animating) return
       const now = performance.now()
       // Cap wall-clock delta and integrate in small fixed chunks.
@@ -606,7 +639,7 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
 
       // Settle once the remaining motion is below a quarter of a pixel: anything
       // finer redraws the whole pane for frames nobody can see.
-      const span = Math.max(Math.abs(targetTo - targetFrom), 1)
+      const span = Math.max(Math.abs(targetTo - targetFrom), Number.EPSILON)
       const axisHeight = pane.getYAxisWidget()?.getBounding().height ?? 0
       const valuePerPixel = axisHeight > 0 ? span / axisHeight : span * 1e-3
       const posEps = valuePerPixel * 0.25
@@ -622,13 +655,18 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
         this._animVelocityFrom = 0
         this._animVelocityTo = 0
         this._animating = false
-        chart.updatePane(UpdateLevel.Main, paneId)
       } else {
-        chart.updatePane(UpdateLevel.Main, paneId)
-        requestAnimationFrame(step)
+        schedule()
       }
+      // Drawings, the crosshair and the tooltip sit on the overlay canvas and move too.
+      chart.updatePane(UpdateLevel.All, paneId)
     }
-    requestAnimationFrame(step)
+    const schedule = (): void => {
+      if (this._springScheduled) return
+      this._springScheduled = true
+      requestMotion(step)
+    }
+    schedule()
   }
 
   /**
@@ -644,14 +682,21 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
   }
 
   convertToPixel (value: number): number {
-    const range = this.getRange()
-    const realValue = this.valueToRealValue(value, { range })
+    return this.createPixelConverter()(value)
+  }
+
+  /** convertToPixel() for the values of one frame: what all of them share is looked up once. */
+  createPixelConverter (): (value: number) => number {
+    const { reverse } = this
+    const params = { range: this.getRange() }
     const height = this.getParent().getYAxisWidget()?.getBounding().height ?? 0
     const { realFrom, realTo } = this.getDisplayRange()
     const realRange = realTo - realFrom
-    if (realRange === 0) return 0
-    const rate = (realValue - realFrom) / realRange
-    return this.reverse ? rate * height : (1 - rate) * height
+    if (realRange === 0) return () => 0
+    return value => {
+      const rate = (this.valueToRealValue(value, params) - realFrom) / realRange
+      return reverse ? rate * height : (1 - rate) * height
+    }
   }
 
   convertToNicePixel (value: number): number {

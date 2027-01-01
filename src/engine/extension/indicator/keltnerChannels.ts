@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Kc {
   up?: number
@@ -29,40 +30,35 @@ const keltnerChannels: IndicatorTemplate<Kc, number> = {
     { key: 'mid', title: 'MID: ', type: 'line' },
     { key: 'dn', title: 'DN: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
-    const n = params[0]
-    const multiplier = params[1]
-    let closeSum = 0
-    let ema = 0
-    let trSum = 0
-    let atr = 0
-    return dataList.map((candleData, i) => {
-      const kcResult: Kc = {}
-      const close = candleData.close
-      const prev = dataList[i - 1] ?? candleData
-      const tr = Math.max(
-        candleData.high - candleData.low,
-        Math.abs(candleData.high - prev.close),
-        Math.abs(prev.close - candleData.low)
-      )
-      closeSum += close
-      trSum += tr
-      if (i >= n - 1) {
+  calc: stepByStep(({ dataList, params }) => {
+    const [n, multiplier] = params
+    const state = { closeSum: 0, ema: 0, trSum: 0, atr: 0 }
+    return {
+      state,
+      step: (bar, i, row) => {
+        const { high, low, close } = bar
+        const prev = dataList[i - 1] ?? bar
+        const tr = Math.max(
+          high - low,
+          Math.abs(high - prev.close),
+          Math.abs(prev.close - low)
+        )
+        state.closeSum += close
+        state.trSum += tr
+        if (i < n - 1) return
         if (i > n - 1) {
-          ema = (2 * close + (n - 1) * ema) / (n + 1)
-          atr = (atr * (n - 1) + tr) / n
+          state.ema = (2 * close + (n - 1) * state.ema) / (n + 1)
+          state.atr = (state.atr * (n - 1) + tr) / n
         } else {
-          ema = closeSum / n
-          atr = trSum / n
+          state.ema = state.closeSum / n
+          state.atr = state.trSum / n
         }
-        kcResult.mid = ema
-        kcResult.up = ema + multiplier * atr
-        kcResult.dn = ema - multiplier * atr
+        row.mid = state.ema
+        row.up = state.ema + multiplier * state.atr
+        row.dn = state.ema - multiplier * state.atr
       }
-      return kcResult
-    })
-  }
+    }
+  })
 }
 
 export default keltnerChannels

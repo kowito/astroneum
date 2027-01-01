@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Avp {
   avp?: number
@@ -15,21 +16,22 @@ const averagePrice: IndicatorTemplate<Avp> = {
   figures: [
     { key: 'avp', title: 'AVP: ', type: 'line' }
   ],
-  calc: (dataList) => {
-    let totalTurnover = 0
-    let totalVolume = 0
-    return dataList.map((candleData) => {
-      const avp: Avp = {}
-      const turnover = candleData.turnover ?? 0
-      const volume = candleData.volume ?? 0
-      totalTurnover += turnover
-      totalVolume += volume
-      if (totalVolume !== 0) {
-        avp.avp = totalTurnover / totalVolume
+  calc: stepByStep(() => {
+    const state = { totalTurnover: 0, totalVolume: 0 }
+    return {
+      state,
+      step: (bar, _, row) => {
+        const volume = bar.volume ?? 0
+        // Without turnover, assume the bar's volume traded at its typical price.
+        const turnover = bar.turnover ?? (bar.high + bar.low + bar.close) / 3 * volume
+        state.totalTurnover += turnover
+        state.totalVolume += volume
+        if (state.totalVolume !== 0) {
+          row.avp = state.totalTurnover / state.totalVolume
+        }
       }
-      return avp
-    })
-  }
+    }
+  })
 }
 
 export default averagePrice

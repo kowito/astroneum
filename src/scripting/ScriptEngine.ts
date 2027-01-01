@@ -5,13 +5,13 @@
  * Pine-Script–inspired indicator logic in plain JS. Either is compiled into an
  * IndicatorTemplate that is registered with the chart engine during compilation.
  *
- * Security of the JS dialect (Pine scripts can't reach the page at all):
- * scripts run inside a Function scope with a curated API
- * surface (forbidden identifiers shadowed, Object/Array prototypes frozen).
+ * Security of the JS dialect (Pine scripts can't reach the page at all): scripts run inside a Function scope with a curated API
+ * surface (forbidden identifiers shadowed, changes to Object/Array prototypes undone).
  * This is a best-effort sandbox suitable for trusted user scripts only —
  * constructor-chain escapes (e.g. (0).constructor.constructor) are not
  * fully blocked. Do NOT run untrusted third-party scripts without a
- * real isolate (sandboxed iframe or Web Worker).
+ * real isolate (sandboxed iframe or Web Worker). A script that takes too long
+ * is stopped, see ./timeLimit.
  *
  * Usage:
  *   const engine = ScriptEngine.getInstance()
@@ -26,9 +26,11 @@
 import { getSupportedIndicators, registerIndicator, type CandleData } from '@/engine'
 import type { IndicatorTemplate, IndicatorFigure } from '@/engine/component/Indicator'
 import {
-  PineError, compilePine, isPineScript, onPineAlert, strategyReport, tilesOf,
+  PineError, compilePine, isPineScript, onPineAlert, strategyReport, tilesOf, tooltipAt,
   type PineInput, type ScriptAlert, type ScriptTile, type StrategyReport
 } from './pine'
+import { setLoadedScripts } from './loaded'
+import { TimeLimitError, addTimeChecks, createTimeLimit, type TimeLimit } from './timeLimit'
 
 // ---------------------------------------------------------------------------
 // Public script API types
@@ -75,11 +77,17 @@ export interface ScriptResult {
 
 function sma(src: number[], len: number): number[] {
   let sum = 0
+  let missing = 0
   return src.map((v, i) => {
-    sum += isFinite(v) ? v : 0
-    if (i >= len) sum -= isFinite(src[i - len]) ? src[i - len] : 0
-    if (i < len - 1) return NaN
-    return sum / len
+    if (isFinite(v)) sum += v
+    else missing++
+    if (i >= len) {
+      const leaving = src[i - len]
+      if (isFinite(leaving)) sum -= leaving
+      else missing--
+    }
+    // A window reaching into another series' warm-up has no average yet
+    return i < len - 1 || missing > 0 ? NaN : sum / len
   })
 }
 
@@ -123,20 +131,19 @@ function wma(src: number[], len: number): number[] {
 }
 
 function rsi(src: number[], len: number): number[] {
-  let sumGain = 0, sumLoss = 0
+  let avgGain = 0, avgLoss = 0
   return src.map((v, i) => {
     if (i === 0) return NaN
     const diff = v - src[i - 1]
-    sumGain += diff > 0 ? diff : 0
-    sumLoss += diff < 0 ? -diff : 0
-    if (i < len) return NaN
-    if (i > len) {
-      const prevDiff = src[i - 1] - src[i - 2]
-      sumGain -= prevDiff > 0 ? prevDiff : 0
-      sumLoss -= prevDiff < 0 ? -prevDiff : 0
+    const gain = Math.max(diff, 0), loss = Math.max(-diff, 0)
+    if (i <= len) {
+      avgGain += gain / len
+      avgLoss += loss / len
+    } else {
+      avgGain = (avgGain * (len - 1) + gain) / len
+      avgLoss = (avgLoss * (len - 1) + loss) / len
     }
-    const avgGain = sumGain / len
-    const avgLoss = sumLoss / len
+    if (i < len) return NaN
     return avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss)
   })
 }
@@ -170,11 +177,11 @@ function cross(a: number[], b: number[]): boolean[] {
 }
 
 function crossover(a: number[], b: number[]): boolean[] {
-  return a.map((v, i) => i > 0 && a[i - 1] < b[i - 1] && v > b[i])
+  return a.map((v, i) => i > 0 && a[i - 1] <= b[i - 1] && v > b[i])
 }
 
 function crossunder(a: number[], b: number[]): boolean[] {
-  return a.map((v, i) => i > 0 && a[i - 1] > b[i - 1] && v < b[i])
+  return a.map((v, i) => i > 0 && a[i - 1] >= b[i - 1] && v < b[i])
 }
 
 // TA surface: every method here is automatically available in all user scripts.
@@ -213,33 +220,47 @@ const TA = {
 // ---------------------------------------------------------------------------
 
 const FORBIDDEN = [
-  'window', 'document', 'location', 'fetch', 'XMLHttpRequest', 'WebSocket',
+  'window', 'self', 'top', 'parent', 'frames', 'navigator', 'document', 'location', 'fetch', 'XMLHttpRequest', 'WebSocket',
   'Function', 'setTimeout', 'setInterval', 'importScripts', 'require',
   'process', '__dirname', '__filename', 'global', 'globalThis'
 ]
 
-// Note: 'eval' cannot be shadowed via `const` in strict mode (SyntaxError).
-// Instead, the sandbox relies on Object.freeze(Function.prototype) to block
-// constructor-chain escapes like `this.constructor.constructor('return eval')()`.
+// Note: 'eval' cannot be shadowed via `const` in strict mode (SyntaxError), and
+// constructor-chain escapes such as (0).constructor.constructor('return globalThis')()
+// are not blocked either. See the security note at the top of this file.
+
+/**
+ * Run a script and undo what it did to Object.prototype and Array.prototype, so
+ * nothing bleeds into the page or the next script. They must not be frozen
+ * instead: that is permanent, and breaks any page code that later assigns
+ * `toString` or the like on an object of its own.
+ */
+function withCleanPrototypes<T>(run: () => T): T {
+  const guarded = [Object.prototype, Array.prototype]
+  const saved = guarded.map(proto => Object.getOwnPropertyDescriptors(proto))
+  try {
+    return run()
+  } finally {
+    guarded.forEach((proto, i) => {
+      Reflect.ownKeys(proto).forEach(key => {
+        if (!Object.prototype.hasOwnProperty.call(saved[i], key)) Reflect.deleteProperty(proto, key)
+      })
+      Object.defineProperties(proto, saved[i])
+    })
+  }
+}
+
+/** Bars for the metadata run: enough, and varied enough, for scripts that index into their input. */
+const SAMPLE_CLOSES = Array.from({ length: 300 }, (_, i) => 100 + 10 * Math.sin(i / 7) + (i % 5))
+
+/** Every live tick runs the script again, so one that needs this long is of no use anyway. */
+const RUN_LIMIT_MS = 2_000
 
 function buildSandboxWrapper(scriptBody: string): string {
   const forbidden = FORBIDDEN.map(k => `const ${k} = undefined;`).join(' ')
   return `
     "use strict";
     ${forbidden}
-
-    // Freeze Object/Array prototypes to prevent prototype-pollution attacks
-    // (adding properties that bleed across script invocations).
-    // Note: this does NOT block constructor-chain escapes such as
-    //   (0).constructor.constructor('return globalThis')()
-    // because Number.prototype and Function.prototype are not frozen
-    // (Function.prototype must stay live for the factory itself).
-    Object.freeze(Object.prototype);
-    Object.freeze(Array.prototype);
-
-    // eval cannot be redeclared in strict mode (SyntaxError),
-    // but freezing Object.prototype blocks the indirect-eval
-    // bypass via this.constructor.constructor('return eval')().
 
     let _name = 'Script';
     let _shortName = 'Script';
@@ -264,10 +285,15 @@ function buildSandboxWrapper(scriptBody: string): string {
 
     function plot(values, opts) {
       const key = 'plot' + (_figures.length + 1);
+      const _styles = {};
+      if (opts && opts.color) _styles.color = opts.color;
+      if (opts && opts.lineWidth) _styles.size = opts.lineWidth;
+      if (opts && opts.visible === false) _styles.show = false;
       _figures.push({
         key,
         title: (opts && opts.title) ? opts.title + ': ' : key + ': ',
         type: 'line',
+        styles: () => _styles,
       });
       if (!_rows) _rows = values.map(v => ({}));
       values.forEach((v, i) => { if (_rows[i]) _rows[i][key] = (v == null || !isFinite(v)) ? null : v; });
@@ -278,7 +304,9 @@ function buildSandboxWrapper(scriptBody: string): string {
     const ta = TA;
     const math = Math;
 
+    { // a block of its own, so a script may use a shadowed name for a variable
     ${scriptBody}
+    }
 
     return { name: _name, shortName: _shortName, overlay: _overlay, precision: _precision, figures: _figures, rows: _rows || [] };
   `
@@ -310,7 +338,10 @@ export class ScriptEngine {
   private constructor() { }
 
   static getInstance(): ScriptEngine {
-    if (!ScriptEngine._instance) ScriptEngine._instance = new ScriptEngine()
+    if (!ScriptEngine._instance) {
+      ScriptEngine._instance = new ScriptEngine()
+      setLoadedScripts({ engine: ScriptEngine._instance, tooltipAt })
+    }
     return ScriptEngine._instance
   }
 
@@ -321,29 +352,44 @@ export class ScriptEngine {
    */
   compile(source: string, name?: string): CompiledIndicator {
     if (isPineScript(source)) return this._compilePine(source, name)
-    const wrapper = buildSandboxWrapper(source)
 
-
-    type TAType = typeof TA
-    let factory: (open: number[], high: number[], low: number[], close: number[], volume: number[], TA: TAType) => { name: string, shortName: string, overlay: boolean, precision: number, figures: IndicatorFigure[], rows: Array<Record<string, number | null>> }
-
-    try {
-      // Create isolated function — only TA is injected from our scope
+    type Result = { name: string, shortName: string, overlay: boolean, precision: number, figures: IndicatorFigure[], rows: Array<Record<string, number | null>> }
+    type Factory = (open: number[], high: number[], low: number[], close: number[], volume: number[], ta: typeof TA, checkTime: TimeLimit['checkTime'], checkEach: TimeLimit['checkEach']) => Result
+    // Create isolated function — only TA and the time checks are injected from our scope
+    const createFactory = (body: string): Factory =>
       // eslint-disable-next-line @typescript-eslint/no-implied-eval
-      factory = new Function('open', 'high', 'low', 'close', 'volume', 'TA', wrapper) as typeof factory
+      new Function('open', 'high', 'low', 'close', 'volume', 'TA', '__checkTime', '__checkEach', buildSandboxWrapper(body)) as Factory
+
+    let factory: Factory
+    try {
+      // First as it was written, so that an error names what the user typed
+      factory = createFactory(source)
     } catch (err) {
       throw new Error(`Script syntax error: ${(err as Error).message}`)
     }
-
-    // Dry-run with empty arrays to extract metadata
-    let meta: ReturnType<typeof factory>
     try {
-      meta = factory([], [], [], [], [], TA)
+      factory = createFactory(addTimeChecks(source))
+    } catch {
+      // A construct that addTimeChecks misreads runs without a limit instead of not at all
+    }
+    const run = (...[open, high, low, close, volume]: number[][]): Result => {
+      const { checkTime, checkEach } = createTimeLimit(RUN_LIMIT_MS)
+      return withCleanPrototypes(() => factory(open, high, low, close, volume, TA, checkTime, checkEach))
+    }
+
+    // Dry-run on sample bars to extract metadata
+    let meta: Result
+    try {
+      const sample = (offset: number): number[] => SAMPLE_CLOSES.map(v => v + offset)
+      meta = run(sample(-0.5), sample(1), sample(-1), sample(0), sample(900))
     } catch (err) {
+      if (err instanceof TimeLimitError) throw new Error(`Script stopped: ${err.message}`)
       throw new Error(`Script runtime error during metadata extraction: ${(err as Error).message}`)
     }
 
     const indicatorName = name ?? meta.name ?? 'Custom'
+    /** Bars that the script took too long for. With a live feed it would block the page again on every tick. */
+    const tooMuch = new WeakSet<CandleData[]>()
 
     const template: CompiledIndicator = {
       name: indicatorName,
@@ -356,16 +402,19 @@ export class ScriptEngine {
       overlay: meta.overlay,
 
       calc(dataList: CandleData[]) {
+        if (dataList.length === 0) return []
+        if (tooMuch.has(dataList)) return dataList.map(() => ({}))
         const open = dataList.map(d => d.open)
         const high = dataList.map(d => d.high)
         const low = dataList.map(d => d.low)
         const close = dataList.map(d => d.close)
         const volume = dataList.map(d => d.volume ?? 0)
 
-        let result: ReturnType<typeof factory>
+        let result: Result
         try {
-          result = factory(open, high, low, close, volume, TA)
+          result = run(open, high, low, close, volume)
         } catch (err) {
+          if (err instanceof TimeLimitError) tooMuch.add(dataList)
           console.error('[ScriptEngine] runtime error:', err)
           return dataList.map(() => ({}))
         }

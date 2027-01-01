@@ -1,11 +1,9 @@
-// @ts-nocheck
-
-export function throttle (func: (...args: unknown[]) => unknown, wait?: number): () => void {
+export function throttle<T, A extends unknown[]> (func: (this: T, ...args: A) => unknown, wait?: number): (this: T, ...args: A) => void {
   let previous = 0
-  return function () {
+  return function (...args) {
     const now = Date.now()
     if (now - previous > (wait ?? 20)) {
-      func.apply(this, arguments)
+      func.apply(this, args)
       previous = now
     }
   }

@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Ad {
   ad?: number
@@ -18,23 +19,21 @@ const accumulationDistribution: IndicatorTemplate<Ad, number> = {
   figures: [
     { key: 'ad', title: 'A/D: ', type: 'line' }
   ],
-  calc: (dataList) => {
-    let ad = 0
-    return dataList.map((candleData) => {
-      const adResult: Ad = {}
-      const high = candleData.high
-      const low = candleData.low
-      const close = candleData.close
-      const volume = candleData.volume ?? 0
-
-      if (high !== low) {
-        const clv = ((close - low) - (high - close)) / (high - low)
-        ad += clv * volume
+  calc: stepByStep(() => {
+    const state = { ad: 0 }
+    return {
+      state,
+      step: (bar, _, row) => {
+        const { high, low, close } = bar
+        const volume = bar.volume ?? 0
+        if (high !== low) {
+          const clv = ((close - low) - (high - close)) / (high - low)
+          state.ad += clv * volume
+        }
+        row.ad = state.ad
       }
-      adResult.ad = ad
-      return adResult
-    })
-  }
+    }
+  })
 }
 
 export default accumulationDistribution

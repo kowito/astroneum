@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Vwma {
   vwma?: number
@@ -19,30 +20,26 @@ const volumeWeightedMovingAverage: IndicatorTemplate<Vwma, number> = {
   figures: [
     { key: 'vwma', title: 'VWMA: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
+  calc: stepByStep(({ dataList, params }) => {
     const n = params[0]
-    let closeVolSum = 0
-    let volSum = 0
-    const result: Vwma[] = []
-    dataList.forEach((candleData, i) => {
-      const vwmaResult: Vwma = {}
-      const volume = candleData.volume ?? 0
-      closeVolSum += candleData.close * volume
-      volSum += volume
-      if (i >= n - 1) {
-        if (volSum !== 0) {
-          vwmaResult.vwma = closeVolSum / volSum
+    return {
+      state: {},
+      step: (_, i, row) => {
+        if (i < n - 1) return
+        // Summed per bar, not rolled: float residue left by a rolling sum is not zero when the window is.
+        let closeVolSum = 0
+        let volSum = 0
+        for (let j = i - (n - 1); j <= i; j++) {
+          const volume = dataList[j].volume ?? 0
+          closeVolSum += dataList[j].close * volume
+          volSum += volume
         }
-        const removeData = dataList[i - (n - 1)]
-        const removeVol = removeData.volume ?? 0
-        closeVolSum -= removeData.close * removeVol
-        volSum -= removeVol
+        if (volSum !== 0) {
+          row.vwma = closeVolSum / volSum
+        }
       }
-      result.push(vwmaResult)
-    })
-    return result
-  }
+    }
+  })
 }
 
 export default volumeWeightedMovingAverage

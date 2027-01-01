@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import type Coordinate from '../common/Coordinate'
 
 import Eventful from '../common/Eventful'
@@ -53,7 +51,7 @@ export default abstract class FigureImp<A = unknown, S = unknown> extends Eventf
 
   abstract drawImp (ctx: CanvasRenderingContext2D, attrs: A, styles: S): void
 
-  static extend<A, S> (figure: FigureTemplate<A, S>): new (figure: FigureCreate) => FigureImp<A, S> {
+  static extend<A, S> (figure: FigureTemplate<A, S>): FigureInnerConstructor<A, S> {
     class Custom extends FigureImp<A, S> {
       checkEventOnImp (coordinate: Coordinate, attrs: A, styles: S): boolean {
         return figure.checkEventOn(coordinate, attrs, styles)

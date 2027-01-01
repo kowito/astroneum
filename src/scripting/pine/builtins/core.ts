@@ -551,6 +551,3 @@ function log (rt: Runtime, level: 'info' | 'warn' | 'error', message: Value, arg
   return NA
 }
 
-/** Every bar's values of a source, for `input.source`. */
-export const SOURCES = ['open', 'high', 'low', 'close', 'hl2', 'hlc3', 'ohlc4', 'hlcc4', 'volume']
-

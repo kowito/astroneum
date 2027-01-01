@@ -66,7 +66,8 @@ Scripts with `overlay=false` go in `subIndicators={[template.name]}`.
 | `calcParams` | the values of the inputs, in the order of `inputs` |
 | `describe(values)` | the inputs as they are with these values, for a form of your own: one input can turn off another |
 
-`serializeState()` lists the names of the scripts on the chart, but not their source.
+`serializeState()` saves the names and inputs of scripts, but not their source. Compile the scripts again before
+`loadState()`.
 
 ### Libraries
 

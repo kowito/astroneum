@@ -1,9 +1,16 @@
 import type Nullable from './Nullable'
 import { isValid } from './utils/typeChecks'
 
-type TaskFinishedCallback = () => void
+/** `late`: these are tasks that the batch they belong to did not wait for. */
+type TaskFinishedCallback = (late: boolean) => void
 
 export type TaskPriority = 'data' | 'indicator' | 'overlay'
+/**
+ * How long a batch may take before its finished tasks are shown without the
+ * others. Only an indicator that downloads something takes longer than this.
+ */
+const SLOW_BATCH_MS = 100
+
 const PRIORITY_ORDER: Record<TaskPriority, number> = { data: 0, indicator: 1, overlay: 2 }
 
 interface QueuedTasks {
@@ -52,11 +59,17 @@ export default class TaskScheduler {
 
   private async _runBatch(batch: QueuedTasks): Promise<void> {
     this._running = true
+    const finished = Promise.all(Object.values(batch.tasks))
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const slow = new Promise<true>(resolve => { timer = setTimeout(() => { resolve(true) }, SLOW_BATCH_MS) })
     try {
-      await Promise.all(Object.values(batch.tasks))
+      if (await Promise.race([finished, slow]) === true) {
+        void finished.finally(() => { this._callback?.(true) })
+      }
     } finally {
+      clearTimeout(timer)
       this._running = false
-      this._callback?.()
+      this._callback?.(false)
       if (isValid(this._holdingTasks) && this._holdingTasks.length > 0) {
         const next = this._holdingTasks.shift()!
         void this._runBatch(next)

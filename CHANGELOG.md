@@ -9,6 +9,34 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
 
 ## [Unreleased]
 
+## [0.6.0] — 2027-01-02
+
+### Highlights
+
+- **Pine Script.** TradingView indicators and strategies, versions 1 to 6, run on the chart as they are.
+- **Cheap live ticks.** With five indicators on 20,000 bars, a tick takes 3 ms instead of 12 ms on one chart, and
+  10 ms instead of 164 ms on 16 charts.
+- **Much less memory.** A page with two charts of 2,000 bars uses 7 MB instead of 73 MB, and a chart with live data
+  no longer grows.
+- **All 35 drawing tools** work in apps built with Vite or webpack, which got 15 of them.
+- **Indicators on the GPU**, with WebGPU or WebGL2.
+- **Fixes to the data.** No holes in the history, no gaps after a lost connection, and OKX prices are live again.
+
+### Upgrade notes (from 0.5.0)
+
+- A `^0.5.0` range does not pick up 0.6 by itself. Run `npm install astroneum@latest`.
+- No export was removed.
+- **Indicator values change:** RSI uses Wilder's averages, VWAP starts again every trading day on intraday charts, and
+  the formulas listed under "Indicators and scripts" were corrected.
+- OKX derivatives report volume in the base currency instead of contracts.
+- Renko, Kagi, range and point-and-figure charts are built differently.
+- Price alerts fire without a call to `AlertManager.check()`. Only symbols that no open chart shows still need
+  it.
+- `UndoManager` restores overlays only, keyboard shortcuts act on the chart that was clicked last, and JavaScript
+  scripts are stopped after 2 seconds.
+- Wrappers around a datafeed have to pass on the new fourth argument of `subscribe`, `onReconnect`.
+- `astroneum/script` is 74 KB instead of 21 KB, because it contains the Pine Script interpreter.
+
 ### Added
 
 - **Pine Script.** `ScriptEngine.compile()` and the script editor run TradingView indicators and strategies as they
@@ -28,25 +56,65 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
   datafeeds, indicators, speed and offline, how it works, reference) with live charts next to the code, rendered
   diagrams, a chart type playground, an indicator playground with generated props, a datafeed call inspector, a
   history cache inspector and a tick-rule simulator.
-- **Indicator lines and bars on the GPU.** With WebGL2, solid indicator lines (moving
-  averages, Bollinger Bands, MACD and RSI lines, volume MAs), histogram bars (volume, MACD)
-  and the grid are drawn by the WebGL2 renderers in one instanced draw call per layer,
-  instead of one Canvas2D call per bar. Dashed, smooth and gradient figures stay on Canvas2D;
-  without WebGL2 nothing changes.
+- **Indicator lines and bars on the GPU.** Solid indicator lines (moving averages, Bollinger
+  Bands, MACD and RSI lines, volume MAs) and histogram bars (volume, MACD) are drawn with
+  WebGPU, in one instanced draw call per pane for each, instead of one Canvas2D call per bar.
+  Browsers without WebGPU use WebGL2. Dashed, smooth and gradient figures stay on Canvas2D, and
+  so does everything else when there is no GPU.
 - A render benchmark: `scripts/render-bench.mjs` drives the demo's `/bench/` page in headless
-  Chrome and reports main-thread draw time under pan, zoom, hover and live ticks. See
-  `demo/README.md`.
+  Chrome and reports main-thread draw time and late frames under pan, zoom, hover and live ticks,
+  for one chart or a grid of them, and on a slowed-down CPU. See `demo/README.md`.
+- **Plugins:** `calc` may return a promise; `perBar: false` marks output that is not one entry per
+  bar (a volume profile, say) and keeps it out of the legend and the price scale; and the viewport
+  has `barFrom` and `barTo`, which place a bar at any zoom and with empty space at either side.
+- **Datafeeds can report a reconnect.** `subscribe` gets a fourth argument, `onReconnect`. When it is
+  called, the chart loads the bars it missed from `getHistoryData` and then goes on live. The
+  built-in datafeeds and every subclass of `WebSocketDatafeed` do this. Wrappers around a datafeed
+  have to pass the argument on.
+- `SymbolInfo.timezone` names the time zone of the exchange, in which its trading days start.
+- **Extended-hours shading.** `SessionVisualizer` shades the intraday bars that start outside the
+  regular session. The option `showExtendedHours` existed but drew nothing; set it to `false` to
+  show the session levels only.
+- **Charts load their language themselves.** `locale="ja-JP"` or `setLocale('ja-JP')` is enough; calling
+  `loadLocale()` first is no longer needed. The previous language stays until the texts are there.
+- `pfColumnsToBars` takes `{ boxSize, startTime }`, and point-and-figure columns can follow the
+  closes (`method: 'close'`).
 
 ### Changed
 
-- `IndicatorDef.calcParams` can hold strings and booleans, because the inputs of a Pine script can be of any type.
+- `IndicatorDef.calcParams` and `SerializedChartState.subIndicatorParams` can hold strings and booleans, because the
+  inputs of a Pine script can be of any type.
 - Scripts that ask for `overlay: true` in the script editor are placed on the price pane, and scripts show up in
   `serializeState()`.
-- **Live ticks no longer recompute indicators from scratch.** MA, EMA, RSI, BOLL, VOL and
-  MACD step the changed bar from the state kept since the last full run, whether or not
-  `configureIndicatorWorkers` is enabled. On 20 000 bars with those five, a tick went from
-  about 6.6 ms of calculation plus 2.5 ms of garbage collection to too little to measure.
-  Other indicators still recompute in full.
+- **Live ticks no longer recompute indicators from scratch.** Every built-in indicator steps
+  the changed bar from the state kept since the last full run, whether or not
+  `configureIndicatorWorkers` is enabled. On 20 000 bars, a tick with all of them took tens of
+  milliseconds; now it is too little to measure. Indicators of your own still recompute in full.
+- **Prices reach the screen in the next frame.** The redraw after a tick waited for an idle moment, and then for
+  one frame to work out the layout and another one to draw. Panning and zooming are a frame faster too.
+- **Many charts no longer slow down the page.** They share one animation frame. When there is more to do than fits,
+  charts take turns, and the one in use always goes first. With 16 charts and live ticks on a CPU four times
+  slower, every frame came late; now hardly any does, and each chart is redrawn about 16 times a second.
+- **Many charts on one page.** All charts share one WebGPU device, and WebGL2 is limited to 12
+  contexts per page. Every indicator pane used to have its own, and browsers take contexts away
+  from charts when a page has more than about 16. A tick also leaves the canvases alone that look the
+  same afterwards: the grid, the time axis, and layers that are empty.
+- **The script engine loads when it is first used**, with its editor, settings and report. An app with one chart, built
+  with Vite or webpack, starts with 101 KB (brotli, without React). It would be 164 KB with the engine, and was 97 KB in
+  0.5.0, which had no Pine Script. esbuild on its own still loads the engine up front.
+- Dates on the time axis and in the legend are formatted once instead of in every frame. With 16 charts, a frame
+  with live ticks takes about 12% less time. `formatPrice`, `formatVolume` and `formatPercent` are about 35 times
+  faster.
+- **Long Pine scripts no longer freeze the page.** They run in slices of about 10 ms.
+- When the panes under the candles don't fit, they shrink together and the candles keep at least
+  40% of the height. They grow back with the chart.
+- `figure.attrs` of an indicator may return `null`, which leaves the shape to the chart. The type now
+  allows it, and `figure.styles` may return a `dashed` line style.
+- The package is built with tsdown instead of tsup, and the type declarations no longer contain errors
+  that show up with `skipLibCheck: false`.
+- TypeScript 7 checks the code and writes the published types, which work as before in projects on older
+  versions. ESLint uses TypeScript 6, because typescript-eslint needs it.
+- The demo site runs on Next.js 16 and is built with Turbopack and TypeScript 7.
 
 - Every diagram in `docs/*.md` carries a `%% diagram: <id>` tag so the website can draw the same diagrams.
 
@@ -55,25 +123,152 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
   and it no longer restarts on layouts that leave the range unchanged, so a crosshair move no
   longer redraws every pane.
 - `ASTRONEUM_MINIFY=0 pnpm build` produces an unminified bundle for profiling.
+- `pnpm size` measures every entry in full. It used to drop the exports and check next to nothing.
+  The budgets of `astroneum/multichart` (115 KB, it contains the chart) and `astroneum/script`
+  (90 KB, it contains the Pine Script interpreter) follow their real sizes; both were 15 KB.
+  An app that shows one chart has a budget too (110 KB).
+- Development uses Node.js 26, pnpm 12, ESLint 10 and Sass 2. The package itself still works with Node.js 22.
+- **RSI uses Wilder's averages**, as other charting tools do, so its values differ from earlier
+  versions. The same goes for `ta.rsi` in scripts.
+- **OKX derivatives report volume in the base currency** instead of contracts, like spot and like the
+  other exchanges.
+- **Axis and label text is drawn by Canvas2D again.** The WebGL text was painted over the price
+  labels.
+- **VWAP starts again every trading day** on intraday charts, in `SymbolInfo.timezone` or else in UTC.
+  It used to add up every loaded bar. Daily and longer bars still do.
+- **Price alerts work by themselves.** Open charts check the alerts of their symbol against their live
+  bars; before, alerts made in the chart's dialog never fired unless the app called
+  `AlertManager.check()`. `triggeredAt` is the time at which an alert fired, not the start of its bar.
+- **JavaScript scripts are stopped after 2 seconds** instead of freezing the page for ever. Scripts
+  that hit the limit are not run again on the same bars.
+- **Keyboard shortcuts act on one chart**, the one last clicked, and not while typing or while a
+  dialog is open. Delete removes the selected drawing instead of all of them, Escape cancels only the
+  drawing in progress, and copy and paste leave the chart's own overlays alone.
+- `UndoManager` restores overlays only. It no longer resets the symbol, period or other settings.
+- `priceScale` sets the engine's own axis, so drawings, the crosshair and the indicators on the price
+  pane agree with it.
+- `createCompareIndicator` draws the other symbol on the main symbol's price scale, starting at the
+  first bar the two have in common.
+- `resampleBars` starts weeks on Monday, and months and years on the calendar's (UTC).
+- Renko, Kagi, range and point-and-figure charts are built differently, see "Fixed".
+- Fields of a symbol, such as its precision, no longer carry over to the next ticker.
 
 ### Fixed
 
-- **Dialogs look as intended.** Their styles built on Bulma, which the package never contained: they sat
-  in the top left corner without a backdrop, a close icon or styled buttons and inputs. They are now
-  centred, fit into narrow charts, and close with a click next to them. The list of time zones is no longer
-  cut off.
+- **20 of the 35 drawing tools were missing in apps built with Vite or webpack**, among them arrows, rectangles,
+  Gann tools, pitchforks and waves. The main entry registered them, and bundlers skip what an entry does when the
+  app only imports from it.
+- **A chart with live data no longer uses more and more memory**, over 100 MB per hour at 60 ticks a second. It
+  recorded two performance marks in every frame, and browsers keep those until they are cleared.
+- The types of `astroneum/datafeeds/webtransport` work with TypeScript before 5.7 and `skipLibCheck: false`.
 - The GPU line and rect renderers packed instances 4 bytes short of the stride the shaders
   read, so every instance after the first was drawn from garbage. This is why GPU indicator
   lines were switched off in 0.4.0 ("sporadic diagonal artifacts"); they are back on.
 - GPU lines are drawn at full strength: a 1px line was faded to about 84% by the edge
   anti-aliasing.
 - Each pane no longer pre-allocates 131 072 bar objects (about 10 MB) it will mostly never use.
+- Charts in `MultiChartLayout` and `MultiPeriodLayout` fill their cells. They started with almost no
+  height and grew a few pixels at a time.
+- A chart that is created in a hidden container, such as a closed tab, keeps its indicator panes.
+  They used to collapse for good.
+- Restoring a maximized pane no longer squeezes the candles out of the chart.
+- A chart draws itself again after the browser has thrown its pictures away, for example when the GPU
+  process restarts, and carries on with WebGL2 when it loses the WebGPU device.
 - **OKX symbols update live again.** `OkxAdapter` subscribed to candles on `/ws/v5/public`, where
   OKX rejects them, so charts kept their history and never ticked. It now uses `/ws/v5/business`
   on the default port; OKX closes port 8443 on 11 January 2027. Thanks to @harbourlark for the
   report (#14).
 - A subscription that OKX rejects is now reported through `DATAFEED_ERROR_EVENT` as
   `subscription-failed` instead of being dropped silently.
+
+#### Data
+
+- **No more holes in the history.** Exchanges cap the bars per response, and a capped response lost
+  the bars next to the ones on screen. The crypto datafeed now walks back from the newest bar, and
+  the history cache refetches when the new bars don't reach the cached ones.
+- The Polygon datafeed draws live bars for stocks, options, indices, crypto and forex. It subscribed
+  to raw trades and showed each of them as a bar, missed symbols of a second chart, and reconnected
+  after it was told to stop.
+- Bitget live data no longer stops after two minutes, and a subscription it rejects is reported.
+- Scrolling back quickly, switching symbols during a load, or a load that fails no longer leaves the
+  bars of another symbol, a second request for the same bars, or a chart that stops loading.
+- **No more gaps after a lost connection.** Bars that came and went while the connection was down, and
+  the end of the one before it dropped, are loaded once it is back.
+- In Node, `WebSocketDatafeed` no longer crashes the process when a connection fails.
+- `WebTransportDatafeed` retries when its first connection fails, and closes one that is still being
+  set up.
+- `rafMergeTick`, `rafCoalesce` and `TickAnimator` deliver the final values of a bar when the next one
+  starts. A bar could stay on a half-finished frame, or get no update at all in a background tab.
+- Transformed bars (Heikin-Ashi and others) no longer change the bars of the source datafeed.
+
+#### Indicators and scripts
+
+- Corrected formulas: PVT, CR, EMV, AMA, BBI, DEMA, TEMA, ROC, TRIX, SAR, HV and AVP (without
+  turnover). Ichimoku shifts both Senkou spans, ZigZag is a continuous line, and VOL names its
+  averages by their real periods.
+- CMF, MFI, VR, CR, VWMA, CCI and correlation no longer show huge values when volume or movement
+  drops to zero, and every built-in accepts a period of 1.
+- HMA no longer slows down with the square of the number of bars.
+- An indicator that takes long to calculate no longer holds up the others, and a result that arrives
+  late no longer replaces a newer one.
+- Running a script no longer freezes `Object.prototype` and `Array.prototype` for the whole page.
+
+#### Drawing and axes
+
+- Candles drawn by WebGL, WebGPU and the worker now match Canvas2D: OHLC bars, hollow candles, wicks
+  and borders, per-bar colours, sharp edges at any pixel ratio, and bars that are only partly in view.
+  All three recover when the GPU context is lost.
+- The logarithmic axis works for prices below 1 and for ranges that reach zero, and dragging or
+  zooming it no longer distorts the prices. Fibonacci levels follow it.
+- The percentage axis works when all visible prices are equal.
+- The price axis no longer glides for seconds to the range of a new symbol.
+- Time labels appear for sessions that don't start on the hour, such as US stocks.
+- Labels inside a drawing that don't react to the mouse no longer make the chart redraw when it moves
+  over them.
+- The crosshair label, tooltips, grid dashes and `path` and `arc` figures are drawn as configured.
+- Hiding, maximizing, resizing and removing panes no longer leaves gaps or hidden panes behind, and
+  screenshots work with a pane of no height.
+- Touch: a gesture the browser takes over, and lifting one of two fingers, no longer leave the chart
+  scrolling.
+
+#### React component and widgets
+
+- **Dialogs look as intended.** Their styles built on Bulma, which the package never contained: they sat
+  in the top left corner without a backdrop, a close icon or styled buttons and inputs. They are now
+  centred, fit into narrow charts, and close with a click next to them. The list of time zones is no longer
+  cut off.
+- A parent that renders again with the same props no longer resets the symbol, period, styles or
+  indicators that the user picked on the chart.
+- `loadState` restores the indicators with their parameters, and the drawings with their styles and
+  locks.
+- Number inputs accept values such as 0.05, dialogs keep the focus and close with Escape, drawings
+  from the list can be hidden and removed with the others, and removing a moving average no longer
+  changes the colours of the rest.
+- In a layout of several charts, changing their number keeps the remaining ones as they are.
+- A language that failed to load can be chosen again, and an unknown one falls back to English.
+- The toolbar no longer breaks its labels into several lines. Without room for all of them it shows the icons
+  only, with the labels as tooltips, and on very narrow charts it scrolls instead of running out of the chart.
+- All 18 languages have every text. The alerts, watchlist, snapping and script editor were in English
+  in 16 of them, and most of Simplified Chinese was English too.
+
+#### Chart tools
+
+- **Renko** needs two bricks to turn around, **Kagi** bars run between turning points, and **range
+  bars** have exactly the given range. All of them keep the volume, and Kagi and range charts end
+  with the bar in progress.
+- **Point and figure** counts boxes correctly, also for prices far below 1, and keeps the time of each
+  column.
+- **Alerts** with `every_bar` fire once per bar instead of on every check, the dialog shows an alert
+  that fires while it is open, and a browser that refuses
+  notifications no longer breaks `check()`.
+- **Replay** can go back after it has finished, and calls `onFinish` once.
+- **Volume profile**, **DOM** and **compare** draw at the right prices and bars. The value area
+  grows from the busiest price.
+- **Session levels** use the configured time zone, and session levels and snap guides follow the
+  chart when it is scrolled.
+- Previewing a drawing template can be reverted, `forwardFill` gives `NaN` before the first bar of the
+  higher timeframe, and damaged data in local storage no longer breaks watchlists, portfolios or
+  layouts.
 
 ## [0.5.0] — 2026-10-05
 

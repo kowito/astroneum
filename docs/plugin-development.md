@@ -40,7 +40,8 @@ interface IndicatorPlugin<TOutput> {
   name: string               // unique registry key — used in createIndicator()
   shortName?: string         // display name in chart legend (defaults to name)
   calcParams?: number[]      // default params, overridable by user
-  calc(data: CandleData[], params: number[]): TOutput[]
+  calc(data: CandleData[], params: number[]): TOutput[] | Promise<TOutput[]>
+  perBar?: boolean           // false: calc does not return one entry per bar
   render2D?(ctx: CanvasRenderingContext2D, output: TOutput[], viewport: Viewport): void
   renderGL?(gl: WebGL2RenderingContext, output: TOutput[], viewport: Viewport, vbo: WebGLBuffer): void
 }
@@ -133,9 +134,13 @@ interface Viewport {
   priceMax: number  // visible price range top
   timeMin: number   // earliest visible candle timestamp (ms)
   timeMax: number   // latest visible candle timestamp (ms)
-  resolution: readonly [width: number, height: number]  // canvas size in device pixels
+  barFrom: number   // data index at the left edge, fractional
+  barTo: number     // data index at the right edge, fractional
+  resolution: readonly [width: number, height: number]  // size of the drawing area
 }
 ```
+
+The centre of bar `i` is at `(i - barFrom) / (barTo - barFrom) * width`, also for bars outside of the screen.
 
 ```typescript
 import {
@@ -187,6 +192,8 @@ registerIndicatorPlugin(pivotLines)
 > **Important:** always call `ctx.save()` / `ctx.restore()` around your draw code.  
 > Do not clear the canvas — Astroneum composites multiple layers.
 
+Set `perBar: false` when `calc` returns something other than one entry per bar, such as the rows of a volume profile. Its values then stay out of the legend and don't stretch the price scale.
+
 ---
 
 ### WebGL2 renderer (renderGL)
@@ -231,7 +238,9 @@ function compileProgram (gl: WebGL2RenderingContext): WebGLProgram {
   return prog
 }
 
-let _program: WebGLProgram | null = null
+// One program per context: every pane has its own, and a program only works in
+// the context that compiled it.
+const programs = new WeakMap<WebGL2RenderingContext, WebGLProgram>()
 
 interface SMAOutput { value: number | null }
 
@@ -252,21 +261,22 @@ const smaGL: IndicatorPlugin<SMAOutput> = {
     vp: Viewport,
     vbo: WebGLBuffer
   ): void {
-    if (!_program) _program = compileProgram(gl)
+    let program = programs.get(gl)
+    if (program === undefined) {
+      program = compileProgram(gl)
+      programs.set(gl, program)
+    }
 
     const [width, height] = vp.resolution
     const priceRange = vp.priceMax - vp.priceMin
-    const timeRange  = vp.timeMax - vp.timeMin
 
-    // Build vertex array — one x,y pair per visible bar
+    // Build vertex array — one x,y pair per bar
     const vertices: number[] = []
     output.forEach((row, i) => {
       if (row.value === null) return
-      // map to pixel space; use index ratio as a simple x approximation
-      const x = (i / (output.length - 1)) * width
+      const x = (i - vp.barFrom) / (vp.barTo - vp.barFrom) * width
       const y = height - ((row.value - vp.priceMin) / priceRange) * height
       vertices.push(x, y)
-      void timeRange // suppress unused warning; use real time mapping in production
     })
     if (vertices.length < 4) return
 
@@ -274,11 +284,11 @@ const smaGL: IndicatorPlugin<SMAOutput> = {
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo)
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.DYNAMIC_DRAW)
 
-    gl.useProgram(_program)
+    gl.useProgram(program)
 
-    const resLoc   = gl.getUniformLocation(_program, 'u_resolution')
-    const colorLoc = gl.getUniformLocation(_program, 'u_color')
-    const posLoc   = gl.getAttribLocation(_program, 'a_pos')
+    const resLoc   = gl.getUniformLocation(program, 'u_resolution')
+    const colorLoc = gl.getUniformLocation(program, 'u_color')
+    const posLoc   = gl.getAttribLocation(program, 'a_pos')
 
     gl.uniform2f(resLoc, width, height)
     gl.uniform4f(colorLoc, 0.16, 0.38, 1.0, 1.0)  // #2962ff
@@ -294,7 +304,8 @@ registerIndicatorPlugin(smaGL)
 ```
 
 > **Tips:**
-> - Compile shaders once and cache them outside the render function.
+> - Compile shaders once per `gl` context and cache them outside the render function.
+> - Blending is set up for plain (not premultiplied) colours: write `vec4(rgb, alpha)`.
 > - The `vbo` is created per indicator and destroyed when the indicator is removed — never delete it manually.
 > - `gl.clear()` is called by Astroneum before your pass; do not call it yourself.
 
@@ -405,7 +416,9 @@ registerIndicator(myTemplate)
 
 `ScriptEngine` runs two languages: TradingView's Pine Script, described in [Pine Script](./pine-script.md), and the JavaScript dialect described here.
 
-The dialect lets end-users write Pine-Script-inspired indicator logic in plain JavaScript without a build step. Scripts run in a strict sandbox with no access to `window`, `document`, `fetch`, or `eval`.
+The dialect lets end-users write Pine-Script-inspired indicator logic in plain JavaScript without a build step. Names such as `window`, `document`, `fetch` and `setTimeout` are hidden from scripts, but this is a guard rail and not a security boundary: run scripts from people you trust only.
+
+A script that runs for more than 2 seconds is stopped, so that a loop that never ends can't freeze the page. `compile()` then throws; on a chart the indicator stays empty and the reason is logged.
 
 ### Usage
 
@@ -546,7 +559,7 @@ All built-in indicators are available by name via `createIndicator()` or the `su
 | `BBI` | Bull & Bear Index |
 | `CCI` | Commodity Channel Index |
 | `CR` | Current Ratio |
-| `DMA` | Different of Moving Average |
+| `DMA` | Difference of Moving Averages |
 | `DMI` | Directional Movement Index |
 | `EMV` | Ease of Movement |
 | `MTM` | Momentum |

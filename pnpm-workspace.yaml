@@ -1,7 +1,17 @@
 packages:
   - demo
 
+# Packages that may run a script when they are installed.
 allowBuilds:
   '@parcel/watcher': true
   esbuild: true
   sharp: true
+
+# tsdown offers instructions for coding agents; don't install them.
+permissions:
+  tsdown:
+    skills: false
+
+overrides:
+  # Next.js asks for Sass 1 if an app uses Sass. The demo doesn't.
+  'next>sass:peer': ^1.3.0 || ^2.0.0

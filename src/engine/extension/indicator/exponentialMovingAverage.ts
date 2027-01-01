@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import type { IndicatorTemplate } from '../../component/Indicator'
 
 interface Ema {
@@ -29,7 +27,7 @@ const exponentialMovingAverage: IndicatorTemplate<Ema, number> = {
     let closeSum = 0
     const emaValues: number[] = []
     return dataList.map((candleData, i) => {
-      const ema = {}
+      const ema: Ema = {}
       const close = candleData.close
       closeSum += close
       params.forEach((p, index) => {
@@ -39,7 +37,7 @@ const exponentialMovingAverage: IndicatorTemplate<Ema, number> = {
           } else {
             emaValues[index] = closeSum / p
           }
-          ema[figures[index].key] = emaValues[index]
+          ema[figures[index].key as keyof Ema] = emaValues[index]
         }
       })
       return ema

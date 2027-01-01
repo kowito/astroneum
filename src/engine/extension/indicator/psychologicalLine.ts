@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Psy {
   psy?: number
@@ -17,31 +18,28 @@ const psychologicalLine: IndicatorTemplate<Psy, number> = {
     { key: 'psy', title: 'PSY: ', type: 'line' },
     { key: 'maPsy', title: 'MAPSY: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
-    let upCount = 0
-    let psySum = 0
+  calc: stepByStep(({ dataList, rows, params }) => {
+    const [n, average] = params
     const upList: number[] = []
-    const result: Psy[] = []
-    dataList.forEach((candleData, i) => {
-      const psy: Psy = {}
-      const prevClose = (dataList[i - 1] ?? candleData).close
-      const upFlag = candleData.close - prevClose > 0 ? 1 : 0
-      upList.push(upFlag)
-      upCount += upFlag
-      if (i >= params[0] - 1) {
-        psy.psy = upCount / params[0] * 100
-        psySum += psy.psy
-        if (i >= params[0] + params[1] - 2) {
-          psy.maPsy = psySum / params[1]
-          psySum -= (result[i - (params[1] - 1)].psy ?? 0)
+    const state = { upCount: 0, psySum: 0 }
+    return {
+      state,
+      step: (bar, i, row) => {
+        const prevClose = (dataList[i - 1] ?? bar).close
+        const upFlag = bar.close - prevClose > 0 ? 1 : 0
+        upList[i] = upFlag
+        state.upCount += upFlag
+        if (i < n - 1) return
+        row.psy = state.upCount / n * 100
+        state.psySum += row.psy
+        if (i >= n + average - 2) {
+          row.maPsy = state.psySum / average
+          state.psySum -= (rows[i - (average - 1)].psy ?? 0)
         }
-        upCount -= upList[i - (params[0] - 1)]
+        state.upCount -= upList[i - (n - 1)]
       }
-      result.push(psy)
-    })
-    return result
-  }
+    }
+  })
 }
 
 export default psychologicalLine

@@ -202,6 +202,8 @@ export class Runtime {
   readonly limits: Record<DrawingKind, number> = { line: 50, label: 50, box: 50, polyline: 50, linefill: 500, table: 100 }
   plots: PlotOutput[] = []
   private deadline = 0
+  /** Time that the earlier slices of this run took. */
+  private spent = 0
   /** The `request.security` context this is, or null on the chart itself. */
   context: SecurityContext | null = null
   /** What each `request.security` call evaluates to here, bar by bar. */
@@ -289,10 +291,17 @@ export class Runtime {
 
   // --- running -------------------------------------------------------------
 
-  /** Calculate every bar not calculated yet, starting over from the last one that was. */
-  advance (onBar?: (bar: number) => void): void {
+  /**
+   * Calculate every bar not calculated yet, starting over from the last one that was.
+   * After `sliceMs` it stops between two bars; call it again until it returns true.
+   */
+  advance (onBar?: (bar: number) => void, sliceMs = Infinity): boolean {
+    const start = now()
+    this.deadline = start + RUN_LIMIT - this.spent
     try {
-      this.run(onBar)
+      const finished = this.run(onBar, start + sliceMs)
+      this.spent = finished ? 0 : this.spent + now() - start
+      return finished
     } catch (e) {
       const error = e instanceof PineError ? e : new PineError(e instanceof Error ? e.message : String(e))
       if (error.line === 0) error.line = this.line
@@ -300,11 +309,10 @@ export class Runtime {
     }
   }
 
-  private run (onBar?: (bar: number) => void): void {
+  private run (onBar: ((bar: number) => void) | undefined, sliceEnd: number): boolean {
     let from = this.done
     const again = this.checkpoint !== null
     if (again) from--
-    this.deadline = now() + RUN_LIMIT
     this.done = 0
     for (let i = from; i < this.bars.n; i++) {
       this.fresh = !(again && i === from)
@@ -328,8 +336,13 @@ export class Runtime {
       onBar?.(i)
       this.main.commit()
       if ((i & 255) === 0 && now() > this.deadline) throw new PineError(`The script takes too long to run (more than ${RUN_LIMIT / 1000} s)`)
+      if (!last && (i & 7) === 7 && now() > sliceEnd) {
+        this.done = i + 1
+        return false
+      }
     }
     this.done = this.bars.n
+    return true
   }
 
   private brokerNow (): Broker | null { return this.broker }

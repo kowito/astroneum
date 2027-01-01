@@ -38,7 +38,7 @@ flowchart TB
         L["Chart<br/>panes and layout"]
         V["Views<br/>candles, lines, axes,<br/>crosshair, drawings"]
     end
-    CV[("Canvas<br/>2D, plus WebGL<br/>for fast candles")]
+    CV[("Canvas<br/>2D, plus WebGPU or WebGL<br/>for candles and indicators")]
 
     P --> C
     F -->|"bars"| C
@@ -227,24 +227,29 @@ An indicator is a function from bars to numbers, plus a description of how to dr
 flowchart TD
     A["New bars<br/>(load, tick, scroll)"] --> B["Mark indicators<br/>as stale"]
     B --> C["Wait one moment<br/>(microtask) to batch"]
-    C --> D["Queue the work<br/>at background priority"]
+    C --> D["Run calc()<br/>a tick steps one bar"]
     D --> E{"calc() returns"}
     E -->|"values"| F["Store results"]
     E -->|"a promise"| G["Wait, then store"]
-    F --> H["Redraw the panes"]
+    F --> H["Redraw the panes<br/>in the next frame"]
     G --> H
 ```
 
-- Each of the ~50 built-in indicators lives in `src/engine/extension/indicator/`.
+- Each of the ~50 built-in indicators lives in `src/engine/extension/indicator/`. They are
+  written as a step from one bar to the next (`src/engine/component/stepByStep.ts`), so a live
+  tick calculates the newest bar again and not the whole series.
 - `calc` may return a promise. That is how the optional worker mode plugs in without
   changing anything else.
 - Your own indicators follow the same shape: see the [plugin guide](./plugin-development.md).
+- Layout and drawing happen in one animation frame, which all charts on the page share
+  (`src/engine/common/frame.ts`). When there is more to do than fits, charts take turns, and
+  the one in use goes first.
 
 ### Optional: workers for very long histories
 
 Off by default. Turn it on with `configureIndicatorWorkers({ enabled: true })`. Live ticks
-on the six built-in indicators with step kernels never recompute the whole series, with or
-without workers; this moves the full recomputes (first load, new symbol) off the main thread.
+never recompute the whole series of a built-in indicator, with or without workers; for six of
+them, this moves the full recomputes (first load, new symbol) off the main thread.
 
 ```mermaid
 %% diagram: worker-decision
@@ -260,6 +265,27 @@ flowchart TD
 The tick step applies whether or not workers are on; the option only decides where a
 full recompute runs. The results are identical either way. A test compares the kernel
 maths to the normal indicators bar for bar, so turning it on never changes what you see.
+
+## Drawing
+
+Each pane is a stack of canvases, so that a change redraws as little as possible:
+
+| From the bottom | Drawn with | Redrawn when |
+|---|---|---|
+| Grid | Canvas2D | its lines move |
+| Candles | WebGPU, a worker, WebGL2 or Canvas2D | the view or the bars change |
+| Indicator lines and bars | WebGPU or WebGL2 | the view or the values change |
+| Main: everything else that belongs to the bars | Canvas2D | the view or the bars change |
+| Overlay: drawings, crosshair, legend | Canvas2D | the pointer moves, too |
+
+- **WebGPU comes first.** All charts on the page share one device, and it has no limit on canvases.
+  Browsers allow a page only about 16 WebGL contexts and then take them away from the oldest
+  canvases, so the charts stop at 12. Panes beyond that draw with Canvas2D.
+- **Lines and bars are packed into one buffer** per pane and drawn with one call for each. Dashed,
+  smooth and gradient figures go to the main canvas instead.
+- **A canvas that would look the same is not touched.** The grid and the time axis describe what
+  they draw, and the canvas compares that with the last time (`src/engine/common/Canvas.ts`).
+  Canvases that are empty and stay empty are skipped as well.
 
 ## The history cache
 
@@ -317,7 +343,8 @@ flowchart LR
 | `src/widget` | the UI around the canvas: period bar, drawing bar, dialogs |
 | `src/datafeed` | the built-in datafeeds, the binary codec, the history cache |
 | `src/extension` | the drawing tools (Fibonacci, Gann, pitchforks, and more) |
-| `src/entries` | one tiny file per subpath import such as `astroneum/replay` |
+| `src/scripting` | the script engine (Pine Script and JavaScript); its code loads when a script is first used |
+| `src/entries` | one tiny file per subpath import such as `astroneum/replay`, and `tools.ts`, which holds what only `astroneum` itself exports |
 | `src/__tests__` | tests; run them with `pnpm test` |
 | `demo/` | the website and the live demo (a Next.js app) |
 

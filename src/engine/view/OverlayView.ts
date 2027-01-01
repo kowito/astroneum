@@ -200,7 +200,9 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
     figureIndex: number,
     figure: OverlayFigure
   ): Nullable<EventHandler> {
-    if (overlay.isDrawing()) {
+    // A figure that ignores events must not count as hovered or clicked either:
+    // that would raise and redraw its overlay on every move of the mouse.
+    if (overlay.isDrawing() || figure.ignoreEvent === true) {
       return null
     }
     return {
@@ -270,6 +272,10 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
 
   private _figureMouseDownEvent (overlay: OverlayImp, figureType: EventOverlayInfoFigureType, figureIndex: number, figure: OverlayFigure): MouseTouchEventCallback {
     return (event: MouseTouchEvent) => {
+      // A locked overlay can't be moved, so the press is left to the chart.
+      if (overlay.lock) {
+        return false
+      }
       const pane = this.getWidget().getPane()
       const paneId = pane.getId()
       overlay.startPressedMove(this._coordinateToPoint(overlay, event))
@@ -315,7 +321,7 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
         let prevented = false
         overlay.onRightClick?.({ chart: this.getWidget().getPane().getChart(), overlay, figure, ...event, preventDefault: () => { prevented = true } })
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- ignore
-        if (!prevented) {
+        if (!prevented && !overlay.lock) {
           this.getWidget().getPane().getChart().getChartStore().removeOverlay(overlay)
         }
         return !overlay.isDrawing()
@@ -344,10 +350,11 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
         const candleData = chartStore.getDataByDataIndex(point.dataIndex)
         if (candleData !== null) {
           const modeSensitivity = overlay.modeSensitivity
+          const isReverse = (yAxis as unknown as YAxis).reverse
           if (value > candleData.high) {
             if (overlay.mode === 'weak_magnet') {
               const highY = yAxis.convertToPixel(candleData.high)
-              const buffValue = yAxis.convertFromPixel(highY - modeSensitivity)
+              const buffValue = yAxis.convertFromPixel(highY + (isReverse ? modeSensitivity : -modeSensitivity))
               if (value < buffValue) {
                 value = candleData.high
               }
@@ -357,7 +364,7 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
           } else if (value < candleData.low) {
             if (overlay.mode === 'weak_magnet') {
               const lowY = yAxis.convertToPixel(candleData.low)
-              const buffValue = yAxis.convertFromPixel(lowY - modeSensitivity)
+              const buffValue = yAxis.convertFromPixel(lowY + (isReverse ? -modeSensitivity : modeSensitivity))
               if (value > buffValue) {
                 value = candleData.low
               }
@@ -430,22 +437,17 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
     const chartStore = chart.getChartStore()
     const yAxis = pane.getAxisComponent() as unknown as Nullable<YAxis>
     const xAxis = chart.getXAxisPane().getAxisComponent()
-    const coordinates = points.reduce<Coordinate[]>((result, point) => {
-      let dataIndex: Nullable<number> = (point as { dataIndex?: number }).dataIndex ?? null
-      if (!isNumber(dataIndex) && isNumber(point.timestamp)) {
-        dataIndex = chartStore.timestampToDataIndex(point.timestamp)
+    // One coordinate per point, so that templates can rely on the indexes. The
+    // timestamp goes first: loading older bars shifts every data index.
+    const coordinates = points.map<Coordinate>(point => {
+      const dataIndex = isNumber(point.timestamp)
+        ? chartStore.timestampToDataIndex(point.timestamp)
+        : (point as Partial<Point>).dataIndex
+      return {
+        x: isNumber(dataIndex) ? xAxis.convertToPixel(dataIndex) : 0,
+        y: isNumber(point.value) ? (yAxis?.convertToPixel(point.value) ?? 0) : 0
       }
-      if (!isNumber(dataIndex) || !isNumber(point.value)) {
-        return result
-      }
-      const x = xAxis.convertToPixel(dataIndex)
-      const y = yAxis?.convertToPixel(point.value)
-      if (!isNumber(x) || !isNumber(y)) {
-        return result
-      }
-      result.push({ x, y })
-      return result
-    }, [])
+    })
     if (coordinates.length > 0) {
       // eslint-disable-next-line @typescript-eslint/ban-ts-comment -- ignore
       // @ts-expect-error

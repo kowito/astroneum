@@ -1,5 +1,7 @@
 import { type Datafeed, type SymbolInfo, type Period, type DatafeedSubscribeCallback, type CandleData } from '@/types'
-import { asPrice, asVolume, asTimestamp, rafMergeTick } from '@/utils'
+import { asPrice, asVolume, asTimestamp } from '@/utils'
+
+import { mergeBar } from './catchUp'
 import { TickAnimator } from '@/engine/common/TickAnimator'
 
 // ---------------------------------------------------------------------------
@@ -20,114 +22,169 @@ interface PolygonTickersResponse {
 }
 
 interface PolygonAggBar {
-  t: number  // open timestamp (ms)
-  o: number  // open
-  h: number  // high
-  l: number  // low
-  c: number  // close
-  v: number  // volume
-  vw: number // volume-weighted avg price (turnover)
+  t: number   // open timestamp (ms)
+  o: number   // open
+  h: number   // high
+  l: number   // low
+  c: number   // close
+  v?: number  // volume (indices have none)
+  vw?: number // volume-weighted average price
 }
 
 interface PolygonAggsResponse {
   status: string
+  /** Minute or day aggregates read to build the response; this is what `limit` counts. */
+  queryCount?: number
   results?: PolygonAggBar[]
 }
 
 // ---------------------------------------------------------------------------
 // Polygon.io WebSocket message shapes
 // ---------------------------------------------------------------------------
-interface PolygonWSStatusMsg {
+interface PolygonStatusMessage {
   ev: 'status'
-  status: 'auth_success' | 'auth_failed' | 'connected' | 'success'
-  message: string
+  status: string
+  message?: string
 }
 
-interface PolygonWSTradeBar {
-  ev: 'T'
-  sym: string
-  s: number  // bar start timestamp (ms)
+/** One second of trading (`A`, `XAS` and `CAS` events). */
+interface PolygonSecondAgg {
+  ev: string
+  sym?: string  // stocks, options, indices
+  pair?: string // crypto, forex
+  s: number     // start of the second (ms)
   o: number
   h: number
   l: number
   c: number
-  v: number
-  vw: number
+  v?: number
+  vw?: number
 }
 
-type PolygonWSMessage = PolygonWSStatusMsg | PolygonWSTradeBar
+type PolygonMessage = PolygonStatusMessage | PolygonSecondAgg
 
-function isStatusMsg(msg: PolygonWSMessage): msg is PolygonWSStatusMsg {
+function isStatusMessage(msg: PolygonMessage): msg is PolygonStatusMessage {
   return msg.ev === 'status'
 }
 
+// ---------------------------------------------------------------------------
+// Live streams — one socket per asset class
+// ---------------------------------------------------------------------------
+interface Stream {
+  url: string
+  /** Event name of the per-second aggregates. */
+  event: string
+}
+
+// Polygon has no delayed host for crypto and forex.
+const STOCKS: Stream = { url: 'wss://delayed.polygon.io/stocks', event: 'A' }
+const STREAMS_BY_PREFIX: Record<string, Stream> = {
+  O: { url: 'wss://delayed.polygon.io/options', event: 'A' },
+  I: { url: 'wss://delayed.polygon.io/indices', event: 'A' },
+  X: { url: 'wss://socket.polygon.io/crypto', event: 'XAS' },
+  C: { url: 'wss://socket.polygon.io/forex', event: 'CAS' },
+}
+
+/** The stream that carries a ticker, and the name the ticker has there. */
+function resolveStream(ticker: string): { stream: Stream; instrument: string } {
+  const prefix = /^([A-Z]):(.+)$/.exec(ticker)
+  const stream = prefix === null ? undefined : STREAMS_BY_PREFIX[prefix[1]]
+  if (prefix === null || stream === undefined) return { stream: STOCKS, instrument: ticker }
+  if (stream.event === 'A') return { stream, instrument: ticker }
+  // REST says X:BTCUSD and C:EURUSD where the stream says BTC-USD and EUR-USD.
+  const pair = /^(.+?)[-/]?(USDT|USDC|.{3})$/.exec(prefix[2])
+  return { stream, instrument: pair === null ? prefix[2] : `${pair[1]}-${pair[2]}` }
+}
+
+// ---------------------------------------------------------------------------
+// Building the chart's bar from seconds
+// ---------------------------------------------------------------------------
+const FIXED_PERIOD_MS: Partial<Record<Period['timespan'], number>> = {
+  second: 1_000,
+  minute: 60_000,
+  hour: 3_600_000,
+  day: 86_400_000,
+  week: 604_800_000,
+}
+
+/** Where periods are counted from when no bar is known. Polygon weeks start on Sunday. */
+function defaultAnchor(period: Period): number {
+  return period.timespan === 'week' ? Date.UTC(1970, 0, 4) : 0
+}
+
+/**
+ * Start of the bar that holds `time`, counted from `anchor`, a known bar start.
+ * Counting from a bar Polygon sent keeps its day boundaries, which for US stocks
+ * are midnight in New York and not in UTC.
+ */
+function barStart(period: Period, anchor: number, time: number): number {
+  const fixed = FIXED_PERIOD_MS[period.timespan]
+  if (fixed !== undefined) {
+    const step = fixed * period.multiplier
+    return anchor + Math.floor((time - anchor) / step) * step
+  }
+  const months = period.multiplier * (period.timespan === 'year' ? 12 : 1)
+  const from = new Date(anchor)
+  const shifted = (n: number): number => new Date(anchor).setUTCMonth(from.getUTCMonth() + n * months)
+  const to = new Date(time)
+  const elapsed = (to.getUTCFullYear() - from.getUTCFullYear()) * 12 + to.getUTCMonth() - from.getUTCMonth()
+  const n = Math.floor(elapsed / months)
+  // The anchor's time of day can put `time` just before the start found by month alone.
+  return shifted(n) <= time ? shifted(n) : shifted(n - 1)
+}
+
+interface LiveSubscription {
+  stream: Stream
+  instrument: string
+  period: Period
+  /** The bar being formed; seeded from history so its open, extremes and volume are right. */
+  bar: CandleData | null
+  /** Seconds were missed, so the bar needs a new seed. */
+  stale: boolean
+  onReconnect: (() => void) | undefined
+  animator: TickAnimator
+}
+
+interface Connection {
+  ws: WebSocket | null
+  authenticated: boolean
+  /** The connection was lost and there is no new one yet. */
+  dropped: boolean
+  reconnectDelay: number
+  reconnectTimer?: ReturnType<typeof setTimeout>
+  subscriptions: Map<string, LiveSubscription>
+}
+
+/** The most base aggregates Polygon reads per request. Its default of 5000 cuts windows short. */
+const MAX_BASE_AGGREGATES = 50_000
+const RECONNECT_BASE_MS = 1_000
+const RECONNECT_MAX_MS = 30_000
+
+const NEW_YORK_MARKETS = new Set(['stocks', 'otc', 'options', 'indices'])
+
+function seriesKey(symbol: SymbolInfo, period: Period): string {
+  return `${symbol.ticker}|${period.multiplier}${period.timespan}`
+}
+
+/**
+ * Polygon.io datafeed: history and symbol search over REST, live bars built from
+ * the per-second aggregates of its WebSocket streams.
+ */
 export default class DefaultDatafeed implements Datafeed {
   readonly #apiKey: string
+  /** Live connections by stream URL. Polygon allows one per asset class. */
+  private readonly _connections = new Map<string, Connection>()
+  /** Newest bar loaded per series. */
+  private readonly _newestBars = new Map<string, CandleData>()
 
   constructor(apiKey: string) {
     this.#apiKey = apiKey
   }
 
-  private _prevSymbolMarket?: string
-  private _ws?: WebSocket
-  private _reconnectDelay = 1_000
-  private _reconnectTimer?: ReturnType<typeof setTimeout>
-  private _currentSymbol?: SymbolInfo
-  private _currentCallback?: DatafeedSubscribeCallback
-
-  // P4-D: Delta tick encoding — track the previous bar values so we can skip
-  // postMessage / re-allocation when a tick only updates `close` (the common
-  // case on real feeds).  Only publish a new CandleData object when at least
-  // one field has changed beyond floating-point epsilon.
-  private _prevTickTimestamp = 0
-  private _prevTickOpen = NaN
-  private _prevTickHigh = NaN
-  private _prevTickLow = NaN
-  private _prevTickClose = NaN
-
-  /** Returns true when the incoming tick carries new information. */
-  private _isDeltaTick(bar: CandleData): boolean {
-    if (bar.timestamp !== this._prevTickTimestamp) return true
-    // Use strict comparison — prices are already rounded via asPrice()
-    return (
-      bar.open !== this._prevTickOpen ||
-      bar.high !== this._prevTickHigh ||
-      bar.low !== this._prevTickLow ||
-      bar.close !== this._prevTickClose
-    )
-  }
-
-  /** Update the rolling reference point for delta comparison. */
-  private _updateDeltaRef(bar: CandleData): void {
-    this._prevTickTimestamp = bar.timestamp
-    this._prevTickOpen = bar.open
-    this._prevTickHigh = bar.high
-    this._prevTickLow = bar.low
-    this._prevTickClose = bar.close
-  }
-
-  /**
-   * OHLCV-aware coalescer: merges ticks arriving within the same rAF frame
-   * into one financially accurate bar (high=max, low=min, close=last, volume=sum).
-   * Feeds the merged result into the TickAnimator for smooth close interpolation.
-   */
-  private readonly _mergeTick = rafMergeTick((merged: CandleData): void => {
-    this._animator.feed(merged)
-  })
-
-  /**
-   * Smooth price interpolation: animates the last bar's close/high/low values
-   * over 120ms so rapid ticks produce fluid motion instead of jarring jumps.
-   * The interpolated frame is what actually reaches the chart callback.
-   */
-  private readonly _animator = new TickAnimator((frame: CandleData): void => {
-    this._currentCallback?.(frame)
-  })
-
   async searchSymbols(search?: string): Promise<SymbolInfo[]> {
     const url = new URL('https://api.polygon.io/v3/reference/tickers')
     url.searchParams.set('active', 'true')
-    url.searchParams.set('search', search ?? '')
+    if (search) url.searchParams.set('search', search)
 
     const response = await fetch(url.toString(), {
       headers: { Authorization: `Bearer ${this.#apiKey}` }
@@ -142,14 +199,19 @@ export default class DefaultDatafeed implements Datafeed {
       market: data.market,
       exchange: data.primary_exchange,
       priceCurrency: data.currency_name,
-      type: data.type
+      type: data.type,
+      // Crypto and forex trade around the clock and go by UTC.
+      ...(NEW_YORK_MARKETS.has(data.market) ? { timezone: 'America/New_York' } : {})
     }))
   }
 
   async getHistoryData(symbol: SymbolInfo, period: Period, from: number, to: number): Promise<CandleData[]> {
     const url = new URL(
-      `https://api.polygon.io/v2/aggs/ticker/${symbol.ticker}/range/${period.multiplier}/${period.timespan}/${from}/${to}`
+      `https://api.polygon.io/v2/aggs/ticker/${symbol.ticker}/range/${period.multiplier}/${period.timespan}/${Math.floor(from)}/${Math.floor(to)}`
     )
+    // Newest first, so a response that hits the limit loses its oldest bars.
+    url.searchParams.set('sort', 'desc')
+    url.searchParams.set('limit', `${MAX_BASE_AGGREGATES}`)
 
     const response = await fetch(url.toString(), {
       headers: { Authorization: `Bearer ${this.#apiKey}` }
@@ -157,107 +219,194 @@ export default class DefaultDatafeed implements Datafeed {
     if (!response.ok) throw new Error(`[DefaultDatafeed] getHistoryData failed: ${response.status}`)
     const result: PolygonAggsResponse = await response.json() as PolygonAggsResponse
 
-    return (result.results ?? []).map((data): CandleData => ({
+    const bars = (result.results ?? []).map((data): CandleData => ({
       timestamp: asTimestamp(data.t),
       open: asPrice(data.o),
       high: asPrice(data.h),
       low: asPrice(data.l),
       close: asPrice(data.c),
-      volume: asVolume(data.v),
-      turnover: asVolume(data.vw)
-    }))
+      volume: asVolume(data.v ?? 0),
+      turnover: asVolume((data.v ?? 0) * (data.vw ?? data.c))
+    })).reverse()
+    // At the limit, the oldest bar may be built from part of its aggregates only.
+    if ((result.queryCount ?? 0) >= MAX_BASE_AGGREGATES && bars.length > 1) bars.shift()
+
+    const newest = bars[bars.length - 1]
+    if (newest !== undefined) {
+      const key = seriesKey(symbol, period)
+      const known = this._newestBars.get(key)
+      if (known === undefined || newest.timestamp >= known.timestamp) this._newestBars.set(key, newest)
+      this._connections.forEach(({ subscriptions }) => {
+        const live = subscriptions.get(key)
+        if (live === undefined || !live.stale) return
+        if (live.bar !== null && live.bar.timestamp > newest.timestamp) return // an older window
+        live.stale = false
+        live.bar = live.bar?.timestamp === newest.timestamp ? mergeBar(newest, live.bar) : newest
+      })
+    }
+    return bars
   }
 
   /**
-   * Subscribes to real-time trade ticks for the given symbol.
-   * NOTE: Polygon's delayed WebSocket stream delivers raw trades (ev: 'T'),
-   * not pre-aggregated OHLCV bars. Bar aggregation is handled by the engine.
-   * The `_period` parameter is intentionally unused.
+   * Stream live bars for a symbol and period. Polygon pushes one aggregate per
+   * second of trading, which is folded into the period's current bar here.
    */
-  subscribe(symbol: SymbolInfo, _period: Period, callback: DatafeedSubscribeCallback): void {
-    const market = symbol.market
-    if (!market) return
-    this._currentSymbol = symbol
-    this._currentCallback = callback
-    if (this._prevSymbolMarket !== market) {
-      this._teardownWS()
-      this._setupWS(market)
-    } else {
-      this._ws?.send(JSON.stringify({ action: 'subscribe', params: `T.${symbol.ticker}` }))
+  subscribe(symbol: SymbolInfo, period: Period, callback: DatafeedSubscribeCallback, onReconnect?: () => void): void {
+    this.unsubscribe(symbol, period)
+
+    const key = seriesKey(symbol, period)
+    const { stream, instrument } = resolveStream(symbol.ticker)
+    let connection = this._connections.get(stream.url)
+    if (connection === undefined) {
+      connection = { ws: null, authenticated: false, dropped: false, reconnectDelay: RECONNECT_BASE_MS, subscriptions: new Map() }
+      this._connections.set(stream.url, connection)
     }
-    this._prevSymbolMarket = market
+    const shared = this._isStreamed(connection, instrument)
+    connection.subscriptions.set(key, {
+      stream,
+      instrument,
+      period,
+      bar: this._newestBars.get(key) ?? null,
+      stale: false,
+      onReconnect,
+      // Smooths the last bar's close, high and low so rapid updates don't jump.
+      animator: new TickAnimator(callback),
+    })
+    if (connection.ws === null) {
+      if (connection.reconnectTimer === undefined) this._connect(stream.url, connection)
+    } else if (connection.authenticated && !shared) {
+      // Before authentication this waits: every subscription is sent on auth_success.
+      this._send(connection, 'subscribe', `${stream.event}.${instrument}`)
+    }
   }
 
-  private _setupWS(market: string): void {
-    this._ws = new WebSocket(`wss://delayed.polygon.io/${market}`)
+  unsubscribe(symbol: SymbolInfo, period: Period): void {
+    const key = seriesKey(symbol, period)
+    const { stream, instrument } = resolveStream(symbol.ticker)
+    const connection = this._connections.get(stream.url)
+    const subscription = connection?.subscriptions.get(key)
+    if (connection === undefined || subscription === undefined) return
 
-    this._ws.onopen = (): void => {
-      this._reconnectDelay = 1_000
-      this._ws?.send(JSON.stringify({ action: 'auth', params: this.#apiKey }))
+    subscription.animator.cancel()
+    connection.subscriptions.delete(key)
+    if (connection.subscriptions.size === 0) {
+      this._close(stream.url, connection)
+    } else if (connection.authenticated && !this._isStreamed(connection, instrument)) {
+      this._send(connection, 'unsubscribe', `${stream.event}.${instrument}`)
+    }
+  }
+
+  private _isStreamed(connection: Connection, instrument: string): boolean {
+    return [...connection.subscriptions.values()].some(s => s.instrument === instrument)
+  }
+
+  private _send(connection: Connection, action: string, params: string): void {
+    connection.ws?.send(JSON.stringify({ action, params }))
+  }
+
+  private _connect(url: string, connection: Connection): void {
+    const ws = new WebSocket(url)
+    connection.ws = ws
+    connection.authenticated = false
+
+    ws.onopen = (): void => {
+      this._send(connection, 'auth', this.#apiKey)
     }
 
-    this._ws.onmessage = (event: MessageEvent<string>): void => {
-      const parsed = JSON.parse(event.data)
+    ws.onmessage = (event: MessageEvent<string>): void => {
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(event.data)
+      } catch {
+        return // not a Polygon message
+      }
       // Runtime type guard — reject non-array payloads from compromised endpoints
       if (!Array.isArray(parsed)) return
-      const messages = parsed as PolygonWSMessage[]
-      for (const msg of messages) {
-        if (isStatusMsg(msg)) {
-          if (msg.status === 'auth_success' && this._currentSymbol) {
-            this._ws?.send(JSON.stringify({ action: 'subscribe', params: `T.${this._currentSymbol.ticker}` }))
-          }
-        } else {
-          const tick: CandleData = {
-            timestamp: asTimestamp(msg.s),
-            open: asPrice(msg.o),
-            high: asPrice(msg.h),
-            low: asPrice(msg.l),
-            close: asPrice(msg.c),
-            volume: asVolume(msg.v),
-            turnover: asVolume(msg.vw)
-          }
-          // P4-D: Skip identical ticks — the WS sometimes re-delivers the same
-          // bar during low-liquidity periods (e.g., pre-market duplicates).
-          if (!this._isDeltaTick(tick)) continue
-          this._updateDeltaRef(tick)
-          this._mergeTick(tick)
-        }
+      for (const msg of parsed as PolygonMessage[]) {
+        if (isStatusMessage(msg)) this._onStatus(url, connection, msg)
+        else this._onSecond(connection, msg)
       }
     }
 
-    this._ws.onclose = (): void => {
-      this._scheduleReconnect()
-    }
-
-    this._ws.onerror = (): void => {
-      this._ws?.close()
+    // Runs after an error as well
+    ws.onclose = (): void => {
+      connection.ws = null
+      connection.authenticated = false
+      connection.dropped = true
+      const delay = connection.reconnectDelay
+      connection.reconnectDelay = Math.min(delay * 2, RECONNECT_MAX_MS)
+      connection.reconnectTimer = setTimeout(() => {
+        connection.reconnectTimer = undefined
+        this._connect(url, connection)
+      }, delay)
     }
   }
 
-  private _scheduleReconnect(): void {
-    if (!this._currentSymbol || !this._prevSymbolMarket) return
-    const delay = this._reconnectDelay
-    this._reconnectDelay = Math.min(this._reconnectDelay * 2, 30_000)
-    this._reconnectTimer = setTimeout(() => {
-      this._setupWS(this._prevSymbolMarket!)
-    }, delay)
-  }
-
-  private _teardownWS(): void {
-    if (this._reconnectTimer !== undefined) {
-      clearTimeout(this._reconnectTimer)
-      this._reconnectTimer = undefined
+  /** Drop a connection for good: no reconnect follows. */
+  private _close(url: string, connection: Connection): void {
+    clearTimeout(connection.reconnectTimer)
+    const ws = connection.ws
+    connection.ws = null
+    if (ws !== null) {
+      // close() reports back asynchronously, by which time a new connection may exist.
+      ws.onopen = null
+      ws.onmessage = null
+      ws.onclose = null
+      ws.close()
     }
-    this._animator.cancel()
-    this._ws?.close()
-    this._ws = undefined
+    if (this._connections.get(url) === connection) this._connections.delete(url)
   }
 
-  /**
-   * Tears down the active WebSocket subscription for the given symbol.
-   * The `_period` parameter is intentionally unused (matches interface contract).
-   */
-  unsubscribe(symbol: SymbolInfo, _period: Period): void {
-    this._ws?.send(JSON.stringify({ action: 'unsubscribe', params: `T.${symbol.ticker}` }))
+  private _onStatus(url: string, connection: Connection, msg: PolygonStatusMessage): void {
+    switch (msg.status) {
+      case 'auth_success': {
+        connection.authenticated = true
+        connection.reconnectDelay = RECONNECT_BASE_MS
+        const channels = new Set([...connection.subscriptions.values()].map(s => `${s.stream.event}.${s.instrument}`))
+        if (channels.size > 0) this._send(connection, 'subscribe', [...channels].join(','))
+        if (connection.dropped) {
+          connection.dropped = false
+          connection.subscriptions.forEach(subscription => {
+            subscription.stale = true
+            subscription.onReconnect?.()
+          })
+        }
+        break
+      }
+      case 'auth_failed':
+        // Retrying can't help: the key is wrong, or the plan has no access to this stream.
+        console.error(`[DefaultDatafeed] no live data from ${url}: ${msg.message ?? 'authentication failed'}`)
+        this._close(url, connection)
+        break
+      case 'error':
+      case 'max_connections':
+        console.error(`[DefaultDatafeed] ${url}: ${msg.message ?? msg.status}`)
+        break
+    }
+  }
+
+  private _onSecond(connection: Connection, msg: PolygonSecondAgg): void {
+    // Forex pairs arrive as EUR/USD on some messages and EUR-USD on others.
+    const instrument = msg.sym ?? msg.pair?.replace('/', '-')
+    if (instrument === undefined || !Number.isFinite(msg.s) || !Number.isFinite(msg.c)) return
+    connection.subscriptions.forEach(subscription => {
+      if (subscription.instrument !== instrument || subscription.stream.event !== msg.ev) return
+      const bar = subscription.bar
+      const start = barStart(subscription.period, bar?.timestamp ?? defaultAnchor(subscription.period), msg.s)
+      if (bar !== null && start < bar.timestamp) return // late: that bar is closed
+      const volume = msg.v ?? 0
+      const turnover = volume * (msg.vw ?? msg.c)
+      const sameBar = bar !== null && bar.timestamp === start
+      subscription.bar = {
+        timestamp: asTimestamp(start),
+        open: asPrice(sameBar ? bar.open : msg.o),
+        high: asPrice(sameBar ? Math.max(bar.high, msg.h) : msg.h),
+        low: asPrice(sameBar ? Math.min(bar.low, msg.l) : msg.l),
+        close: asPrice(msg.c),
+        volume: asVolume(volume + (sameBar ? bar.volume ?? 0 : 0)),
+        turnover: asVolume(turnover + (sameBar ? bar.turnover ?? 0 : 0)),
+      }
+      subscription.animator.feed(subscription.bar)
+    })
   }
 }

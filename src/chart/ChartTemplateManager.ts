@@ -1,5 +1,7 @@
 import type { AstroneumHandle, SerializedChartState } from '@/types'
 
+import { deepClone } from '@/utils'
+
 const STORAGE_KEY = 'astroneum-chart-templates'
 
 export interface ChartTemplate {
@@ -40,15 +42,16 @@ export class ChartTemplateManager {
   save(name: string, state: SerializedChartState): ChartTemplate {
     // Remove symbol/period from template — these are chart-specific
     const cleanState: SerializedChartState = {
-      ...state,
+      ...deepClone(state),
       symbol: { ticker: '' },
       period: { multiplier: 1, timespan: 'minute', text: '1m' },
     }
 
-    const existing = this._templates.findIndex(t => t.name === name)
+    const trimmedName = name.trim()
+    const existing = this._templates.findIndex(t => t.name === trimmedName)
     const template: ChartTemplate = {
       id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      name: name.trim(),
+      name: trimmedName,
       state: cleanState,
       createdAt: new Date().toISOString(),
     }
@@ -65,16 +68,16 @@ export class ChartTemplateManager {
 
   /** Load a template onto a chart. Returns false if template not found. */
   load(name: string, chart: AstroneumHandle): boolean {
-    const template = this._templates.find(t => t.name === name)
+    const template = this.get(name)
     if (!template) return false
-    chart.loadState(template.state)
+    chart.loadState({ ...template.state, symbol: chart.getSymbol(), period: chart.getPeriod() })
     return true
   }
 
   /** Delete a template by name. Returns false if not found. */
   delete(name: string): boolean {
     const prev = this._templates.length
-    this._templates = this._templates.filter(t => t.name !== name)
+    this._templates = this._templates.filter(t => t.name !== name.trim())
     if (this._templates.length < prev) {
       this._persist()
       return true
@@ -89,7 +92,7 @@ export class ChartTemplateManager {
 
   /** Get a template by name. */
   get(name: string): ChartTemplate | undefined {
-    return this._templates.find(t => t.name === name)
+    return this._templates.find(t => t.name === name.trim())
   }
 
   /** Get all templates. */

@@ -1,15 +1,18 @@
 import type { LineAttrs } from '../extension/figure/line'
 
 import View from './View'
-import { getLineRenderer } from '../common/IndicatorLineWebGLRenderer'
-import { getOrCreateColor } from '../common/candleShaders'
-import { InstanceStaging, packSegment, SEGMENT_BYTES, type Rgba } from '../common/instancePacking'
 
 export default class GridView extends View {
-  // Grid lines go to the pane's GPU line renderer once IndicatorView has created
-  // one; until then (and without WebGL2) they are drawn with Canvas2D.
-  private readonly _staging = new InstanceStaging(SEGMENT_BYTES, 64)
-  private readonly _colorCache = new Map<string, Rgba>()
+  /** Everything that drawImp() depends on, apart from the size of the canvas. */
+  getContent (): string {
+    const pane = this.getWidget().getPane()
+    const chart = pane.getChart()
+    return JSON.stringify([
+      chart.getStyles().grid,
+      pane.getAxisComponent().getTicks().map(tick => tick.coord),
+      chart.getXAxisPane().getAxisComponent().getTicks().map(tick => tick.coord)
+    ])
+  }
 
   override drawImp (ctx: CanvasRenderingContext2D): void {
     const widget = this.getWidget()
@@ -23,32 +26,6 @@ export default class GridView extends View {
 
     const horizontalStyles = styles.horizontal
     const verticalStyles = styles.vertical
-
-    // IndicatorView draws the grid buffer before the indicator lines, so grid
-    // lines appear behind them on the GPU layer.
-    const lineRenderer = getLineRenderer(widget)
-    if (lineRenderer !== null) {
-      const staging = this._staging
-      staging.reset()
-      if (horizontalStyles.show) {
-        const yAxis = pane.getAxisComponent()
-        const halfWidth = ((horizontalStyles.size as number | undefined) ?? 1) / 2
-        const color = getOrCreateColor(horizontalStyles.color as string, this._colorCache)
-        for (const tick of yAxis.getTicks()) {
-          packSegment(staging, 0, tick.coord, bounding.width, tick.coord, halfWidth, color)
-        }
-      }
-      if (verticalStyles.show) {
-        const xAxis = chart.getXAxisPane().getAxisComponent()
-        const halfWidth = ((verticalStyles.size as number | undefined) ?? 1) / 2
-        const color = getOrCreateColor(verticalStyles.color as string, this._colorCache)
-        for (const tick of xAxis.getTicks()) {
-          packSegment(staging, tick.coord, 0, tick.coord, bounding.height, halfWidth, color)
-        }
-      }
-      lineRenderer.uploadGrid(staging)
-      return
-    }
 
     if (horizontalStyles.show) {
       const yAxis = pane.getAxisComponent()

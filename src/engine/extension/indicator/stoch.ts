@@ -1,5 +1,6 @@
 import type { CandleData } from '../../common/Data'
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 import { getMaxMin } from '../../common/utils/number'
 
@@ -26,26 +27,24 @@ const stoch: IndicatorTemplate<Kdj, number> = {
     { key: 'd', title: 'D: ', type: 'line' },
     { key: 'j', title: 'J: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
-    const result: Kdj[] = []
-    dataList.forEach((candleData, i) => {
-      const kdj: Kdj = {}
-      const close = candleData.close
-      if (i >= params[0] - 1) {
-        const lhn = getMaxMin<CandleData>(dataList.slice(i - (params[0] - 1), i + 1), 'high', 'low')
-        const hn = lhn[0]
-        const ln = lhn[1]
+  calc: stepByStep(({ dataList, rows, params }) => {
+    const [n, kPeriod, dPeriod] = params
+    return {
+      state: {},
+      step: ({ close }, i, row) => {
+        if (i < n - 1) return
+        const [hn, ln] = getMaxMin<CandleData>(dataList.slice(i - (n - 1), i + 1), 'high', 'low')
         const hnSubLn = hn - ln
         const rsv = (close - ln) / (hnSubLn === 0 ? 1 : hnSubLn) * 100
-        kdj.k = ((params[1] - 1) * (result[i - 1]?.k ?? 50) + rsv) / params[1]
-        kdj.d = ((params[2] - 1) * (result[i - 1]?.d ?? 50) + kdj.k) / params[2]
-        kdj.j = 3.0 * kdj.k - 2.0 * kdj.d
+        const previous = rows[i - 1] as Kdj | undefined
+        const k = ((kPeriod - 1) * (previous?.k ?? 50) + rsv) / kPeriod
+        const d = ((dPeriod - 1) * (previous?.d ?? 50) + k) / dPeriod
+        row.k = k
+        row.d = d
+        row.j = 3.0 * k - 2.0 * d
       }
-      result.push(kdj)
-    })
-    return result
-  }
+    }
+  })
 }
 
 export default stoch

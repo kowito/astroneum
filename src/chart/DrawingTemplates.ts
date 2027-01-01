@@ -5,6 +5,8 @@
  * plus save/load of custom templates to localStorage.
  */
 
+import { deepClone } from '@/utils'
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -132,6 +134,17 @@ const BUILT_IN_PRESETS: OverlayStylePreset[] = [
   }
 ]
 
+/** The parts of `source` that `template` also sets, two levels deep like overlay styles are. */
+function pickSame(source: unknown, template: DrawingStyleTemplate): Record<string, Record<string, unknown>> {
+  const picked: Record<string, Record<string, unknown>> = {}
+  for (const [part, values] of Object.entries(template)) {
+    const from = (source as Record<string, Record<string, unknown>> | null | undefined)?.[part]
+    if (from === undefined || from === null) continue
+    picked[part] = Object.fromEntries(Object.entries(from).filter(([key]) => key in (values as object)))
+  }
+  return picked
+}
+
 // ---------------------------------------------------------------------------
 // DrawingTemplates manager
 // ---------------------------------------------------------------------------
@@ -201,17 +214,17 @@ export class DrawingTemplates {
 
   /** Return all presets (built-in first, then custom). */
   getAll(): OverlayStylePreset[] {
-    return [...BUILT_IN_PRESETS, ...this._custom]
+    return deepClone([...BUILT_IN_PRESETS, ...this._custom])
   }
 
   /** Return built-in presets only. */
   getBuiltIn(): OverlayStylePreset[] {
-    return [...BUILT_IN_PRESETS]
+    return deepClone(BUILT_IN_PRESETS)
   }
 
   /** Return user-saved custom presets. */
   getCustom(): OverlayStylePreset[] {
-    return [...this._custom]
+    return deepClone(this._custom)
   }
 
   /** Find a preset by id (searches built-ins then custom). */
@@ -229,9 +242,9 @@ export class DrawingTemplates {
     }
     const idx = this._custom.findIndex(p => p.id === preset.id)
     if (idx >= 0) {
-      this._custom[idx] = preset
+      this._custom[idx] = deepClone(preset)
     } else {
-      this._custom.push(preset)
+      this._custom.push(deepClone(preset))
     }
     this._saveCustom()
   }
@@ -265,22 +278,30 @@ export class DrawingTemplates {
    *
    * @returns A revert function that restores the original styles.
    */
-  preview(presetId: string, overlayId: string, chart: { overrideOverlay: (o: { id?: string; styles?: unknown }) => void; getOverlays: () => Array<{ id: string; styles: unknown }> }): (() => void) | null {
+  preview(presetId: string, overlayId: string, chart: {
+    overrideOverlay: (o: { id?: string; styles?: unknown }) => void
+    getOverlays: () => Array<{ id: string; styles: unknown }>
+    getStyles?: () => { overlay?: unknown }
+  }): (() => void) | null {
     const preset = this.getPreset(presetId)
     if (!preset) return null
 
-    // Capture original styles for revert
-    const overlays = chart.getOverlays()
-    const overlay = overlays.find(o => o.id === overlayId)
-    const originalStyles = overlay?.styles
+    const overlay = chart.getOverlays().find(o => o.id === overlayId)
+    // Overriding merges into the styles of the overlay, so the original values are
+    // copied. What the overlay did not set itself goes back to the chart's default.
+    const defaults = pickSame(chart.getStyles?.().overlay, preset.styles)
+    const original = pickSame(overlay?.styles, preset.styles)
 
     // Apply preview
     chart.overrideOverlay({ id: overlayId, styles: preset.styles })
 
     return () => {
-      if (originalStyles !== undefined) {
-        chart.overrideOverlay({ id: overlayId, styles: originalStyles })
+      if (overlay === undefined) return
+      const styles: Record<string, unknown> = {}
+      for (const part of new Set([...Object.keys(defaults), ...Object.keys(original)])) {
+        styles[part] = { ...defaults[part], ...original[part] }
       }
+      chart.overrideOverlay({ id: overlayId, styles })
     }
   }
 

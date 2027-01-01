@@ -78,17 +78,21 @@ export default class BarReplay {
   private _cursor = 0
   private _state: BarReplayState = 'idle'
   private _timer: ReturnType<typeof setInterval> | null = null
+  /** Number of the last `load()`, so that an older one that finishes later is dropped. */
+  private _loadCount = 0
 
   constructor(options: BarReplayOptions) {
     this._opts = {
-      startTime: 0,
-      endTime: Date.now(),
-      intervalMs: 500,
-      initialBars: 300,
-      onBar: () => { },
-      onStateChange: () => { },
-      onFinish: () => { },
-      ...options
+      datafeed: options.datafeed,
+      symbol: options.symbol,
+      period: options.period,
+      startTime: options.startTime ?? 0,
+      endTime: options.endTime ?? Date.now(),
+      intervalMs: options.intervalMs ?? 500,
+      initialBars: options.initialBars ?? 300,
+      onBar: options.onBar ?? (() => { }),
+      onStateChange: options.onStateChange ?? (() => { }),
+      onFinish: options.onFinish ?? (() => { })
     }
   }
 
@@ -109,6 +113,7 @@ export default class BarReplay {
   }
 
   private _advance(): void {
+    if (this._state === 'finished') return
     if (this._cursor >= this._bars.length - 1) {
       this._stop()
       this._setState('finished')
@@ -116,6 +121,13 @@ export default class BarReplay {
       return
     }
     this._cursor++
+    this._emitCurrent()
+  }
+
+  /** Shows an earlier bar, from where a finished replay can go on. */
+  private _moveTo(index: number): void {
+    this._cursor = index
+    if (this._state === 'finished' && index < this._bars.length - 1) this._setState('paused')
     this._emitCurrent()
   }
 
@@ -135,19 +147,20 @@ export default class BarReplay {
    * Must be called before play/step.
    */
   async load(): Promise<void> {
+    const load = ++this._loadCount
+    this._stop()
     this._setState('idle')
     this._bars = []
     this._cursor = 0
 
     const { datafeed, symbol, period, startTime, endTime, initialBars } = this._opts
 
-    // Calculate a reasonable from/to window
-    const to = endTime
-    const bars = await datafeed.getHistoryData(symbol, period, startTime || 0, to)
+    const bars = await datafeed.getHistoryData(symbol, period, startTime, endTime)
+    if (load !== this._loadCount) return
 
     // Filter to requested range
     this._bars = bars
-      .filter(b => b.timestamp >= (startTime || 0) && b.timestamp <= to)
+      .filter(b => b.timestamp >= startTime && b.timestamp <= endTime)
       .sort((a, b) => a.timestamp - b.timestamp)
 
     // Pre-load initial bars by positioning cursor at `initialBars` from start
@@ -239,10 +252,7 @@ export default class BarReplay {
    */
   stepBack(): void {
     if (this._state === 'playing') this.pause()
-    if (this._cursor > 0) {
-      this._cursor--
-      this._emitCurrent()
-    }
+    if (this._cursor > 0) this._moveTo(this._cursor - 1)
   }
 
   /**
@@ -250,9 +260,7 @@ export default class BarReplay {
    */
   seekTo(index: number): void {
     if (this._state === 'playing') this.pause()
-    const clamped = Math.max(0, Math.min(index, this._bars.length - 1))
-    this._cursor = clamped
-    this._emitCurrent()
+    this._moveTo(Math.max(0, Math.min(index, this._bars.length - 1)))
   }
 
   /**
@@ -299,8 +307,10 @@ export default class BarReplay {
    * Stop and clean up. Call when done with this instance.
    */
   destroy(): void {
+    this._loadCount++
     this._stop()
     this._bars = []
+    this._cursor = 0
     this._setState('idle')
   }
 }

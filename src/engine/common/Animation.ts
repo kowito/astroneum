@@ -1,7 +1,5 @@
-// @ts-nocheck
-
 import type Nullable from './Nullable'
-import { requestAnimationFrame } from './utils/compatible'
+import { requestMotion } from './frame'
 import { merge } from './utils/typeChecks'
 
 type AnimationDoFrameCallback = (frameTime: number) => void
@@ -14,7 +12,7 @@ interface AnimationOptions {
 export default class Animation {
   private readonly _options = { duration: 500, iterationCount: 1 }
 
-  private _doFrameCallback: Nullable<AnimationDoFrameCallback>
+  private _doFrameCallback: Nullable<AnimationDoFrameCallback> = null
 
   private _currentIterationCount = 0
   private _running = false
@@ -32,7 +30,7 @@ export default class Animation {
         const diffTime = performance.now() - this._time
         if (diffTime < this._options.duration) {
           this._doFrameCallback?.(diffTime)
-          requestAnimationFrame(step)
+          requestMotion(step)
         } else {
           this.stop()
           this._currentIterationCount++
@@ -42,7 +40,7 @@ export default class Animation {
         }
       }
     }
-    requestAnimationFrame(step)
+    requestMotion(step)
   }
 
   doFrame (callback: AnimationDoFrameCallback): this {

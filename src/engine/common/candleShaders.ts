@@ -6,7 +6,8 @@
 //   • CandleWorkerRenderer — OffscreenCanvas + Web Worker path
 //
 // Keeping both renderers byte-identical ensures a seamless capability switch
-// without visual differences.
+// without visual differences. CandleWebGPURenderer has the same shader in WGSL:
+// change both together. The geometry follows the Canvas2D path in CandleBarView.
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
@@ -28,10 +29,11 @@ export const VERTS_PER_BAR = 18    // (wick 0–5) + (body-outer 6–11) + (body
 // ---------------------------------------------------------------------------
 // Vertex shader
 //
-// 18 vertices per instance:
-//   0 – 5  → wick quad    (1 px wide, full high–low range)
-//   6 – 11 → body-outer   (full bar width, fill with border colour)
-//  12 – 17 → body-inner   (inset 1 px on each side, fill with body colour)
+// 18 vertices per instance, three quads that are drawn on top of each other:
+//   0 – 5  → wick    (1 CSS px wide, full high–low range)
+//   6 – 11 → border  (the whole body; the fragment shader cuts out the inside)
+//  12 – 17 → body    (inset by the 1 CSS px border)
+// In OHLC mode they are the bar, the open stub and the close stub.
 // ---------------------------------------------------------------------------
 export const VERT_SRC = /* glsl */`#version 300 es
 precision highp float;
@@ -50,7 +52,7 @@ uniform float u_priceFrom;    // realFrom of the visible Y range
 uniform float u_priceRange;   // realRange of the visible Y range
 uniform vec2  u_resolution;   // canvas physical pixel dimensions
 uniform float u_pixelRatio;   // CSS px → physical px
-uniform float u_barHalfWidth; // half bar gapBar width, in CSS pixels
+uniform float u_barHalfWidth; // halfGapBar: body width left and right of the wick, in CSS pixels
 // Render mode: 0 = candle (solid/stroke), 1 = ohlc
 uniform int   u_renderMode;
 // Half of ohlcSize in CSS pixels — only used when u_renderMode == 1
@@ -59,7 +61,9 @@ uniform float u_ohlcHalfSize;
 // pure-pan frames skip bufferSubData and update only this uniform (O(1)).
 uniform float u_panOffset;
 
-out vec4 v_color;
+flat out vec4 v_color;
+// Left, top, right and bottom of the area that this quad leaves free.
+flat out vec4 v_hole;
 
 // Unit-quad positions shared by all three sub-quads
 vec2 unitQuad(int id) {
@@ -78,78 +82,63 @@ float priceToPhysY(float price) {
 }
 
 void main() {
-  bool isWick      = gl_VertexID < 6;
-  bool isBodyOuter = gl_VertexID >= 6  && gl_VertexID < 12;
-  // isBodyInner   = gl_VertexID >= 12
-
-  int localId = gl_VertexID < 6  ? gl_VertexID :
-                gl_VertexID < 12 ? gl_VertexID - 6 :
-                                   gl_VertexID - 12;
-  vec2 unit = unitQuad(localId);
+  int quad  = gl_VertexID / 6;
+  vec2 unit = unitQuad(gl_VertexID % 6);
 
   float highY  = priceToPhysY(a_high);
   float lowY   = priceToPhysY(a_low);
   float openY  = priceToPhysY(a_open);
   float closeY = priceToPhysY(a_close);
+  float top    = min(highY, lowY);    // a reversed axis has the low on top
+  float bottom = max(highY, lowY);
 
-  float pr   = u_pixelRatio;
-  float cx   = (a_centerX + u_panOffset) * pr;  // pan-offset + CSS px → physical px
-  float bhw  = u_barHalfWidth * pr;
+  float pr = u_pixelRatio;
+  float x  = (a_centerX + u_panOffset) * pr;  // left edge of the wick
+  float hw = u_barHalfWidth * pr;
 
-  float screenX, screenY;
+  vec4 rect;                 // left, top, right, bottom
+  vec4 hole  = vec4(0.0);
+  vec4 color = a_bodyColor;
 
   if (u_renderMode == 1) {
     // ── OHLC mode ──────────────────────────────────────────────────────────
-    // wick:       center-aligned vertical bar, width = ohlcSize
-    // body-outer: open  stub (left  side: cx-bhw → cx-ohw)
-    // body-inner: close stub (right side: cx+ohw → cx+bhw)
-    float ohw   = u_ohlcHalfSize * pr;  // half ohlcSize in physical px
-    float tickH = ohw * 2.0;            // tick height = ohlcSize
-
-    if (isWick) {
-      screenX = cx - ohw + unit.x * ohw * 2.0;
-      screenY = highY + (lowY - highY) * unit.y;
-      v_color = a_bodyColor;
-    } else if (isBodyOuter) {
-      float left  = cx - bhw;
-      float right = cx - ohw;
-      screenX = left  + unit.x * max(right - left, 0.0);
-      screenY = openY + unit.y * tickH;
-      v_color = a_bodyColor;
+    float size = u_ohlcHalfSize * 2.0 * pr;
+    float half_ = floor(u_ohlcHalfSize) * pr;
+    if (quad == 0) {
+      rect = vec4(x - half_, top, x - half_ + size, bottom);
+    } else if (quad == 1) {
+      float y = min(openY, bottom - size);
+      rect = vec4(x - hw, y, max(x - half_, x - hw), y + size);
     } else {
-      float left  = cx + ohw;
-      float right = cx + bhw;
-      screenX = left   + unit.x * max(right - left, 0.0);
-      screenY = closeY + unit.y * tickH;
-      v_color = a_bodyColor;
+      float y = min(closeY, bottom - size);
+      rect = vec4(x + half_, y, max(x + hw, x + half_), y + size);
     }
   } else {
     // ── Candle mode (solid / stroke) ───────────────────────────────────────
-    float bodyTop    = min(openY, closeY);
-    float bodyBottom = max(openY, closeY);
-    bodyBottom       = max(bodyBottom, bodyTop + 1.0); // min 1px body
+    vec4 body = vec4(x - hw, min(openY, closeY), x + hw + pr, max(openY, closeY));
+    body.w = max(body.w, body.y + pr);
+    vec4 inner = vec4(body.xy + pr, body.zw - pr);
+    bool hasInner = inner.z > inner.x && inner.w > inner.y;
+    bool hollow   = a_bodyColor.a == 0.0;
 
-    if (isWick) {
-      screenX = cx - 0.5 + unit.x;
-      screenY = highY + (lowY - highY) * unit.y;
-      v_color = a_wickColor;
-    } else if (isBodyOuter) {
-      screenX = cx - bhw + unit.x * bhw * 2.0;
-      screenY = bodyTop + (bodyBottom - bodyTop) * unit.y;
-      v_color = a_borderColor;
+    if (quad == 0) {
+      rect  = vec4(x, top, x + pr, bottom);
+      color = a_wickColor;
+      if (hollow) hole = body;
+    } else if (quad == 1) {
+      rect = body;
+      // A body too small for a border is filled with one colour.
+      if (hasInner || hollow) color = a_borderColor;
+      if (hasInner) hole = inner;
     } else {
-      // body inner — 1 physical pixel inset on each side.
-      // For stroke types, bodyColor alpha = 0 → body-inner is transparent,
-      // leaving only the body-outer border visible (hollow candle).
-      float inset = 1.0;
-      float innerHW = max(bhw - inset, 0.5);
-      screenX = cx - innerHW + unit.x * innerHW * 2.0;
-      float innerTop    = bodyTop + inset;
-      float innerBottom = max(bodyBottom - inset, innerTop);
-      screenY = innerTop + (innerBottom - innerTop) * unit.y;
-      v_color = a_bodyColor;
+      rect = hasInner ? inner : vec4(0.0);
     }
   }
+
+  v_color = color;
+  v_hole  = hole;
+  float screenX = mix(rect.x, rect.z, unit.x);
+  float screenY = mix(rect.y, rect.w, unit.y);
 
   // Physical pixel → NDC (executes for both OHLC and Candle modes)
   gl_Position = vec4(
@@ -161,49 +150,87 @@ void main() {
 `
 
 export const FRAG_SRC = /* glsl */`#version 300 es
-precision mediump float;
-in  vec4 v_color;
+precision highp float;
+uniform vec2 u_resolution;
+flat in vec4 v_color;
+flat in vec4 v_hole;
 out vec4 fragColor;
-void main() { fragColor = v_color; }
+void main() {
+  // gl_FragCoord counts from the bottom, the vertex shader from the top.
+  vec2 pos = vec2(gl_FragCoord.x, u_resolution.y - gl_FragCoord.y);
+  if (all(greaterThanEqual(pos, v_hole.xy)) && all(lessThan(pos, v_hole.zw))) discard;
+  fragColor = v_color;
+}
 `
+
+/**
+ * Blending for a canvas with premultiplied alpha and shaders that output plain
+ * alpha. With the same factors for both, the alpha channel would be squared and
+ * translucent colours come out too pale on the page.
+ */
+export function setupBlending(gl: WebGL2RenderingContext): void {
+  gl.enable(gl.BLEND)
+  gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+}
 
 // ---------------------------------------------------------------------------
 // Colour helpers — shared between main-thread and worker data-preparation paths
 // ---------------------------------------------------------------------------
 
-export function hexToRgba(hex: string): [number, number, number, number] {
-  const hexValue = hex.replace('#', '')
-  if (hexValue.length === 6 || hexValue.length === 8) {
-    const r = parseInt(hexValue.slice(0, 2), 16) / 255
-    const g = parseInt(hexValue.slice(2, 4), 16) / 255
-    const b = parseInt(hexValue.slice(4, 6), 16) / 255
-    const a = hexValue.length === 8 ? parseInt(hexValue.slice(6, 8), 16) / 255 : 1
-    return [r, g, b, a]
+type Rgba = [number, number, number, number]
+
+function hexToRgba(hex: string): Rgba | null {
+  const match = /^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.exec(hex)
+  if (match === null) return null
+  let digits = match[1]
+  if (digits.length < 6) {
+    digits = Array.from(digits, digit => digit + digit).join('')
   }
-  // RGB shorthand (#abc)
-  if (hexValue.length === 3) {
-    const r = parseInt(hexValue[0] + hexValue[0], 16) / 255
-    const g = parseInt(hexValue[1] + hexValue[1], 16) / 255
-    const b = parseInt(hexValue[2] + hexValue[2], 16) / 255
-    return [r, g, b, 1]
+  const channel = (index: number): number => parseInt(digits.slice(index * 2, index * 2 + 2), 16) / 255
+  return [channel(0), channel(1), channel(2), digits.length === 8 ? channel(3) : 1]
+}
+
+const RGB_REGEXP = /^rgba?\(\s*([\d.]+%?)[\s,]+([\d.]+%?)[\s,]+([\d.]+%?)(?:[\s,/]+([\d.]+%?))?\s*\)$/i
+
+function rgbToRgba(color: string): Rgba | null {
+  const match = RGB_REGEXP.exec(color)
+  if (match === null) return null
+  const number = (text: string | undefined, max: number): number => {
+    if (text === undefined) return 1
+    const value = text.endsWith('%') ? parseFloat(text) / 100 : parseFloat(text) / max
+    return Math.min(Math.max(value, 0), 1)
   }
-  return [0, 0, 0, 1]
+  return [number(match[1], 255), number(match[2], 255), number(match[3], 255), number(match[4], 1)]
+}
+
+let _probeCtx: CanvasRenderingContext2D | null | undefined
+
+/** Lets the browser resolve names, hsl(), oklch() and so on by painting a pixel. */
+function paintToRgba(color: string): Rgba | null {
+  if (_probeCtx === undefined) {
+    _probeCtx = null
+    if (typeof document !== 'undefined') {
+      const canvas = document.createElement('canvas')
+      canvas.width = 1
+      canvas.height = 1
+      _probeCtx = canvas.getContext('2d', { willReadFrequently: true })
+    }
+  }
+  if (_probeCtx === null) return null
+  _probeCtx.clearRect(0, 0, 1, 1)
+  // An unknown colour is ignored by the context, so nothing is painted for it.
+  _probeCtx.fillStyle = 'rgba(0,0,0,0)'
+  _probeCtx.fillStyle = color
+  _probeCtx.fillRect(0, 0, 1, 1)
+  const [r, g, b, a] = _probeCtx.getImageData(0, 0, 1, 1).data
+  return [r / 255, g / 255, b / 255, a / 255]
 }
 
 /** Parse any CSS colour string to [r,g,b,a] in [0..1] */
-export function parseColor(color: string): [number, number, number, number] {
-  if (color.startsWith('#')) return hexToRgba(color)
-  // rgba(...) / rgb(...)
-  const m = color.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/)
-  if (m !== null) {
-    return [
-      parseFloat(m[1]) / 255,
-      parseFloat(m[2]) / 255,
-      parseFloat(m[3]) / 255,
-      m[4] !== undefined ? parseFloat(m[4]) : 1
-    ]
-  }
-  return [0, 0, 0, 1]
+export function parseColor(color: string): Rgba {
+  const text = color.trim()
+  if (text === '' || text.toLowerCase() === 'transparent') return [0, 0, 0, 0]
+  return hexToRgba(text) ?? rgbToRgba(text) ?? paintToRgba(text) ?? [0, 0, 0, 1]
 }
 
 /** Cached colour parse — avoids repeated regex when the same colour is used across bars. */

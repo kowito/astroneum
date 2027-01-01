@@ -13,6 +13,21 @@ import type { CandleData } from '@/engine/common/Data'
 // Heikin-Ashi candle transformation
 // ---------------------------------------------------------------------------
 
+/** One Heikin-Ashi candle. `previous` is the Heikin-Ashi candle before it, or null for the first. */
+export function heikinAshiBar(bar: CandleData, previous: CandleData | null): CandleData {
+  const close = (bar.open + bar.high + bar.low + bar.close) / 4
+  const open = previous === null ? (bar.open + bar.close) / 2 : (previous.open + previous.close) / 2
+  return {
+    timestamp: bar.timestamp,
+    open,
+    high: Math.max(bar.high, open, close),
+    low: Math.min(bar.low, open, close),
+    close,
+    volume: bar.volume,
+    turnover: bar.turnover,
+  }
+}
+
 /**
  * Transform standard OHLCV bars into Heikin-Ashi candles.
  *
@@ -26,40 +41,10 @@ import type { CandleData } from '@/engine/common/Data'
  * @returns     New array of Heikin-Ashi candles (same timestamps, volume, turnover)
  */
 export function heikinAshi(data: CandleData[]): CandleData[] {
-  if (data.length === 0) return []
-
-  const result: CandleData[] = new Array(data.length)
-
-  // First bar: ha_open = (open + close) / 2, ha_close = (open + high + low + close) / 4
-  const first = data[0]
-  const firstClose = (first.open + first.high + first.low + first.close) / 4
-  const firstOpen = (first.open + first.close) / 2
-  result[0] = {
-    timestamp: first.timestamp,
-    open: firstOpen,
-    high: Math.max(first.high, firstOpen, firstClose),
-    low: Math.min(first.low, firstOpen, firstClose),
-    close: firstClose,
-    volume: first.volume,
-    turnover: first.turnover,
+  const result: CandleData[] = []
+  for (const bar of data) {
+    result.push(heikinAshiBar(bar, result[result.length - 1] ?? null))
   }
-
-  for (let i = 1; i < data.length; i++) {
-    const d = data[i]
-    const prev = result[i - 1]
-    const haClose = (d.open + d.high + d.low + d.close) / 4
-    const haOpen = (prev.open + prev.close) / 2
-    result[i] = {
-      timestamp: d.timestamp,
-      open: haOpen,
-      high: Math.max(d.high, haOpen, haClose),
-      low: Math.min(d.low, haOpen, haClose),
-      close: haClose,
-      volume: d.volume,
-      turnover: d.turnover,
-    }
-  }
-
   return result
 }
 

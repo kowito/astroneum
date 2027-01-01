@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Hv {
   hv?: number
@@ -22,34 +23,31 @@ const historicalVolatility: IndicatorTemplate<Hv, number> = {
   figures: [
     { key: 'hv', title: 'HV: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
+  calc: stepByStep(({ dataList, params }) => {
     const n = params[0]
-    const result: Hv[] = []
     const logReturns: number[] = []
-    dataList.forEach((candleData, i) => {
-      const hvResult: Hv = {}
-      const prev = dataList[i - 1]
-      if (prev && prev.close !== 0) {
-        logReturns.push(Math.log(candleData.close / prev.close))
-      } else {
-        logReturns.push(0)
-      }
-
-      if (i >= n) {
-        const returns = logReturns.slice(i - n + 1, i + 1)
-        const mean = returns.reduce((s, r) => s + r, 0) / n
-        let sumSqDiff = 0
-        for (let j = 0; j < returns.length; j++) {
-          sumSqDiff += (returns[j] - mean) ** 2
+    return {
+      state: {},
+      step: ({ close }, i, row) => {
+        const prevClose = dataList[i - 1]?.close ?? 0
+        logReturns[i] = prevClose !== 0 ? Math.log(close / prevClose) : 0
+        // A sample deviation needs at least two returns
+        if (n > 1 && i >= n) {
+          let sum = 0
+          for (let j = i - n + 1; j <= i; j++) {
+            sum += logReturns[j]
+          }
+          const mean = sum / n
+          let sumSqDiff = 0
+          for (let j = i - n + 1; j <= i; j++) {
+            sumSqDiff += (logReturns[j] - mean) ** 2
+          }
+          const stdDev = Math.sqrt(sumSqDiff / (n - 1))
+          row.hv = stdDev * Math.sqrt(252)
         }
-        const stdDev = Math.sqrt(sumSqDiff / (n - 1))
-        hvResult.hv = stdDev * Math.sqrt(252)
       }
-      result.push(hvResult)
-    })
-    return result
-  }
+    }
+  })
 }
 
 export default historicalVolatility

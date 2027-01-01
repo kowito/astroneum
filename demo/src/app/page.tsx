@@ -48,7 +48,7 @@ const FEATURES = [
   },
   {
     title: 'Fast by design',
-    text: 'WebGL2 rendering with a Canvas2D fallback. Optional Web Worker indicators and an offline history cache for large datasets.',
+    text: 'WebGPU rendering, with WebGL2 and Canvas2D as fallbacks. Optional Web Worker indicators and an offline history cache for large datasets.',
     href: '/docs/performance/',
     cta: 'Speed and offline',
   },

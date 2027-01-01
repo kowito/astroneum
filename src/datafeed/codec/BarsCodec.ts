@@ -37,8 +37,11 @@ export class BarsCodec {
   static readonly BAR_SIZE = BAR_SIZE
   static readonly MAX_BARS = MAX_BARS
 
-  /** Encode bars into a single frame. */
-  static encode (bars: ReadonlyArray<CandleData>): Uint8Array<ArrayBuffer> {
+  /**
+   * Encode bars into a single frame.
+   * (`Uint8Array<ArrayBuffer>`, in words that TypeScript before 5.7 knows too.)
+   */
+  static encode (bars: ReadonlyArray<CandleData>): Uint8Array & { buffer: ArrayBuffer } {
     const n = bars.length
     if (n > MAX_BARS) {
       throw new RangeError(`[BarsCodec] ${n} bars exceeds the ${MAX_BARS}-bar frame limit`)

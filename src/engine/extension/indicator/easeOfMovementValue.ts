@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Emv {
   emv?: number
@@ -25,35 +26,37 @@ const easeOfMovementValue: IndicatorTemplate<Emv, number> = {
     { key: 'emv', title: 'EMV: ', type: 'line' },
     { key: 'maEmv', title: 'MAEMV: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
-    let emvValueSum = 0
-    const emvValueList: number[] = []
-    return dataList.map((candleData, i) => {
-      const emv: Emv = {}
-      if (i > 0) {
+  calc: stepByStep(({ dataList, rows, params }) => {
+    const [n, average] = params
+    const first = Math.max(1, n)
+    const emList: number[] = []
+    const state = { emSum: 0, emvSum: 0 }
+    return {
+      state,
+      step: ({ high, low, volume: barVolume }, i, row) => {
+        if (i === 0) return
         const prevCandleData = dataList[i - 1]
-        const high = candleData.high
-        const low = candleData.low
-        const volume = candleData.volume ?? 0
+        const volume = barVolume ?? 0
         const distanceMoved = (high + low) / 2 - (prevCandleData.high + prevCandleData.low) / 2
-
-        if (volume === 0 || high - low === 0) {
-          emv.emv = 0
-        } else {
+        let em = 0
+        if (volume !== 0 && high - low !== 0) {
           const ratio = volume / 100000000 / (high - low)
-          emv.emv = distanceMoved / ratio
+          em = distanceMoved / ratio
         }
-        emvValueSum += emv.emv
-        emvValueList.push(emv.emv)
-        if (i >= params[0]) {
-          emv.maEmv = emvValueSum / params[0]
-          emvValueSum -= emvValueList[i - params[0]]
+        state.emSum += em
+        emList[i - 1] = em
+        if (i >= first) {
+          row.emv = state.emSum
+          state.emSum -= emList[i - n]
+          state.emvSum += row.emv
+          if (i - first + 1 >= average) {
+            row.maEmv = state.emvSum / average
+            state.emvSum -= (rows[i - (average - 1)].emv ?? 0)
+          }
         }
       }
-      return emv
-    })
-  }
+    }
+  })
 }
 
 export default easeOfMovementValue

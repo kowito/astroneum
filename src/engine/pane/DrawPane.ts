@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import type DeepRequired from '../common/DeepRequired'
 import type Nullable from '../common/Nullable'
 import type { UpdateLevel } from '../common/Updater'
@@ -25,7 +23,7 @@ export default abstract class DrawPane<C extends Axis = Axis> extends Pane {
   private readonly _mainWidget: DrawWidget<DrawPane<C>>
   private readonly _yAxisWidget: Nullable<YAxisWidget> = null
 
-  private _axis: C
+  private _axis!: C
 
   private readonly _options: DeepRequired<PaneOptions> = {
     id: '',
@@ -66,7 +64,7 @@ export default abstract class DrawPane<C extends Axis = Axis> extends Pane {
     merge(this._options, options)
     this._axis.override({
       ...this._options.axis,
-      name: options.axis?.name ?? 'normal'
+      name: this._options.axis.name ?? 'normal'
     })
     let container: Nullable<HTMLElement> = null
     let cursor = 'default'
@@ -77,7 +75,7 @@ export default abstract class DrawPane<C extends Axis = Axis> extends Pane {
       container = this.getYAxisWidget()!.getContainer()
       cursor = 'ns-resize'
     }
-    if (options.axis?.scrollZoomEnabled ?? true) {
+    if (this._options.axis.scrollZoomEnabled ?? true) {
       container.style.cursor = cursor
     } else {
       container.style.cursor = 'default'
@@ -163,20 +161,17 @@ export default abstract class DrawPane<C extends Axis = Axis> extends Pane {
     canvas.height = height * pixelRatio
     ctx.scale(pixelRatio, pixelRatio)
 
-    const mainBounding = this._mainWidget.getBounding()
-    ctx.drawImage(
-      this._mainWidget.getImage(includeOverlay),
-      mainBounding.left, 0,
-      mainBounding.width, mainBounding.height
-    )
-    if (this._yAxisWidget !== null) {
-      const yAxisBounding = this._yAxisWidget.getBounding()
-      ctx.drawImage(
-        this._yAxisWidget.getImage(includeOverlay),
-        yAxisBounding.left, 0,
-        yAxisBounding.width, yAxisBounding.height
-      )
-    }
+    const widgets = [this._mainWidget, this._yAxisWidget]
+    widgets.forEach(widget => {
+      if (!isValid(widget)) {
+        return
+      }
+      const bounding = widget.getBounding()
+      // drawImage throws on an empty source
+      if (bounding.width > 0 && bounding.height > 0) {
+        ctx.drawImage(widget.getImage(includeOverlay), bounding.left, 0, bounding.width, bounding.height)
+      }
+    })
     return canvas
   }
 

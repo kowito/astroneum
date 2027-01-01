@@ -1,10 +1,12 @@
-import type { OverlayTemplate } from '@/types'
+import type { Coordinate, OverlayTemplate } from '@/types'
+
+import { getRayLine } from './utils'
 
 /**
  * Andrews Pitchfork
  * 3 points: A (handle), B (upper), C (lower)
- * Median line: A → midpoint(B,C), extended to chart edge
- * Parallel lines from B and C, parallel to the median line
+ * Median line: from A through midpoint(B,C) to the chart edge
+ * Parallel lines from B and C in the same direction
  * Optional 25% / 75% midlines between median and parallels
  */
 const pitchfork: OverlayTemplate = {
@@ -30,22 +32,8 @@ const pitchfork: OverlayTemplate = {
     const dx = M.x - A.x
     const dy = M.y - A.y
 
-    // Extend median line to fill the bounding box
-    const medianExtended = extendLine(A, M, bounding)
-
-    // Parallel lines through B and C with the same direction
-    const B2 = { x: B.x + dx * 10, y: B.y + dy * 10 }
-    const C2 = { x: C.x + dx * 10, y: C.y + dy * 10 }
-    const parallelB = extendLine(B, B2, bounding)
-    const parallelC = extendLine(C, C2, bounding)
-
-    // 25% and 75% midlines
-    const midBM_start = midpoint(B, M, 0.5)
-    const midCM_start = midpoint(C, M, 0.5)
-    const midBM_end = { x: midBM_start.x + dx * 10, y: midBM_start.y + dy * 10 }
-    const midCM_end = { x: midCM_start.x + dx * 10, y: midCM_start.y + dy * 10 }
-    const midlineUpper = extendLine(midBM_start, midBM_end, bounding)
-    const midlineLower = extendLine(midCM_start, midCM_end, bounding)
+    // All lines start at their own point and run in the median's direction
+    const ray = (from: Coordinate) => getRayLine([from, { x: from.x + dx, y: from.y + dy }], bounding)
 
     // Handle lines: A → B and A → C
     const handleLines = [
@@ -53,46 +41,23 @@ const pitchfork: OverlayTemplate = {
       { coordinates: [A, C] }
     ]
 
-    const figures = [
+    const handles = { type: 'line', attrs: handleLines, styles: { style: 'dashed' } }
+    if (dx === 0 && dy === 0) {
+      // A sits on the midpoint, so there is no direction to draw in
+      return [handles]
+    }
+
+    return [
       // Median line (solid)
-      { type: 'line', attrs: medianExtended },
+      { type: 'line', attrs: ray(A) },
       // Parallel channel lines (solid)
-      { type: 'line', attrs: parallelB },
-      { type: 'line', attrs: parallelC },
+      { type: 'line', attrs: ray(B) },
+      { type: 'line', attrs: ray(C) },
       // Handle connector lines (dashed)
-      { type: 'line', attrs: handleLines, styles: { style: 'dashed' } },
-      // Optional midlines (dashed, thinner)
-      { type: 'line', attrs: [midlineUpper, midlineLower], styles: { style: 'dashed' } }
-    ]
-
-    return figures
-  }
-}
-
-/** Extend a line defined by two points to fit within a bounding box */
-function extendLine (
-  p1: { x: number; y: number },
-  p2: { x: number; y: number },
-  bounding: { width: number; height: number }
-): { coordinates: { x: number; y: number }[] } {
-  const dx = p2.x - p1.x
-  const dy = p2.y - p1.y
-
-  if (Math.abs(dx) < 1e-6) {
-    // Vertical line
-    return { coordinates: [{ x: p1.x, y: 0 }, { x: p1.x, y: bounding.height }] }
-  }
-
-  const slope = dy / dx
-  const intercept = p1.y - slope * p1.x
-
-  const leftY = intercept
-  const rightY = slope * bounding.width + intercept
-
-  return {
-    coordinates: [
-      { x: 0, y: leftY },
-      { x: bounding.width, y: rightY }
+      handles,
+      // 25% and 75% midlines (dashed)
+      { type: 'line', attrs: ray(midpoint(B, M, 0.5)), styles: { style: 'dashed' } },
+      { type: 'line', attrs: ray(midpoint(C, M, 0.5)), styles: { style: 'dashed' } }
     ]
   }
 }

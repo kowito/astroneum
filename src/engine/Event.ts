@@ -1,11 +1,9 @@
-// @ts-nocheck
-
 import type Nullable from './common/Nullable'
 import EventHandlerImp, { type EventHandler, type MouseTouchEvent, TOUCH_MIN_RADIUS } from './common/EventHandler'
 import type Coordinate from './common/Coordinate'
 import { UpdateLevel } from './common/Updater'
 import type Crosshair from './common/Crosshair'
-import { requestAnimationFrame, cancelAnimationFrame } from './common/utils/compatible'
+import { cancelMotion, requestMotion, setInUse } from './common/frame'
 import { isValid } from './common/utils/typeChecks'
 
 import type { AxisRange } from './component/Axis'
@@ -32,7 +30,7 @@ export default class Event implements EventHandler {
   // 惯性滚动开始时间
   private _flingStartTime = new Date().getTime()
   // 惯性滚动定时器
-  private _flingScrollRequestId: Nullable<number> = null
+  private _flingScroll: Nullable<() => void> = null
   // 开始滚动时坐标点
   private _startScrollCoordinate: Nullable<Coordinate> = null
   // 开始触摸时坐标
@@ -57,6 +55,9 @@ export default class Event implements EventHandler {
   private _mouseMoveTriggerWidgetInfo: EventTriggerWidgetInfo = { pane: null, widget: null }
 
   private readonly _boundKeyBoardDownEvent: ((event: KeyboardEvent) => void) = (event: KeyboardEvent) => {
+    // The window listener is there for Escape only. Other keys belong to the focused chart,
+    // whose events also bubble up to the window.
+    if (event.currentTarget === window && event.code !== 'Escape') return
     switch (event.code) {
       case 'Escape': {
         const store = this._chart.getChartStore()
@@ -118,7 +119,7 @@ export default class Event implements EventHandler {
     return true
   }
 
-  pinchEvent (sourceEvent: MouseTouchEvent, scale: number): boolean {
+  pinchEvent (sourceEvent: MouseTouchEvent, scale = 1): boolean {
     const { pane, widget } = this._findWidgetByEvent(sourceEvent)
     if (pane?.getId() !== PaneIdConstants.X_AXIS && widget?.getName() === WidgetNameConstants.MAIN) {
       const event = this._makeWidgetEvent(sourceEvent, widget)
@@ -130,14 +131,20 @@ export default class Event implements EventHandler {
     return false
   }
 
-  mouseWheelHortEvent (_: MouseTouchEvent, distance: number): boolean {
+  pinchEndEvent (): boolean {
+    // The finger that stays down is not where the scroll started
+    this._startScrollCoordinate = null
+    return true
+  }
+
+  mouseWheelHortEvent (_: MouseTouchEvent, distance = 0): boolean {
     const store = this._chart.getChartStore()
     store.startScroll()
     store.scroll(distance)
     return true
   }
 
-  mouseWheelVertEvent (sourceEvent: MouseTouchEvent, scale: number): boolean {
+  mouseWheelVertEvent (sourceEvent: MouseTouchEvent, scale = 0): boolean {
     const { widget } = this._findWidgetByEvent(sourceEvent)
     const event = this._makeWidgetEvent(sourceEvent, widget)
     const name = widget?.getName()
@@ -257,7 +264,8 @@ export default class Event implements EventHandler {
   }
 
   mouseUpEvent (sourceEvent: MouseTouchEvent): boolean {
-    const { widget } = this._findWidgetByEvent(sourceEvent)
+    // The pressed widget has state to reset, wherever the pointer ended up
+    const widget = this._mouseDownWidget ?? this._findWidgetByEvent(sourceEvent).widget
     let consumed = false
     if (widget !== null) {
       const event = this._makeWidgetEvent(sourceEvent, widget)
@@ -342,7 +350,10 @@ export default class Event implements EventHandler {
     return false
   }
 
-  mouseLeaveEvent (): boolean {
+  mouseLeaveEvent (sourceEvent: MouseTouchEvent): boolean {
+    const { widget } = this._mouseMoveTriggerWidgetInfo
+    widget?.dispatchEvent('mouseLeaveEvent', this._makeWidgetEvent(sourceEvent, widget))
+    this._mouseMoveTriggerWidgetInfo = { pane: null, widget: null }
     this._chart.getChartStore().setCrosshair()
     return true
   }
@@ -363,9 +374,9 @@ export default class Event implements EventHandler {
             this._chart.updatePane(UpdateLevel.Overlay)
             return true
           }
-          if (this._flingScrollRequestId !== null) {
-            cancelAnimationFrame(this._flingScrollRequestId)
-            this._flingScrollRequestId = null
+          if (this._flingScroll !== null) {
+            cancelMotion(this._flingScroll)
+            this._flingScroll = null
           }
           this._flingStartTime = new Date().getTime()
           const yAxis = (pane as DrawPane<YAxis>).getAxisComponent()
@@ -450,24 +461,19 @@ export default class Event implements EventHandler {
             let flingVelocity = distance / (time > 0 ? time : 1) * 20
             if (time < 200 && Math.abs(flingVelocity) > 0) {
               const store = this._chart.getChartStore()
-              const flingScroll: (() => void) = () => {
-                this._flingScrollRequestId = requestAnimationFrame(() => {
-                  store.startScroll()
-                  store.scroll(flingVelocity)
-                  flingVelocity = flingVelocity * (1 - 0.025)
-                  if (Math.abs(flingVelocity) < 1) {
-                    if (this._flingScrollRequestId !== null) {
-                      cancelAnimationFrame(this._flingScrollRequestId)
-                      this._flingScrollRequestId = null
-                    }
-                  } else {
-                    flingScroll()
-                  }
-                })
+              const flingScroll = (): void => {
+                store.startScroll()
+                store.scroll(flingVelocity)
+                flingVelocity = flingVelocity * (1 - 0.025)
+                if (Math.abs(flingVelocity) < 1) this._flingScroll = null
+                else requestMotion(flingScroll)
               }
-              flingScroll()
+              this._flingScroll = flingScroll
+              requestMotion(flingScroll)
             }
           }
+          this._startScrollCoordinate = null
+          this._prevYAxisRange = null
           return true
         }
         case WidgetNameConstants.X_AXIS:
@@ -486,6 +492,11 @@ export default class Event implements EventHandler {
       this._yAxisStartScaleDistance = 0
     }
     return false
+  }
+
+  touchCancelEvent (sourceEvent: MouseTouchEvent): boolean {
+    this._startScrollCoordinate = null // no fling
+    return this.touchEndEvent(sourceEvent)
   }
 
   tapEvent (sourceEvent: MouseTouchEvent): boolean {
@@ -538,7 +549,7 @@ export default class Event implements EventHandler {
       const yAxis = widget.getPane().getAxisComponent()
       if (this._prevYAxisRange !== null && !yAxis.getAutoCalcTickFlag() && yAxis.scrollZoomEnabled) {
         event.preventDefault?.()
-        const { from, to, range } = this._prevYAxisRange
+        const { realFrom, realTo, realRange } = this._prevYAxisRange
         let distance = 0
         if (yAxis.reverse) {
           distance = this._startScrollCoordinate.y - event.y
@@ -547,28 +558,35 @@ export default class Event implements EventHandler {
         }
         const bounding = widget.getBounding()
         const scale = distance / bounding.height
-        const difRange = range * scale
-        const newFrom = from + difRange
-        const newTo = to + difRange
-        const newRealFrom = yAxis.valueToRealValue(newFrom, { range: this._prevYAxisRange })
-        const newRealTo = yAxis.valueToRealValue(newTo, { range: this._prevYAxisRange })
-        const newDisplayFrom = yAxis.realValueToDisplayValue(newRealFrom, { range: this._prevYAxisRange })
-        const newDisplayTo = yAxis.realValueToDisplayValue(newRealTo, { range: this._prevYAxisRange })
-        yAxis.setRange({
-          from: newFrom,
-          to: newTo,
-          range: newTo - newFrom,
-          realFrom: newRealFrom,
-          realTo: newRealTo,
-          realRange: newRealTo - newRealFrom,
-          displayFrom: newDisplayFrom,
-          displayTo: newDisplayTo,
-          displayRange: newDisplayTo - newDisplayFrom
-        })
+        const difRange = realRange * scale
+        this._setYAxisRealRange(yAxis, this._prevYAxisRange, realFrom + difRange, realTo + difRange)
       }
       const distance = event.x - this._startScrollCoordinate.x
       this._chart.getChartStore().scroll(distance)
     }
+  }
+
+  /**
+   * Set the range from real values, the ones the axis draws evenly. Moving the prices
+   * themselves would stretch a logarithmic axis, and could take it below zero.
+   */
+  private _setYAxisRealRange (yAxis: YAxis, range: AxisRange, realFrom: number, realTo: number): void {
+    const context = { range }
+    const from = yAxis.realValueToValue(realFrom, context)
+    const to = yAxis.realValueToValue(realTo, context)
+    const displayFrom = yAxis.realValueToDisplayValue(realFrom, context)
+    const displayTo = yAxis.realValueToDisplayValue(realTo, context)
+    yAxis.setRange({
+      from,
+      to,
+      range: to - from,
+      realFrom,
+      realTo,
+      realRange: realTo - realFrom,
+      displayFrom,
+      displayTo,
+      displayRange: displayTo - displayFrom
+    })
   }
 
   private _processXAxisScrollStartEvent (widget: Widget, event: MouseTouchEvent): boolean {
@@ -616,27 +634,10 @@ export default class Event implements EventHandler {
       const yAxis = widget.getPane().getAxisComponent()
       if (this._prevYAxisRange !== null && yAxis.scrollZoomEnabled && this._yAxisStartScaleDistance !== 0) {
         event.preventDefault?.()
-        const { from, to, range } = this._prevYAxisRange
+        const { realFrom, realTo, realRange } = this._prevYAxisRange
         const scale = event.pageY / this._yAxisStartScaleDistance
-        const newRange = range * scale
-        const difRange = (newRange - range) / 2
-        const newFrom = from - difRange
-        const newTo = to + difRange
-        const newRealFrom = yAxis.valueToRealValue(newFrom, { range: this._prevYAxisRange })
-        const newRealTo = yAxis.valueToRealValue(newTo, { range: this._prevYAxisRange })
-        const newDisplayFrom = yAxis.realValueToDisplayValue(newRealFrom, { range: this._prevYAxisRange })
-        const newDisplayTo = yAxis.realValueToDisplayValue(newRealTo, { range: this._prevYAxisRange })
-        yAxis.setRange({
-          from: newFrom,
-          to: newTo,
-          range: newRange,
-          realFrom: newRealFrom,
-          realTo: newRealTo,
-          realRange: newRealTo - newRealFrom,
-          displayFrom: newDisplayFrom,
-          displayTo: newDisplayTo,
-          displayRange: newDisplayTo - newDisplayFrom
-        })
+        const difRange = (realRange * scale - realRange) / 2
+        this._setYAxisRealRange(yAxis, this._prevYAxisRange, realFrom - difRange, realTo + difRange)
         this._chart.layout({
           measureWidth: true,
           update: true,
@@ -650,11 +651,15 @@ export default class Event implements EventHandler {
   }
 
   private _findWidgetByEvent (event: MouseTouchEvent): EventTriggerWidgetInfo {
+    setInUse(this._chart)
     const { x, y } = event
     const separatorPanes = this._chart.getSeparatorPanes()
     const separatorSize = this._chart.getStyles().separator.size
     for (const items of separatorPanes) {
       const pane = items[1]
+      if (!pane.getVisible()) {
+        continue
+      }
       const bounding = pane.getBounding()
       const top = bounding.top - Math.round((REAL_SEPARATOR_HEIGHT - separatorSize) / 2)
       if (
@@ -671,6 +676,7 @@ export default class Event implements EventHandler {
     for (const p of drawPanes) {
       const bounding = p.getBounding()
       if (
+        p.getVisible() &&
         x >= bounding.left && x <= bounding.left + bounding.width &&
         y >= bounding.top && y <= bounding.top + bounding.height
       ) {
@@ -716,6 +722,10 @@ export default class Event implements EventHandler {
   }
 
   destroy (): void {
+    if (this._flingScroll !== null) {
+      cancelMotion(this._flingScroll)
+      this._flingScroll = null
+    }
     this._container.removeEventListener('keydown', this._boundKeyBoardDownEvent)
     window.removeEventListener('keydown', this._boundKeyBoardDownEvent)
     this._event.destroy()

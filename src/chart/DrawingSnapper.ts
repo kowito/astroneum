@@ -77,6 +77,9 @@ export class DrawingSnapper {
   private _chart: Chart
   private _enabled = false
   private _animFrame: number | null = null
+  /** The levels on the chart, to leave them alone while the chart is panned. */
+  private _shownLevels = ''
+  private readonly _onVisibleRangeChange = (): void => { this.refresh() }
 
   constructor(chart: Chart) {
     this._chart = chart
@@ -87,12 +90,14 @@ export class DrawingSnapper {
   enable(): void {
     if (this._enabled) return
     this._enabled = true
+    this._chart.subscribeAction('onVisibleRangeChange', this._onVisibleRangeChange)
     this._refresh()
   }
 
   disable(): void {
     if (!this._enabled) return
     this._enabled = false
+    this._chart.unsubscribeAction('onVisibleRangeChange', this._onVisibleRangeChange)
     this._removeGuides()
     if (this._animFrame !== null) {
       cancelAnimationFrame(this._animFrame)
@@ -104,10 +109,7 @@ export class DrawingSnapper {
     if (this._enabled) { this.disable() } else { this.enable() }
   }
 
-  /**
-   * Call this when the chart scrolls/zooms to refresh snap guides.
-   * Debounced via rAF.
-   */
+  /** Recomputes the guides in the next frame. Runs by itself when the chart scrolls or zooms. */
   refresh(): void {
     if (!this._enabled) return
     if (this._animFrame !== null) cancelAnimationFrame(this._animFrame)
@@ -118,8 +120,11 @@ export class DrawingSnapper {
   }
 
   private _refresh(): void {
-    this._removeGuides()
     const levels = this._computeLevels()
+    const key = JSON.stringify(levels)
+    if (key === this._shownLevels) return
+    this._removeGuides()
+    this._shownLevels = key
     for (const lvl of levels) {
       try {
         this._chart.createOverlay({
@@ -148,6 +153,7 @@ export class DrawingSnapper {
   }
 
   private _removeGuides(): void {
+    this._shownLevels = ''
     try { this._chart.removeOverlay({ groupId: GUIDE_GROUP }) } catch { /* ignore */ }
   }
 
@@ -155,7 +161,9 @@ export class DrawingSnapper {
     const data = this._chart.getDataList?.() as CandleData[] | undefined
     if (!data || data.length === 0) return []
 
-    const visible = data.slice(Math.max(0, data.length - 200))
+    const { from, to } = this._chart.getVisibleRange()
+    const visible = data.slice(Math.max(0, from), to)
+    if (visible.length === 0) return []
     const highs = visible.map(b => b.high)
     const lows = visible.map(b => b.low)
     const high = maxInArray(highs)
@@ -224,15 +232,14 @@ export function snapAngle(angleRad: number, thresholdDeg = 5): number | null {
   let normalized = angleDeg % 180
   if (normalized < 0) normalized += 180
 
-  for (const target of snapTargets) {
-    const diff = Math.abs(normalized - target)
-    const wrappedDiff = Math.min(diff, 180 - diff)
-    if (wrappedDiff <= thresholdDeg) {
-      // Lines repeat every 180°. Preserve the quadrant of the original angle
-      // so direction is maintained (0-180 → target, 180-360 → target+180)
-      const quadrant = Math.floor(angleDeg / 180)
-      return (((target + quadrant * 180) * Math.PI) / 180)
-    }
+  // 0° and 180° are both targets, so the nearest one needs no wrapping around.
+  const target = snapTargets.reduce((best, candidate) =>
+    Math.abs(normalized - candidate) < Math.abs(normalized - best) ? candidate : best)
+  if (Math.abs(normalized - target) <= thresholdDeg) {
+    // Lines repeat every 180°. Preserve the quadrant of the original angle
+    // so direction is maintained (0-180 → target, 180-360 → target+180)
+    const quadrant = Math.floor(angleDeg / 180)
+    return ((target + quadrant * 180) * Math.PI) / 180
   }
 
   return null

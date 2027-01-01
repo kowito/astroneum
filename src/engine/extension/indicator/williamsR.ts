@@ -1,7 +1,6 @@
-// @ts-nocheck
-
 import type { CandleData } from '../../common/Data'
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 import { getMaxMin } from '../../common/utils/number'
 
@@ -25,24 +24,19 @@ const williamsR: IndicatorTemplate<Wr, number> = {
     { key: 'wr3', title: 'WR3: ', type: 'line' }
   ],
   regenerateFigures: (params) => params.map((_, i) => ({ key: `wr${i + 1}`, title: `WR${i + 1}: `, type: 'line' })),
-  calc: (dataList, indicator) => {
-    const { calcParams: params, figures } = indicator
-    return dataList.map((candleData, i) => {
-      const wr: Wr = {}
-      const close = candleData.close
+  calc: stepByStep(({ dataList, params, figures }) => ({
+    state: {},
+    step: ({ close }, i, row) => {
       params.forEach((param, index) => {
         const p = param - 1
         if (i >= p) {
-          const hln = getMaxMin<CandleData>(dataList.slice(i - p, i + 1), 'high', 'low')
-          const hn = hln[0]
-          const ln = hln[1]
+          const [hn, ln] = getMaxMin<CandleData>(dataList.slice(i - p, i + 1), 'high', 'low')
           const hnSubLn = hn - ln
-          wr[figures[index].key] = hnSubLn === 0 ? 0 : (close - hn) / hnSubLn * 100
+          row[figures[index].key as keyof Wr] = hnSubLn === 0 ? 0 : (close - hn) / hnSubLn * 100
         }
       })
-      return wr
-    })
-  }
+    }
+  }))
 }
 
 export default williamsR

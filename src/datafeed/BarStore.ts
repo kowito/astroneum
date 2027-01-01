@@ -14,7 +14,7 @@ export interface BarStoreEntry {
 export interface BarStore {
   read: (key: string) => Promise<Uint8Array | null>
   /** May reject with a `QuotaExceededError` DOMException. */
-  write: (key: string, data: Uint8Array<ArrayBuffer>) => Promise<void>
+  write: (key: string, data: Uint8Array & { buffer: ArrayBuffer }) => Promise<void>
   remove: (key: string) => Promise<void>
   list: () => Promise<BarStoreEntry[]>
 }
@@ -84,7 +84,7 @@ export class OPFSBarStore implements BarStore {
     }
   }
 
-  async write (key: string, data: Uint8Array<ArrayBuffer>): Promise<void> {
+  async write (key: string, data: Uint8Array & { buffer: ArrayBuffer }): Promise<void> {
     if (!OPFSBarStore.isWritable()) return
     const dir = await this._directory()
     if (dir === null) return
@@ -146,7 +146,7 @@ export class MemoryBarStore implements BarStore {
     return await Promise.resolve(this._entries.get(key)?.data.slice() ?? null)
   }
 
-  async write (key: string, data: Uint8Array<ArrayBuffer>): Promise<void> {
+  async write (key: string, data: Uint8Array & { buffer: ArrayBuffer }): Promise<void> {
     let used = data.byteLength
     this._entries.forEach((entry, k) => { if (k !== key) used += entry.data.byteLength })
     if (used > this._quotaBytes) {

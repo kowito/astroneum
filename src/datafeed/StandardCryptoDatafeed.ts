@@ -128,12 +128,16 @@ export const DATAFEED_ERROR_EVENT = 'astroneum:datafeed-error'
 const BINANCE_WS_BASE_URL = 'wss://fstream.binance.com/market/ws'
 const BINANCE_REST_BASE_URL = 'https://fapi.binance.com/fapi/v1'
 const BITGET_WS_BASE_URL = 'wss://ws.bitget.com/v2/ws/public'
+// Bitget drops a client that has not pinged for two minutes, even while data is streaming.
+const BITGET_PING_INTERVAL_MS = 30_000
 const BITGET_REST_BASE_URL = 'https://api.bitget.com/api/v2/mix/market'
 // OKX serves the candle channels only on /business; /public rejects them with code 60018.
 const OKX_WS_BASE_URL = 'wss://ws.okx.com/ws/v5/business'
 const OKX_REST_BASE_URL = 'https://www.okx.com/api/v5/market'
 
 const MIN_WARMUP_BARS = 120
+/** Requests one history load may make while walking back from `to`. */
+const MAX_HISTORY_PAGES = 6
 
 function tickKey(symbol: SymbolInfo, period: Period): string {
   return `${symbol.ticker}::${period.text}`
@@ -169,8 +173,42 @@ function sortBarsAsc(bars: CandleData[]): CandleData[] {
   return sorted ? bars : bars.slice().sort((a, b) => a.timestamp - b.timestamp)
 }
 
-function filterBarsRange(bars: CandleData[], from: number, to: number): CandleData[] {
-  return bars.filter(bar => bar.timestamp >= from && bar.timestamp <= to)
+/** Bars of one history request, oldest first. `null` means the request itself failed. */
+type HistoryPage = CandleData[] | null
+
+/**
+ * Collect the bars of [from, to] by walking back from `to`.
+ *
+ * Every venue caps the bars per response, and a capped response has to lose its
+ * oldest bars: the chart can load those later, but never a hole next to the bars
+ * it already shows. `fetchPage(end)` returns the newest bars that open at or before `end`.
+ *
+ * A window holding fewer than MIN_WARMUP_BARS returns everything that was loaded,
+ * so indicators have something to warm up on.
+ */
+async function collectHistory(
+  from: number,
+  to: number,
+  fetchPage: (end: number) => Promise<HistoryPage>
+): Promise<{ bars: CandleData[]; failed: boolean }> {
+  let bars: CandleData[] = []
+  let failed = false
+  let end = to
+  for (let i = 0; i < MAX_HISTORY_PAGES; i++) {
+    const response = await fetchPage(end)
+    if (response === null) {
+      failed = true
+      break
+    }
+    const limit = end
+    const page = response.filter(bar => bar.timestamp <= limit)
+    if (page.length === 0) break
+    bars = page.concat(bars)
+    if (page[0].timestamp <= from) break
+    end = page[0].timestamp - 1
+  }
+  const inWindow = bars.filter(bar => bar.timestamp >= from)
+  return { bars: inWindow.length < MIN_WARMUP_BARS ? bars : inWindow, failed }
 }
 
 function periodMs(period: Period): number {
@@ -186,13 +224,16 @@ function periodMs(period: Period): number {
   return (map[period.timespan] ?? 60_000) * period.multiplier
 }
 
-function alignRange(period: Period, from: number, to: number): { from: number; to: number } {
+/** Start of the bar that holds `from`. `to` is never floored: that would drop the forming bar. */
+function alignFrom(period: Period, from: number): number {
   const step = periodMs(period)
-  const alignedFrom = Math.floor(from / step) * step
-  const alignedTo = Math.floor(to / step) * step
-  return alignedTo >= alignedFrom
-    ? { from: alignedFrom, to: alignedTo }
-    : { from: alignedFrom, to: alignedFrom }
+  return Math.floor(from / step) * step
+}
+
+/** Bars to ask for in one request: enough for the window, within what the venue allows. */
+function pageLimit(period: Period, from: number, to: number, max: number): number {
+  const needed = Math.ceil((to - from) / periodMs(period)) + 2
+  return Math.min(max, Math.max(MIN_WARMUP_BARS, needed))
 }
 
 function toBinanceInterval(period: Period): string | null {
@@ -302,6 +343,20 @@ function emitDatafeedError(
   }
 }
 
+function reportHistory(
+  symbol: SymbolInfo,
+  period: Period,
+  venue: string,
+  result: { bars: CandleData[]; failed: boolean }
+): CandleData[] {
+  if (result.failed) {
+    emitDatafeedError(symbol, period, 'history-request-failed', `${venue} history request failed`)
+  } else if (result.bars.length === 0) {
+    emitDatafeedError(symbol, period, 'history-empty', `${venue} returned no candle data for this range`)
+  }
+  return result.bars
+}
+
 function parseBinanceRows(payload: unknown): CandleData[] {
   if (!Array.isArray(payload)) return []
   const bars: CandleData[] = []
@@ -355,8 +410,16 @@ function parseBitgetRows(payload: unknown): CandleData[] {
   return sortBarsAsc(bars)
 }
 
-function parseOkxRows(payload: unknown): CandleData[] {
+/** Spot ids are `BASE-QUOTE`; swaps, futures and options carry more segments. */
+function isOkxDerivative(instId: string): boolean {
+  return instId.split('-').length > 2
+}
+
+function parseOkxRows(payload: unknown, instId: string): CandleData[] {
   if (!Array.isArray(payload)) return []
+  // Derivatives report `vol` in contracts and `volCcy` in the base currency. Spot reports
+  // `vol` in the base currency, which is also what the other venues send.
+  const volumeColumn = isOkxDerivative(instId) ? 6 : 5
   const bars: CandleData[] = []
   for (const row of payload) {
     if (!Array.isArray(row)) continue
@@ -365,8 +428,8 @@ function parseOkxRows(payload: unknown): CandleData[] {
     const high = toNumber(row[2])
     const low = toNumber(row[3])
     const close = toNumber(row[4])
-    const volume = toNumber(row[5])
-    const quoteVolume = toNumber(row[7]) ?? toNumber(row[6])
+    const volume = toNumber(row[volumeColumn])
+    const quoteVolume = toNumber(row[7])
     if (timestamp === null || open === null || high === null || low === null || close === null || volume === null) continue
     bars.push({
       timestamp,
@@ -399,41 +462,18 @@ export const BinanceAdapter: ExchangeAdapter = {
       return []
     }
 
-    const range = alignRange(period, from, to)
-    const symbolCode = symbolVenueCode(symbol)
+    const start = alignFrom(period, from)
+    const url = new URL(`${BINANCE_REST_BASE_URL}/klines`)
+    url.searchParams.set('symbol', symbolVenueCode(symbol))
+    url.searchParams.set('interval', interval)
+    // No startTime: with one, Binance fills a capped response from the oldest bar.
+    url.searchParams.set('limit', `${pageLimit(period, start, to, 1000)}`)
 
-    const primaryUrl = new URL(`${BINANCE_REST_BASE_URL}/klines`)
-    primaryUrl.searchParams.set('symbol', symbolCode)
-    primaryUrl.searchParams.set('interval', interval)
-    primaryUrl.searchParams.set('startTime', `${range.from}`)
-    primaryUrl.searchParams.set('endTime', `${range.to}`)
-    primaryUrl.searchParams.set('limit', '1000')
-
-    const fallbackUrl = new URL(`${BINANCE_REST_BASE_URL}/klines`)
-    fallbackUrl.searchParams.set('symbol', symbolCode)
-    fallbackUrl.searchParams.set('interval', interval)
-    fallbackUrl.searchParams.set('endTime', `${range.to}`)
-    fallbackUrl.searchParams.set('limit', '1000')
-
-    const primaryPayload = await fetchJson(primaryUrl.toString())
-    if (primaryPayload === null) {
-      emitDatafeedError(symbol, period, 'history-request-failed', 'Binance history request failed')
-    }
-    const primary = parseBinanceRows(primaryPayload)
-    let bars = filterBarsRange(primary, range.from, range.to)
-
-    if (bars.length < MIN_WARMUP_BARS) {
-      const fallbackPayload = await fetchJson(fallbackUrl.toString())
-      const fallback = parseBinanceRows(fallbackPayload)
-      const fallbackWithWarmup = fallback.filter(bar => bar.timestamp <= range.to)
-      if (fallbackWithWarmup.length > bars.length) bars = fallbackWithWarmup
-    }
-
-    if (bars.length === 0) {
-      emitDatafeedError(symbol, period, 'history-empty', 'Binance returned no candle data for this range')
-    }
-
-    return bars
+    return reportHistory(symbol, period, 'Binance', await collectHistory(start, to, async end => {
+      url.searchParams.set('endTime', `${end}`)
+      const payload = await fetchJson(url.toString())
+      return payload === null ? null : parseBinanceRows(payload)
+    }))
   },
 
   getWebSocketUrl(symbol, period) {
@@ -490,43 +530,31 @@ export const BitgetAdapter: ExchangeAdapter = {
       return []
     }
 
-    const range = alignRange(period, from, to)
-    const symbolCode = symbolVenueCode(symbol)
-    const productTypeRest = symbolProductTypeRest(symbol)
+    const start = alignFrom(period, from)
+    // /candles covers recent bars only; older ones come from /history-candles, in smaller pages.
+    let endpoint = 'candles'
+    let maxLimit = 1000
 
-    const primaryUrl = new URL(`${BITGET_REST_BASE_URL}/candles`)
-    primaryUrl.searchParams.set('symbol', symbolCode)
-    primaryUrl.searchParams.set('productType', productTypeRest)
-    primaryUrl.searchParams.set('granularity', granularity)
-    primaryUrl.searchParams.set('startTime', `${range.from}`)
-    primaryUrl.searchParams.set('endTime', `${range.to}`)
-    primaryUrl.searchParams.set('limit', '1000')
-
-    const fallbackUrl = new URL(`${BITGET_REST_BASE_URL}/candles`)
-    fallbackUrl.searchParams.set('symbol', symbolCode)
-    fallbackUrl.searchParams.set('productType', productTypeRest)
-    fallbackUrl.searchParams.set('granularity', granularity)
-    fallbackUrl.searchParams.set('limit', '1000')
-
-    const primaryPayload = await fetchJson(primaryUrl.toString())
-    if (primaryPayload === null) {
-      emitDatafeedError(symbol, period, 'history-request-failed', 'Bitget history request failed')
-    }
-    const primary = parseBitgetRows((primaryPayload as { data?: unknown } | null)?.data)
-    let bars = filterBarsRange(primary, range.from, range.to)
-
-    if (bars.length < MIN_WARMUP_BARS) {
-      const fallbackPayload = await fetchJson(fallbackUrl.toString())
-      const fallback = parseBitgetRows((fallbackPayload as { data?: unknown } | null)?.data)
-      const fallbackWithWarmup = fallback.filter(bar => bar.timestamp <= range.to)
-      if (fallbackWithWarmup.length > bars.length) bars = fallbackWithWarmup
+    const request = async (end: number): Promise<HistoryPage> => {
+      const url = new URL(`${BITGET_REST_BASE_URL}/${endpoint}`)
+      url.searchParams.set('symbol', symbolVenueCode(symbol))
+      url.searchParams.set('productType', symbolProductTypeRest(symbol))
+      url.searchParams.set('granularity', granularity)
+      // No startTime: Bitget rejects ranges over 90 days. /history-candles only returns bars that
+      // closed by endTime, so name the next open; /candles may add that bar, and it is filtered out.
+      url.searchParams.set('endTime', `${end + 1}`)
+      url.searchParams.set('limit', `${pageLimit(period, start, to, maxLimit)}`)
+      const payload = await fetchJson(url.toString())
+      return payload === null ? null : parseBitgetRows((payload as { data?: unknown }).data)
     }
 
-    if (bars.length === 0) {
-      emitDatafeedError(symbol, period, 'history-empty', 'Bitget returned no candle data for this range')
-    }
-
-    return bars
+    return reportHistory(symbol, period, 'Bitget', await collectHistory(start, to, async end => {
+      const page = await request(end)
+      if (endpoint !== 'candles' || page === null || page.some(bar => bar.timestamp <= end)) return page
+      endpoint = 'history-candles'
+      maxLimit = 200
+      return request(end)
+    }))
   },
 
   getWebSocketUrl() {
@@ -549,12 +577,23 @@ export const BitgetAdapter: ExchangeAdapter = {
         instId: symbolVenueCode(symbol),
       }],
     }))
+
+    const heartbeat = setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) ws.send('ping')
+      else clearInterval(heartbeat)
+    }, BITGET_PING_INTERVAL_MS)
   },
 
-  parseMessage(event) {
+  parseMessage(event, symbol, period) {
     const payload = parseJson(event.data)
     if (!payload || typeof payload !== 'object') return null
-    const dataRows = (payload as { data?: unknown }).data
+    const frame = payload as { event?: unknown; code?: unknown; msg?: unknown; data?: unknown }
+    // Like OKX, Bitget keeps the socket open after rejecting a subscribe.
+    if (frame.event === 'error') {
+      emitDatafeedError(symbol, period, 'subscription-failed', `Bitget rejected the subscription (code ${String(frame.code)}): ${String(frame.msg)}`)
+      return null
+    }
+    const dataRows = frame.data
     if (!Array.isArray(dataRows)) return null
     const parsed = parseBitgetRows(dataRows)
     return parsed.length > 0 ? parsed[parsed.length - 1] : null
@@ -571,43 +610,28 @@ export const OkxAdapter: ExchangeAdapter = {
       return []
     }
 
-    const range = alignRange(period, from, to)
+    const start = alignFrom(period, from)
     const instId = symbolInstId(symbol)
+    // /candles covers recent bars only; older ones come from /history-candles.
+    let endpoint = 'candles'
 
-    const primaryUrl = new URL(`${OKX_REST_BASE_URL}/candles`)
-    primaryUrl.searchParams.set('instId', instId)
-    primaryUrl.searchParams.set('bar', bar)
-    primaryUrl.searchParams.set('limit', '300')
-
-    const fallbackUrl = new URL(`${OKX_REST_BASE_URL}/history-candles`)
-    fallbackUrl.searchParams.set('instId', instId)
-    fallbackUrl.searchParams.set('bar', bar)
-    fallbackUrl.searchParams.set('limit', '300')
-
-    const primaryPayload = await fetchJson(primaryUrl.toString())
-    if (primaryPayload === null) {
-      emitDatafeedError(symbol, period, 'history-request-failed', 'OKX history request failed')
-    }
-    const primary = parseOkxRows((primaryPayload as { data?: unknown } | null)?.data)
-    let bars = filterBarsRange(primary, range.from, range.to)
-
-    if (bars.length < MIN_WARMUP_BARS) {
-      const primaryWithWarmup = primary.filter(barItem => barItem.timestamp <= range.to)
-      if (primaryWithWarmup.length > bars.length) {
-        bars = primaryWithWarmup
-      } else {
-        const fallbackPayload = await fetchJson(fallbackUrl.toString())
-        const fallback = parseOkxRows((fallbackPayload as { data?: unknown } | null)?.data)
-        const fallbackWithWarmup = fallback.filter(barItem => barItem.timestamp <= range.to)
-        if (fallbackWithWarmup.length > bars.length) bars = fallbackWithWarmup
-      }
+    const request = async (end: number): Promise<HistoryPage> => {
+      const url = new URL(`${OKX_REST_BASE_URL}/${endpoint}`)
+      url.searchParams.set('instId', instId)
+      url.searchParams.set('bar', bar)
+      // `after` is exclusive and pages towards older bars.
+      url.searchParams.set('after', `${end + 1}`)
+      url.searchParams.set('limit', `${pageLimit(period, start, to, 300)}`)
+      const payload = await fetchJson(url.toString())
+      return payload === null ? null : parseOkxRows((payload as { data?: unknown }).data, instId)
     }
 
-    if (bars.length === 0) {
-      emitDatafeedError(symbol, period, 'history-empty', 'OKX returned no candle data for this range')
-    }
-
-    return bars
+    return reportHistory(symbol, period, 'OKX', await collectHistory(start, to, async end => {
+      const page = await request(end)
+      if (endpoint !== 'candles' || page === null || page.length > 0) return page
+      endpoint = 'history-candles'
+      return request(end)
+    }))
   },
 
   getWebSocketUrl() {
@@ -641,7 +665,7 @@ export const OkxAdapter: ExchangeAdapter = {
     }
     const dataRows = frame.data
     if (!Array.isArray(dataRows)) return null
-    const parsed = parseOkxRows(dataRows)
+    const parsed = parseOkxRows(dataRows, symbolInstId(symbol))
     return parsed.length > 0 ? parsed[parsed.length - 1] : null
   },
 }
@@ -653,6 +677,7 @@ const DEFAULT_ADAPTERS: readonly ExchangeAdapter[] = [
 ]
 
 class ExchangeAdapterDatafeed extends WebSocketDatafeed {
+  // Held as passed in, never copied: a class-based adapter keeps its methods on the prototype.
   private readonly adapter: ExchangeAdapter
 
   constructor(adapter: ExchangeAdapter, smoothingDuration: number) {
@@ -664,13 +689,13 @@ class ExchangeAdapterDatafeed extends WebSocketDatafeed {
     return this.adapter.getHistoryBars(symbol, period, from, to)
   }
 
-  override subscribe(symbol: SymbolInfo, period: Period, callback: DatafeedSubscribeCallback): void {
+  override subscribe(symbol: SymbolInfo, period: Period, callback: DatafeedSubscribeCallback, onReconnect?: () => void): void {
     const url = this.adapter.getWebSocketUrl(symbol, period)
     if (!url || url === 'wss://invalid') {
       emitDatafeedError(symbol, period, 'subscription-failed', `No WebSocket stream available for period ${period.text}`)
       return
     }
-    super.subscribe(symbol, period, callback)
+    super.subscribe(symbol, period, callback, onReconnect)
   }
 
   override getWebSocketUrl(symbol: SymbolInfo, period: Period): string {
@@ -747,7 +772,7 @@ export class StandardCryptoDatafeed implements Datafeed {
     for (const adapter of adapters) {
       const id = adapter.id.toUpperCase()
       this.supportedExchanges.add(id)
-      this.liveFeeds.set(id, new ExchangeAdapterDatafeed({ ...adapter, id }, smoothingDuration))
+      this.liveFeeds.set(id, new ExchangeAdapterDatafeed(adapter, smoothingDuration))
     }
   }
 
@@ -760,13 +785,13 @@ export class StandardCryptoDatafeed implements Datafeed {
     return feed.getHistoryData(symbol, period, from, to)
   }
 
-  subscribe(symbol: SymbolInfo, period: Period, callback: DatafeedSubscribeCallback): void {
+  subscribe(symbol: SymbolInfo, period: Period, callback: DatafeedSubscribeCallback, onReconnect?: () => void): void {
     const key = tickKey(symbol, period)
     this.unsubscribe(symbol, period)
 
     const feed = this.resolveFeed(symbol)
     this.activeFeedByKey.set(key, feed)
-    feed.subscribe(this.normalizeSymbol(symbol), period, callback)
+    feed.subscribe(this.normalizeSymbol(symbol), period, callback, onReconnect)
   }
 
   unsubscribe(symbol: SymbolInfo, period: Period): void {

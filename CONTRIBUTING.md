@@ -14,9 +14,15 @@ pnpm verify
 
 Requirements:
 
-- **Node.js 22** — pinned in [.nvmrc](.nvmrc) (`nvm use`); CI reads the same
-  file, and the `engines` field requires ≥ 22.
-- **pnpm 10+** (the lockfile is pnpm v10).
+- **Node.js 26** — pinned in [.nvmrc](.nvmrc) (`nvm use`); CI reads the same
+  file. The `engines` field requires ≥ 22, which works for development too.
+- **pnpm 12** — the exact version is in `packageManager` in
+  [package.json](package.json). pnpm 10 and later switch to it by themselves.
+
+Two TypeScript versions are installed on purpose. `tsc`, `pnpm build` and the
+demo use TypeScript 7, listed in [package.json](package.json) as
+`@typescript/native`. The root package called `typescript` is version 6:
+typescript-eslint needs its JavaScript API, which version 7 no longer has.
 
 `pnpm verify` runs the full gate: `lint → typecheck → build → test`. Every
 change must keep this green.
@@ -31,9 +37,9 @@ stop everything.
 | Path | What lives here |
 | --- | --- |
 | [src/chart](src/chart) | React `AstroneumChart` + all chart features (Heikin-Ashi, Volume Profile, Session Visualizer, ZigZag, multi-TF, templates, position viz, compare overlay, undo manager, P&F, non-time bars, DOM). |
-| [src/engine](src/engine) | Core engine: panes, views, widgets, WebGL2/GPU renderers, worker pool, ring buffers, task scheduler. |
+| [src/engine](src/engine) | Core engine: panes, views, widgets, WebGPU/WebGL2 renderers, worker pool, ring buffers, task scheduler. |
 | [src/datafeed](src/datafeed) | Reference datafeeds (Polygon, WebSocket, WebTransport, StandardCrypto). |
-| [src/extension](src/extension) | Built-in drawing tool overlays (18 tools). |
+| [src/extension](src/extension) | Built-in drawing tool overlays (20 tools; the other 15 are in `src/engine`). |
 | [src/plugin](src/plugin) | Public indicator plugin system. |
 | [src/scripting](src/scripting) | Sandboxed indicator scripting engine. |
 | [src/entries](src/entries) | Subpath export entry points (e.g. `astroneum/replay`). |
@@ -67,7 +73,7 @@ stop everything.
 - **No side-effect imports** in public entries. The library must be safe to
   evaluate on a Next.js server (SSR smoke test enforces this).
 - **2-space indentation, single quotes, no semicolons.** ESLint enforces.
-- **Engine core** (`src/engine/**`) is `@ts-nocheck` and excluded from lint.
+- **Engine core** (`src/engine/**`) is type-checked but excluded from lint.
   Prefer changes in `src/chart/**`, `src/plugin/**`, and `src/datafeed/**`.
 - **New chart features** go under `src/chart/` and are imported by the
   consumer via the main `astroneum` entry. Only subpath-specific features go
@@ -100,10 +106,11 @@ pull request.
 ## Adding a new subpath export
 
 1. Create a thin re-export file under `src/entries/<name>.ts`.
-2. Add the file to `entry` in [tsup.config.ts](tsup.config.ts).
+2. Add the file to `entry` in [tsdown.config.ts](tsdown.config.ts).
 3. Add an `"./<name>": { ... }` block under `exports` in
    [package.json](package.json).
-4. Add a size budget in [.size-limit.json](.size-limit.json).
+4. Add a size budget in [.size-limit.json](.size-limit.json), with
+   `"import": "*"`: without it the check measures an empty bundle.
 5. Add an SSR import test in
    [src/__tests__/ssr-smoke.test.ts](src/__tests__/ssr-smoke.test.ts).
 6. Document the new entry in [README.md](README.md) and
@@ -114,9 +121,11 @@ pull request.
 1. Create the feature module under `src/chart/FeatureName.ts`.
 2. If it's an indicator plugin, implement `IndicatorPlugin<TOutput>` and
    export the plugin object for use with `registerIndicatorPlugin()`.
-3. If it's a standalone class, export it and add it to `src/index.ts`.
-4. Export any related types from `src/index.ts`.
-5. Document in [README.md](README.md) under the relevant section and add
+3. If it's a standalone class, export it from `src/entries/tools.ts`, along with
+   its types. `src/index.ts` passes everything in there on. Only what the chart
+   itself uses is exported from `src/index.ts` directly, so that an app that
+   imports one tool doesn't load the script engine as well.
+4. Document in [README.md](README.md) under the relevant section and add
    to [CHANGELOG.md](CHANGELOG.md).
 
 ## Reporting bugs

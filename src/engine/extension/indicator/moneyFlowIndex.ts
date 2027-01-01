@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Mfi {
   mfi?: number
@@ -22,54 +23,40 @@ const moneyFlowIndex: IndicatorTemplate<Mfi, number> = {
   figures: [
     { key: 'mfi', title: 'MFI: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
+  calc: stepByStep(({ dataList, params }) => {
     const n = params[0]
-    let pmfSum = 0
-    let nmfSum = 0
-    const result: Mfi[] = []
-    dataList.forEach((candleData, i) => {
-      const mfiResult: Mfi = {}
-      const prev = dataList[i - 1] ?? candleData
-      const tp = (candleData.high + candleData.low + candleData.close) / 3
-      const prevTp = (prev.high + prev.low + prev.close) / 3
-      const mf = tp * (candleData.volume ?? 0)
-
-      if (tp > prevTp) {
-        pmfSum += mf
-      } else if (tp < prevTp) {
-        nmfSum += mf
-      }
-
-      if (i >= n - 1) {
+    const typicalPrices: number[] = []
+    return {
+      state: {},
+      step: ({ high, low, close }, i, row) => {
+        typicalPrices[i] = (high + low + close) / 3
+        if (i < n - 1) return
+        // Summed per bar, not rolled: float residue left by a rolling sum is not zero when the window is.
+        let pmfSum = 0
+        let nmfSum = 0
+        for (let j = Math.max(1, i - (n - 1)); j <= i; j++) {
+          const tp = typicalPrices[j]
+          const prevTp = typicalPrices[j - 1]
+          const mf = tp * (dataList[j].volume ?? 0)
+          if (tp > prevTp) {
+            pmfSum += mf
+          } else if (tp < prevTp) {
+            nmfSum += mf
+          }
+        }
         if (nmfSum !== 0 && pmfSum + nmfSum !== 0) {
           const mfr = pmfSum / nmfSum
-          mfiResult.mfi = 100 - 100 / (1 + mfr)
+          row.mfi = 100 - 100 / (1 + mfr)
         } else if (pmfSum === 0 && nmfSum === 0) {
-          mfiResult.mfi = 50
+          row.mfi = 50
         } else if (pmfSum === 0) {
-          mfiResult.mfi = 0
+          row.mfi = 0
         } else {
-          mfiResult.mfi = 100
-        }
-
-        // Remove the earliest tp's contribution
-        const removeData = dataList[i - (n - 1)]
-        const removePrev = dataList[i - n] ?? removeData
-        const removeTp = (removeData.high + removeData.low + removeData.close) / 3
-        const removePrevTp = (removePrev.high + removePrev.low + removePrev.close) / 3
-        const removeMf = removeTp * (removeData.volume ?? 0)
-
-        if (removeTp > removePrevTp) {
-          pmfSum -= removeMf
-        } else if (removeTp < removePrevTp) {
-          nmfSum -= removeMf
+          row.mfi = 100
         }
       }
-      result.push(mfiResult)
-    })
-    return result
-  }
+    }
+  })
 }
 
 export default moneyFlowIndex

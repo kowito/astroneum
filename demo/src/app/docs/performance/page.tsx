@@ -56,10 +56,9 @@ export default function PerformancePage() {
 
       <h2 id="indicator-workers">Indicator workers</h2>
       <p>
-        With tens of thousands of bars, recalculating an indicator takes long enough to make scrolling stutter. For the six
-        built-in indicators with step kernels (MA, EMA, RSI, BOLL, VOL, MACD) a live tick always takes a shortcut that only
-        recomputes the newest bar; workers move the remaining heavy part, the full recompute on a first load or a new symbol, off
-        the page&apos;s main thread.
+        With tens of thousands of bars, recalculating an indicator takes long enough to make scrolling stutter. A live tick never
+        does that for a built-in indicator: it only recomputes the newest bar. For six of them (MA, EMA, RSI, BOLL, VOL, MACD),
+        workers move the remaining heavy part, the full recompute on a first load or a new symbol, off the page&apos;s main thread.
       </p>
       <CodeBlock code={`import { configureIndicatorWorkers } from 'astroneum'\n\n// Applies to every chart on the page. MA, EMA, RSI, BOLL, VOL and MACD, on 20,000+ bars.\nconfigureIndicatorWorkers({ enabled: true })`} />
       <Diagram

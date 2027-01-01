@@ -1,9 +1,10 @@
 import type Nullable from '../common/Nullable'
 import type { VisibleRangeData } from '../common/Data'
 import type BarSpace from '../common/BarSpace'
+import type { MouseTouchEvent } from '../common/EventHandler'
+import { UpdateLevel } from '../common/Updater'
 import { isValid } from '../common/utils/typeChecks'
-import type { EventHandler } from '../common/EventHandler'
-import type { CandleType, CandleLineType, CandleBarColor, RectStyle } from '../common/Styles'
+import { isCandleLineType, type CandleType, type CandleLineType, type CandleBarColor, type RectStyle } from '../common/Styles'
 
 import type { FigureCreate } from '../component/Figure'
 import type { RectAttrs } from '../extension/figure/rect'
@@ -11,16 +12,18 @@ import type { RectAttrs } from '../extension/figure/rect'
 import ChildrenView from './ChildrenView'
 
 import { PaneIdConstants } from '../pane/types'
-import { getOrCreateRenderer, destroyRenderer, type BarRenderData } from '../common/CandleWebGLRenderer'
-import { getOrCreateWorkerRenderer, getWorkerRenderer, destroyWorkerRenderer } from '../common/CandleWorkerRenderer'
-import {
-  getWebGPURenderer,
-  getOrCreateWebGPURenderer
-} from '../common/CandleWebGPURenderer'
+import type { BarRenderData, CandleRenderer } from '../common/candleFrame'
+import { getOrCreateRenderer, destroyRenderer } from '../common/CandleWebGLRenderer'
+import { getOrCreateWorkerRenderer, destroyWorkerRenderer } from '../common/CandleWorkerRenderer'
+import { getWebGPURenderer, requestWebGPURenderer, destroyWebGPURenderer } from '../common/CandleWebGPURenderer'
+
+import type DrawWidget from '../widget/DrawWidget'
+import type DrawPane from '../pane/DrawPane'
+import type { YAxis } from '../component/YAxis'
 
 // ---------------------------------------------------------------------------
 // Object pool for BarRenderData, so a frame with thousands of visible bars
-// allocates nothing once warm. Each _drawWithWebGL call resets the cursor and
+// allocates nothing once warm. Each _drawWithGpu call resets the cursor and
 // hands out the same objects again. The pool grows on demand: every view
 // (indicator panes included) owns one, so pre-allocating would cost tens of
 // megabytes per chart for bars most panes never draw.
@@ -34,7 +37,7 @@ class BarPool {
   alloc (): BarRenderData {
     let slot = this._pool[this._cursor]
     if (slot === undefined) {
-      slot = { dataIndex: 0, centerX: 0, open: 0, high: 0, low: 0, close: 0, wickColor: '', bodyColor: '', borderColor: '' }
+      slot = { centerX: 0, open: 0, high: 0, low: 0, close: 0, wickColor: '', bodyColor: '', borderColor: '' }
       this._pool.push(slot)
     }
     this._cursor++
@@ -42,331 +45,218 @@ class BarPool {
   }
 }
 
-// One pool per CandleBarView instance (pools don't need to be shared).
 export interface CandleBarOptions {
   type: Exclude<CandleType, CandleLineType>
   styles: CandleBarColor
 }
 
-export default class CandleBarView extends ChildrenView {
-  private readonly _boundCandleBarClickEvent = (data: VisibleRangeData) => () => {
-    this.getWidget().getPane().getChart().getChartStore().executeAction('onCandleBarClick', data)
-    return false
-  }
+/** Thickness of an OHLC bar in CSS pixels. */
+function getOhlcSize (gapBar: number): number {
+  const size = Math.min(Math.max(Math.round(gapBar * 0.2), 1), 8)
+  return size > 2 && size % 2 === 1 ? size - 1 : size
+}
 
+function isHollowBar (type: CandleBarOptions['type'], open: number, close: number): boolean {
+  return type === 'candle_stroke' ||
+    (type === 'candle_up_stroke' && close > open) ||
+    (type === 'candle_down_stroke' && open > close)
+}
+
+/** Removes the GPU canvases that the candles of a widget were drawn on. */
+export function destroyCandleRenderers (widget: object): void {
+  destroyWebGPURenderer(widget)
+  destroyWorkerRenderer(widget)
+  destroyRenderer(widget)
+}
+
+export default class CandleBarView extends ChildrenView {
   // P1-D: Per-view bar pool — reset on each draw, zero heap allocation on hot path.
   private readonly _barPool = new BarPool()
 
-  // Track whether a WebGPU async-init has been started for this view's widget.
-  private _webGPUInitStarted = false
-  // True once WebGPU has rendered its first frame — triggers cleanup of stale Worker/GL canvases.
-  private _webGPUActive = false
+  constructor (widget: DrawWidget<DrawPane<YAxis>>) {
+    super(widget)
+    // On the view and not on the bars: the GPU paths create no figures for them.
+    this.registerEvent('mouseClickEvent', this._onBarClick)
+  }
+
+  private readonly _onBarClick = (event: MouseTouchEvent): boolean => {
+    const pane = this.getWidget().getPane()
+    const options = this.getCandleBarOptions()
+    if (pane.getId() !== PaneIdConstants.CANDLE || options === null || isCandleLineType(options.type)) return false
+    const chartStore = pane.getChart().getChartStore()
+    const dataIndex = chartStore.coordinateToDataIndex(event.x)
+    const data = chartStore.getVisibleRangeDataList().find(item => item.dataIndex === dataIndex)
+    if (
+      data !== undefined &&
+      this._createBar(data, chartStore.getBarSpace(), options).some(rect => this.createFigure(rect)?.checkEventOn(event) ?? false)
+    ) {
+      chartStore.executeAction('onCandleBarClick', data)
+    }
+    return false
+  }
 
   // ---------------------------------------------------------------------------
-  // WebGL/WebGPU render path (Phase 4.2 + 4.3 + 4.4)
+  // GPU render path
   // Priority: WebGPU → Worker(OffscreenCanvas) → WebGL2 → Canvas2D
   // ---------------------------------------------------------------------------
 
-  private _drawWithWebGL (
-    candleBarOptions: CandleBarOptions
-  ): boolean {
+  /** The renderer for this frame, or null to draw with Canvas2D. */
+  private _getGpuRenderer (): CandleRenderer | null {
+    const widget = this.getWidget()
+    const container = widget.getContainer()
+    const gpuRenderer = getWebGPURenderer(widget)
+    if (gpuRenderer !== null) return gpuRenderer
+    const redraw = (): void => {
+      const pane = widget.getPane()
+      pane.getChart().updatePane(UpdateLevel.Main, pane.getId())
+    }
+    // While the WebGPU renderer is being set up, Canvas2D draws the candles: a
+    // WebGL context and a worker for those few frames would cost more.
+    if (requestWebGPURenderer(widget, container, redraw)) return null
+    return getOrCreateWorkerRenderer(widget, container, redraw) ?? getOrCreateRenderer(widget, container, redraw)
+  }
+
+  private _drawWithGpu (candleBarOptions: CandleBarOptions): boolean {
+    const renderer = this._getGpuRenderer()
+    if (renderer === null) return false
+
     const { type, styles } = candleBarOptions
-
-    const widget     = this.getWidget()
-    const pane       = widget.getPane()
+    const widget = this.getWidget()
+    const pane = widget.getPane()
     const chartStore = pane.getChart().getChartStore()
+    const barSpace = chartStore.getBarSpace()
+    const yAxis = pane.getAxisComponent()
+    const range = yAxis.getRange()
+    // A percentage or logarithmic axis does not plot the price itself.
+    const toReal = (value: number): number => yAxis.valueToRealValue(value, { range })
 
-    // ── WebGPU path (highest priority, async init) ────────────────────────
-    // On the very first call we fire off `getOrCreateWebGPURenderer` in the
-    // background and fall through to the WebGL path for this frame.  On
-    // subsequent frames the synchronous `getWebGPURenderer` returns the ready
-    // renderer, so rendering shifts over automatically.
-    let gpuRenderer = getWebGPURenderer(widget)
-    if (gpuRenderer === null && !this._webGPUInitStarted) {
-      this._webGPUInitStarted = true
-      // Fire-and-forget: resolve on a future frame
-      getOrCreateWebGPURenderer(widget, widget.getContainer()).catch(() => {
-        // If WebGPU init fails, _webGPUInitStarted stays true so we don't
-        // keep retrying, and getWebGPURenderer(widget) will return null.
-      })
-    }
-
-    let activeRenderer: { resize(w: number, h: number): void; setData(b: BarRenderData[]): void; draw(...a: number[]): void } | null = null
-    let mainWebGLRenderer: ReturnType<typeof getOrCreateRenderer> = null
-
-    if (gpuRenderer !== null) {
-      activeRenderer = gpuRenderer
-      // First frame under WebGPU: destroy stale Worker/GL canvases to avoid DOM overlap.
-      if (!this._webGPUActive) {
-        this._webGPUActive = true
-        destroyWorkerRenderer(widget)
-        destroyRenderer(widget)
-      }
-    } else {
-      // ── Worker renderer (OffscreenCanvas) ────────────────────────────────
-      let renderer = getWorkerRenderer(widget)
-      if (renderer === null) {
-        renderer = getOrCreateWorkerRenderer(widget, widget.getContainer())
-      }
-      mainWebGLRenderer = renderer === null ? getOrCreateRenderer(widget, widget.getContainer()) : null
-      if (renderer === null && mainWebGLRenderer === null) return false
-      activeRenderer = (renderer ?? mainWebGLRenderer)!
-    }
-
-    // Sync canvas size with the widget bounding box
-    const { width, height } = widget.getBounding()
-    activeRenderer.resize(width, height)
-
-    // Transparent body colour → hollow candle (stroke types)
-    const TRANSPARENT = 'rgba(0,0,0,0)'
-
-    // Collect per-bar instance data
-    const visibleData = chartStore.getVisibleRangeDataList()
-    const barSpace    = chartStore.getBarSpace()
-
-    // P1-D: Reset bar pool — reuse pre-allocated BarRenderData slots this frame.
     const pool = this._barPool
     pool.reset()
-    const barRenderData: BarRenderData[] = []
-
-    // ── Bar color helper ──────────────────────────────────────────────────────
-    const buildBar = (
-      dataIndex: number,
-      x: number,
-      current: { open: number; high: number; low: number; close: number },
-      prevClose: number | undefined
-    ): BarRenderData => {
-      const { open, high, low, close } = current
-      const comparePrice = styles.compareRule === 'current_open' ? open : (prevClose ?? close)
-      let wickColor: string, bodyColor: string, borderColor: string
-      if (close > comparePrice) {
-        wickColor   = styles.upWickColor
-        bodyColor   = styles.upColor
-        borderColor = styles.upBorderColor
-      } else if (close < comparePrice) {
-        wickColor   = styles.downWickColor
-        bodyColor   = styles.downColor
-        borderColor = styles.downBorderColor
-      } else {
-        wickColor   = styles.noChangeWickColor
-        bodyColor   = styles.noChangeColor
-        borderColor = styles.noChangeBorderColor
-      }
-      const isHollow =
-        type === 'candle_stroke' ||
-        (type === 'candle_up_stroke'   && close > open) ||
-        (type === 'candle_down_stroke' && open  > close)
-      if (isHollow) bodyColor = TRANSPARENT
-      // P1-D: Allocate from pool instead of creating a new object
-      const slot = pool.alloc()
-      slot.dataIndex   = dataIndex
-      slot.centerX     = x
-      slot.open        = open
-      slot.high        = high
-      slot.low         = low
-      slot.close       = close
-      slot.wickColor   = wickColor
-      slot.bodyColor   = bodyColor
-      slot.borderColor = borderColor
-      return slot
-    }
-
-    // ── VBO overscan (Item 15) ────────────────────────────────────────────────
-    // For the main-thread WebGL renderer only: pre-load OVERSCAN = 64 bars
-    // before/after the visible range into the VBO so that small pans don't
-    // require a full O(N) VBO re-upload.
-    const OVERSCAN = 64
-    let visibleOffset = 0
-
-    if (mainWebGLRenderer !== null && visibleData.length > 0) {
-      const dataList = chartStore.getDataList()
-      const firstVis = visibleData[0]
-
-      // Overscan bars BEFORE the visible range (older bars, to the left)
-      const nBefore = Math.min(OVERSCAN, firstVis.dataIndex)
-      for (let k = nBefore; k >= 1; k--) {
-        const idx = firstVis.dataIndex - k
-        const current = dataList[idx]
-        if (!isValid(current)) continue
-        const prev = idx > 0 ? dataList[idx - 1] : null
-        const x = firstVis.x - k * barSpace.gapBar
-        barRenderData.push(buildBar(idx, x, current, prev?.close))
-      }
-      visibleOffset = barRenderData.length  // = nBefore (or fewer if some data is invalid)
-    }
-
-    // ── Visible bars ──────────────────────────────────────────────────────────
-    const visibleStart = barRenderData.length
-    for (const vd of visibleData) {
-      const { x, dataIndex: di, data: { current, prev } } = vd
+    const bars: BarRenderData[] = []
+    for (const { x, data: { current, prev } } of chartStore.getVisibleRangeDataList()) {
       if (!isValid(current)) continue
-      barRenderData.push(buildBar(di, x, current, prev?.close))
-    }
-    const visibleCount = barRenderData.length - visibleStart
-
-    if (mainWebGLRenderer !== null && visibleData.length > 0) {
-      const dataList = chartStore.getDataList()
-      const lastVis  = visibleData[visibleData.length - 1]
-
-      // Overscan bars AFTER the visible range (newer bars, to the right)
-      const nAfter = Math.min(OVERSCAN, dataList.length - 1 - lastVis.dataIndex)
-      for (let k = 1; k <= nAfter; k++) {
-        const idx = lastVis.dataIndex + k
-        const current = dataList[idx]
-        if (!isValid(current)) continue
-        const prev = dataList[idx - 1] ?? null
-        const x = lastVis.x + k * barSpace.gapBar
-        barRenderData.push(buildBar(idx, x, current, prev?.close))
+      const { open, high, low, close } = current
+      const comparePrice = styles.compareRule === 'current_open' ? open : (prev?.close ?? close)
+      // P1-D: Allocate from pool instead of creating a new object
+      const bar = pool.alloc()
+      if (close > comparePrice) {
+        bar.wickColor = styles.upWickColor
+        bar.bodyColor = styles.upColor
+        bar.borderColor = styles.upBorderColor
+      } else if (close < comparePrice) {
+        bar.wickColor = styles.downWickColor
+        bar.bodyColor = styles.downColor
+        bar.borderColor = styles.downBorderColor
+      } else {
+        bar.wickColor = styles.noChangeWickColor
+        bar.bodyColor = styles.noChangeColor
+        bar.borderColor = styles.noChangeBorderColor
       }
+      if (isHollowBar(type, open, close)) bar.bodyColor = 'transparent'
+      bar.centerX = x
+      bar.open = toReal(open)
+      bar.high = toReal(high)
+      bar.low = toReal(low)
+      bar.close = toReal(close)
+      bars.push(bar)
     }
 
+    const { width, height } = widget.getBounding()
+    renderer.resize(width, height)
+    renderer.setData(bars)
     // Phase 4.3 — pass Y-axis range as uniforms (O(1) on pan/zoom)
-    const yAxis = pane.getAxisComponent()
-    const displayRange = yAxis.getDisplayRange()
-    const animRealFrom = displayRange.realFrom
-    const animRealRange = displayRange.realTo - displayRange.realFrom
-
-    // OHLC render mode: compute tick half-size (matches Canvas2D formula)
-    let renderMode  = 0
-    let ohlcHalfSize = 0
-    if (type === 'ohlc') {
-      renderMode = 1
-      const { gapBar } = barSpace
-      let ohlcSize = Math.min(Math.max(Math.round(gapBar * 0.2), 1), 8)
-      if (ohlcSize > 2 && ohlcSize % 2 === 1) ohlcSize--
-      ohlcHalfSize = Math.floor(ohlcSize / 2)
-    }
-
-    // For the main WebGL renderer, pass overscan metadata to enable the VBO
-    // overscan fast path (skips full re-upload when panning by a few bars).
-    // Other renderers receive the full array without overscan params.
-    if (mainWebGLRenderer !== null) {
-      mainWebGLRenderer.setData(barRenderData, visibleOffset, visibleCount)
-    } else {
-      activeRenderer!.setData(barRenderData)
-    }
-    activeRenderer!.draw(animRealFrom, animRealRange, barSpace.halfGapBar, renderMode, ohlcHalfSize)
+    const { realFrom, realTo } = yAxis.getDisplayRange()
+    const [bottom, top] = yAxis.reverse ? [realTo, realFrom] : [realFrom, realTo]
+    const isOhlc = type === 'ohlc'
+    renderer.draw(bottom, top - bottom, barSpace.halfGapBar, isOhlc ? 1 : 0, isOhlc ? getOhlcSize(barSpace.gapBar) / 2 : 0)
     return true
   }
 
   override drawImp (ctx: CanvasRenderingContext2D): void {
-    const pane = this.getWidget().getPane()
-    const isMain = pane.getId() === PaneIdConstants.CANDLE
-    const chartStore = pane.getChart().getChartStore()
     const candleBarOptions = this.getCandleBarOptions()
-    if (candleBarOptions !== null) {
-      // WebGL fast path (Phase 4.2): handles candle_solid; falls back to Canvas2D otherwise
-      if (this._drawWithWebGL(candleBarOptions)) return
-
-      const { type, styles } = candleBarOptions
-      let ohlcSize = 0
-      let halfOhlcSize = 0
-      if (candleBarOptions.type === 'ohlc') {
-        const { gapBar } = chartStore.getBarSpace()
-        ohlcSize = Math.min(Math.max(Math.round(gapBar * 0.2), 1), 8)
-        if (ohlcSize > 2 && ohlcSize % 2 === 1) {
-          ohlcSize--
-        }
-        halfOhlcSize = Math.floor(ohlcSize / 2)
+    if (candleBarOptions === null) {
+      // On the candle pane the renderers belong to the candles, not to this view.
+      if (this.getWidget().getPane().getId() !== PaneIdConstants.CANDLE) {
+        destroyCandleRenderers(this.getWidget())
       }
-      const yAxis = pane.getAxisComponent()
-      this.eachChildren((visibleData, barSpace) => {
-        const { x, data: { current, prev } } = visibleData
-        if (isValid(current)) {
-          const { open, high, low, close } = current
-          const comparePrice = styles.compareRule === 'current_open' ? open : (prev?.close ?? close)
-          const colors: string[] = []
-          if (close > comparePrice) {
-            colors[0] = styles.upColor
-            colors[1] = styles.upBorderColor
-            colors[2] = styles.upWickColor
-          } else if (close < comparePrice) {
-            colors[0] = styles.downColor
-            colors[1] = styles.downBorderColor
-            colors[2] = styles.downWickColor
-          } else {
-            colors[0] = styles.noChangeColor
-            colors[1] = styles.noChangeBorderColor
-            colors[2] = styles.noChangeWickColor
-          }
-          const openY = yAxis.convertToPixel(open)
-          const closeY = yAxis.convertToPixel(close)
-          const priceY = [
-            openY, closeY,
-            yAxis.convertToPixel(high),
-            yAxis.convertToPixel(low)
-          ]
-          priceY.sort((a, b) => a - b)
-
-          const correction = barSpace.gapBar % 2 === 0 ? 1 : 0
-          let rects: Array<FigureCreate<RectAttrs | RectAttrs[], Partial<RectStyle>>> = []
-          switch (type) {
-            case 'candle_solid': {
-              rects = this._createSolidBar(x, priceY, barSpace, colors, correction)
-              break
-            }
-            case 'candle_stroke': {
-              rects = this._createStrokeBar(x, priceY, barSpace, colors, correction)
-              break
-            }
-            case 'candle_up_stroke': {
-              if (close > open) {
-                rects = this._createStrokeBar(x, priceY, barSpace, colors, correction)
-              } else {
-                rects = this._createSolidBar(x, priceY, barSpace, colors, correction)
-              }
-              break
-            }
-            case 'candle_down_stroke': {
-              if (open > close) {
-                rects = this._createStrokeBar(x, priceY, barSpace, colors, correction)
-              } else {
-                rects = this._createSolidBar(x, priceY, barSpace, colors, correction)
-              }
-              break
-            }
-            case 'ohlc': {
-              rects = [
-                {
-                  name: 'rect',
-                  attrs: [
-                    {
-                      x: x - halfOhlcSize,
-                      y: priceY[0],
-                      width: ohlcSize,
-                      height: priceY[3] - priceY[0]
-                    },
-                    {
-                      x: x - barSpace.halfGapBar,
-                      y: openY + ohlcSize > priceY[3] ? priceY[3] - ohlcSize : openY,
-                      width: barSpace.halfGapBar - halfOhlcSize,
-                      height: ohlcSize
-                    },
-                    {
-                      x: x + halfOhlcSize,
-                      y: closeY + ohlcSize > priceY[3] ? priceY[3] - ohlcSize : closeY,
-                      width: barSpace.halfGapBar - halfOhlcSize,
-                      height: ohlcSize
-                    }
-                  ],
-                  styles: { color: colors[0] }
-                }
-              ]
-              break
-            }
-          }
-          rects.forEach(rect => {
-            let handler: Nullable<EventHandler> = null
-            if (isMain) {
-              handler = {
-                mouseClickEvent: this._boundCandleBarClickEvent(visibleData)
-              }
-            }
-            this.createFigure(rect, handler ?? undefined)?.draw(ctx)
-          })
-        }
-      })
+      return
     }
+    if (this._drawWithGpu(candleBarOptions)) return
+    this.eachChildren((visibleData, barSpace) => {
+      this._createBar(visibleData, barSpace, candleBarOptions).forEach(rect => {
+        this.createFigure(rect)?.draw(ctx)
+      })
+    })
+  }
+
+  /** The rectangles that make up one bar. */
+  private _createBar (
+    visibleData: VisibleRangeData,
+    barSpace: BarSpace,
+    { type, styles }: CandleBarOptions
+  ): Array<FigureCreate<RectAttrs | RectAttrs[], Partial<RectStyle>>> {
+    const { x, data: { current, prev } } = visibleData
+    if (!isValid(current)) return []
+    const yAxis = this.getWidget().getPane().getAxisComponent()
+    const { open, high, low, close } = current
+    const comparePrice = styles.compareRule === 'current_open' ? open : (prev?.close ?? close)
+    const colors: string[] = []
+    if (close > comparePrice) {
+      colors[0] = styles.upColor
+      colors[1] = styles.upBorderColor
+      colors[2] = styles.upWickColor
+    } else if (close < comparePrice) {
+      colors[0] = styles.downColor
+      colors[1] = styles.downBorderColor
+      colors[2] = styles.downWickColor
+    } else {
+      colors[0] = styles.noChangeColor
+      colors[1] = styles.noChangeBorderColor
+      colors[2] = styles.noChangeWickColor
+    }
+    const openY = yAxis.convertToPixel(open)
+    const closeY = yAxis.convertToPixel(close)
+    const priceY = [
+      openY, closeY,
+      yAxis.convertToPixel(high),
+      yAxis.convertToPixel(low)
+    ]
+    priceY.sort((a, b) => a - b)
+
+    if (type === 'ohlc') {
+      const ohlcSize = getOhlcSize(barSpace.gapBar)
+      const halfOhlcSize = Math.floor(ohlcSize / 2)
+      return [
+        {
+          name: 'rect',
+          attrs: [
+            {
+              x: x - halfOhlcSize,
+              y: priceY[0],
+              width: ohlcSize,
+              height: priceY[3] - priceY[0]
+            },
+            {
+              x: x - barSpace.halfGapBar,
+              y: openY + ohlcSize > priceY[3] ? priceY[3] - ohlcSize : openY,
+              width: barSpace.halfGapBar - halfOhlcSize,
+              height: ohlcSize
+            },
+            {
+              x: x + halfOhlcSize,
+              y: closeY + ohlcSize > priceY[3] ? priceY[3] - ohlcSize : closeY,
+              width: barSpace.halfGapBar - halfOhlcSize,
+              height: ohlcSize
+            }
+          ],
+          styles: { color: colors[0] }
+        }
+      ]
+    }
+    const correction = barSpace.gapBar % 2 === 0 ? 1 : 0
+    return isHollowBar(type, open, close)
+      ? this._createStrokeBar(x, priceY, barSpace, colors, correction)
+      : this._createSolidBar(x, priceY, barSpace, colors, correction)
   }
 
   protected getCandleBarOptions (): Nullable<CandleBarOptions> {

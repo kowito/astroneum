@@ -1,10 +1,10 @@
 import { registerIndicator } from '@/engine/extension/indicator/index'
+import { createPluginViewport } from '@/engine/common/utils/pluginViewport'
 import { INDICATOR_PLUGIN_RUNTIME_KEY } from '@/constants'
 
 export { INDICATOR_PLUGIN_RUNTIME_KEY }
 
 import type { IndicatorTemplate } from '@/engine/component/Indicator'
-import type { CandleData } from '@/engine'
 
 import type { ChartPlugin, ChartPluginContext, IndicatorPlugin, Price, Timestamp, Viewport, Chart } from '@/types'
 
@@ -17,16 +17,15 @@ type IndicatorPluginRuntimeData = {
     (gl: WebGL2RenderingContext, output: unknown[], viewport: Viewport, vbo: WebGLBuffer) => void
   )
   figureKeys: string[] | null
+  /** Number of the last `calc` call, and of the one whose output is shown. */
+  calcCount: number
+  shownCalc: number
 }
 
 type NormalizedIndicatorRow = Record<string, number | null>
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value))
 }
 
 function normalizeIndicatorRow(value: unknown): NormalizedIndicatorRow {
@@ -39,12 +38,12 @@ function normalizeIndicatorRow(value: unknown): NormalizedIndicatorRow {
     Object.entries(value as Record<string, unknown>).forEach(([key, entry]) => {
       normalized[key] = isFiniteNumber(entry) ? entry : null
     })
-    if (Object.keys(normalized).length > 0) {
-      return normalized
-    }
+    return normalized
   }
 
-  return { [DEFAULT_FIGURE_KEY]: null }
+  // Nothing for this bar. A key here would become a figure of its own, next to
+  // the ones the other rows define.
+  return {}
 }
 
 function normalizeIndicatorOutput<TOutput>(
@@ -103,43 +102,6 @@ function createFigures(keys: readonly string[]): Array<{ key: string, title: str
   })
 }
 
-function buildViewport(
-  dataList: CandleData[],
-  visibleRange: { realFrom: number, realTo: number },
-  priceRange: { realFrom: number, realTo: number },
-  width: number,
-  height: number
-): Viewport {
-  const priceMin = Math.min(priceRange.realFrom, priceRange.realTo) as Price
-  const priceMax = Math.max(priceRange.realFrom, priceRange.realTo) as Price
-
-  if (dataList.length === 0) {
-    return {
-      priceMin,
-      priceMax,
-      timeMin: 0 as Timestamp,
-      timeMax: 0 as Timestamp,
-      resolution: [width, height]
-    }
-  }
-
-  const maxIndex = dataList.length - 1
-  const fromIndex = clamp(Math.floor(visibleRange.realFrom), 0, maxIndex)
-  const toExclusive = clamp(Math.ceil(visibleRange.realTo), 1, dataList.length)
-  const toIndex = clamp(toExclusive - 1, fromIndex, maxIndex)
-
-  const firstTimestamp = Number(dataList[fromIndex]?.timestamp ?? 0)
-  const lastTimestamp = Number(dataList[toIndex]?.timestamp ?? firstTimestamp)
-
-  return {
-    priceMin,
-    priceMax,
-    timeMin: Math.min(firstTimestamp, lastTimestamp) as Timestamp,
-    timeMax: Math.max(firstTimestamp, lastTimestamp) as Timestamp,
-    resolution: [width, height]
-  }
-}
-
 function getIndicatorRuntimeData(indicator: { extendData?: unknown }): IndicatorPluginRuntimeData | null {
   if (indicator.extendData === null || typeof indicator.extendData !== 'object') {
     return null
@@ -168,53 +130,65 @@ export function createIndicatorTemplateFromPlugin<TOutput>(
       plugin.renderGL?.(gl, output, viewport, vbo)
     }
 
+  const isPerBar = plugin.perBar !== false
+
   const template: IndicatorTemplate<NormalizedIndicatorRow, number> = {
     name: plugin.name,
     shortName: plugin.shortName ?? plugin.name,
     calcParams: [...(plugin.calcParams ?? [])],
-    figures: createFigures([DEFAULT_FIGURE_KEY]),
+    figures: isPerBar ? createFigures([DEFAULT_FIGURE_KEY]) : [],
     extendData: {
       [INDICATOR_PLUGIN_RUNTIME_KEY]: {
         output: [],
         renderGL,
-        figureKeys: null
+        figureKeys: null,
+        calcCount: 0,
+        shownCalc: 0
       }
     },
     calc(dataList, indicator) {
-      const rawOutput = plugin.calc(dataList, indicator.calcParams)
-      const latestOutput = Array.isArray(rawOutput) ? rawOutput : []
-
       const runtimeData = getIndicatorRuntimeData(indicator)
-      if (runtimeData !== null) {
-        runtimeData.output = latestOutput
+      const call = runtimeData === null ? 0 : ++runtimeData.calcCount
+
+      const toRows = (rawOutput: readonly TOutput[]): NormalizedIndicatorRow[] => {
+        const latestOutput = Array.isArray(rawOutput) ? rawOutput as TOutput[] : []
+        const normalizedRows = normalizeIndicatorOutput(isPerBar ? latestOutput : [], dataList.length)
+        // An async calc can finish after one that started later; the engine drops its rows.
+        if (runtimeData !== null) {
+          if (call < runtimeData.shownCalc) return normalizedRows
+          runtimeData.shownCalc = call
+          runtimeData.output = latestOutput
+        }
+        if (!isPerBar) return normalizedRows
+
+        const nextKeys = extractFigureKeys(normalizedRows)
+        // Per-instance figureKeys stored in extendData to avoid shared
+        // closure mutation across panes using the same indicator template.
+        const localKeys = runtimeData?.figureKeys ?? null
+        if (localKeys === null || !hasSameKeys(localKeys, nextKeys)) {
+          if (runtimeData !== null) runtimeData.figureKeys = nextKeys
+          indicator.figures = createFigures(nextKeys)
+        }
+        return normalizedRows
       }
 
-      const normalizedRows = normalizeIndicatorOutput(latestOutput, dataList.length)
-      const nextKeys = extractFigureKeys(normalizedRows)
-      // Per-instance figureKeys stored in extendData to avoid shared
-      // closure mutation across panes using the same indicator template.
-      let localKeys = runtimeData?.figureKeys ?? null
-      if (localKeys === null || !hasSameKeys(localKeys, nextKeys)) {
-        localKeys = nextKeys
-        if (runtimeData !== null) runtimeData.figureKeys = nextKeys
-        indicator.figures = createFigures(nextKeys)
-      }
-      return normalizedRows
+      const rawOutput = plugin.calc(dataList, indicator.calcParams)
+      return rawOutput instanceof Promise ? rawOutput.then(toRows) : toRows(rawOutput)
     }
   }
 
   if (render2D) {
-    template.draw = ({ ctx, chart, indicator, yAxis, bounding }) => {
+    template.draw = ({ ctx, chart, indicator, xAxis, yAxis, bounding }) => {
       const runtimeData = getIndicatorRuntimeData(indicator)
       const output = runtimeData !== null ? (runtimeData.output as TOutput[]) : []
-      const viewport = buildViewport(
-        chart.getDataList(),
-        chart.getVisibleRange(),
-        yAxis.getRange(),
-        Math.max(1, Math.floor(bounding.width)),
-        Math.max(1, Math.floor(bounding.height))
-      )
-      render2D(ctx, output, viewport)
+      const viewport = createPluginViewport(chart, xAxis, yAxis, bounding)
+      render2D(ctx, output, {
+        ...viewport,
+        priceMin: viewport.priceMin as Price,
+        priceMax: viewport.priceMax as Price,
+        timeMin: viewport.timeMin as Timestamp,
+        timeMax: viewport.timeMax as Timestamp
+      })
       return true
     }
   }

@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Cr {
   cr?: number
@@ -34,73 +35,45 @@ const currentRatio: IndicatorTemplate<Cr, number> = {
     { key: 'ma3', title: 'MA3: ', type: 'line' },
     { key: 'ma4', title: 'MA4: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
-
-    const ma1ForwardPeriod = Math.ceil(params[1] / 2.5 + 1)
-    const ma2ForwardPeriod = Math.ceil(params[2] / 2.5 + 1)
-    const ma3ForwardPeriod = Math.ceil(params[3] / 2.5 + 1)
-    const ma4ForwardPeriod = Math.ceil(params[4] / 2.5 + 1)
-    let ma1Sum = 0
-    const ma1List: number[] = []
-    let ma2Sum = 0
-    const ma2List: number[] = []
-    let ma3Sum = 0
-    const ma3List: number[] = []
-    let ma4Sum = 0
-    const ma4List: number[] = []
-    const result: Cr[] = []
-    dataList.forEach((candleData, dataIndex) => {
-      const currentRatioValue: Cr = {}
-      const prevData = dataList[dataIndex - 1] ?? candleData
-      const prevMid = (prevData.high + prevData.close + prevData.low + prevData.open) / 4
-
-      const highSubPreMid = Math.max(0, candleData.high - prevMid)
-
-      const preMidSubLow = Math.max(0, prevMid - candleData.low)
-
-      if (dataIndex >= params[0] - 1) {
-        if (preMidSubLow !== 0) {
-          currentRatioValue.cr = highSubPreMid / preMidSubLow * 100
-        } else {
-          currentRatioValue.cr = 0
-        }
-        ma1Sum += currentRatioValue.cr
-        ma2Sum += currentRatioValue.cr
-        ma3Sum += currentRatioValue.cr
-        ma4Sum += currentRatioValue.cr
-        if (dataIndex >= params[0] + params[1] - 2) {
-          ma1List.push(ma1Sum / params[1])
-          if (dataIndex >= params[0] + params[1] + ma1ForwardPeriod - 3) {
-            currentRatioValue.ma1 = ma1List[ma1List.length - 1 - ma1ForwardPeriod]
-          }
-          ma1Sum -= (result[dataIndex - (params[1] - 1)].cr ?? 0)
-        }
-        if (dataIndex >= params[0] + params[2] - 2) {
-          ma2List.push(ma2Sum / params[2])
-          if (dataIndex >= params[0] + params[2] + ma2ForwardPeriod - 3) {
-            currentRatioValue.ma2 = ma2List[ma2List.length - 1 - ma2ForwardPeriod]
-          }
-          ma2Sum -= (result[dataIndex - (params[2] - 1)].cr ?? 0)
-        }
-        if (dataIndex >= params[0] + params[3] - 2) {
-          ma3List.push(ma3Sum / params[3])
-          if (dataIndex >= params[0] + params[3] + ma3ForwardPeriod - 3) {
-            currentRatioValue.ma3 = ma3List[ma3List.length - 1 - ma3ForwardPeriod]
-          }
-          ma3Sum -= (result[dataIndex - (params[3] - 1)].cr ?? 0)
-        }
-        if (dataIndex >= params[0] + params[4] - 2) {
-          ma4List.push(ma4Sum / params[4])
-          if (dataIndex >= params[0] + params[4] + ma4ForwardPeriod - 3) {
-            currentRatioValue.ma4 = ma4List[ma4List.length - 1 - ma4ForwardPeriod]
-          }
-          ma4Sum -= (result[dataIndex - (params[4] - 1)].cr ?? 0)
-        }
-      }
-      result.push(currentRatioValue)
+  calc: stepByStep(({ dataList, rows, params }) => {
+    const n = params[0]
+    // Every average is plotted `forward` bars after the one it ends at.
+    const averages = (['ma1', 'ma2', 'ma3', 'ma4'] as const).map((key, k) => {
+      const period = params[k + 1]
+      return { key, period, forward: Math.ceil(period / 2.5 + 1), first: n + period - 2, values: [] as number[] }
     })
-    return result
-  }
+    const state = { sums: averages.map(() => 0) }
+
+    const prevMid = (i: number): number => {
+      const prevData = dataList[i - 1] ?? dataList[i]
+      return (prevData.high + prevData.low) / 2
+    }
+    return {
+      state,
+      step: (_, i, row) => {
+        if (i < n - 1) return
+        // Summed per bar, not rolled: float residue left by a rolling sum is not zero when the window is.
+        let highSubPreMidSum = 0
+        let preMidSubLowSum = 0
+        for (let j = i - (n - 1); j <= i; j++) {
+          const mid = prevMid(j)
+          highSubPreMidSum += Math.max(0, dataList[j].high - mid)
+          preMidSubLowSum += Math.max(0, mid - dataList[j].low)
+        }
+        const cr = preMidSubLowSum !== 0 ? highSubPreMidSum / preMidSubLowSum * 100 : 0
+        row.cr = cr
+        averages.forEach(({ key, period, forward, first, values }, k) => {
+          state.sums[k] += cr
+          if (i >= first) {
+            values[i - first] = state.sums[k] / period
+            if (i >= first + forward - 1) {
+              row[key] = values[i - first - forward]
+            }
+            state.sums[k] -= (rows[i - (period - 1)].cr ?? 0)
+          }
+        })
+      }
+    }
+  })
 }
 export default currentRatio

@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import type Nullable from '../common/Nullable'
 import type DeepPartial from '../common/DeepPartial'
 import type ExcludePickPartial from '../common/ExcludePickPartial'
@@ -195,8 +193,14 @@ export interface Overlay<E = unknown> extends OverlayEventCollection<E> {
 
 export type OverlayTemplate<E = unknown> = ExcludePickPartial<Omit<Overlay<E>, 'id' | 'groupId' | 'paneId' | 'points' | 'currentStep'>, 'name'>
 
-export type OverlayCreate<E = unknown> = ExcludePickPartial<Omit<Overlay<E>, 'currentStep' | 'totalStep' | 'createPointFigures' | 'createXAxisFigures' | 'createYAxisFigures' | 'performEventPressedMove' | 'performEventMoveForDrawing'>, 'name'>
-export type OverlayOverride<E = unknown> = Partial<Omit<Overlay<E>, 'currentStep' | 'totalStep' | 'createPointFigures' | 'createXAxisFigures' | 'createYAxisFigures' | 'performEventPressedMove' | 'performEventMoveForDrawing'>>
+/**
+ * Points given to a new overlay are the first ones of a drawing that the user
+ * completes, unless there are enough of them. `currentStep: -1` marks the
+ * overlay as complete anyway, e.g. to restore one that was ended early with a
+ * double click.
+ */
+export type OverlayCreate<E = unknown> = ExcludePickPartial<Omit<Overlay<E>, 'totalStep' | 'createPointFigures' | 'createXAxisFigures' | 'createYAxisFigures' | 'performEventPressedMove' | 'performEventMoveForDrawing'>, 'name'>
+export type OverlayOverride<E = unknown> = Partial<Omit<Overlay<E>, 'totalStep' | 'createPointFigures' | 'createXAxisFigures' | 'createYAxisFigures' | 'performEventPressedMove' | 'performEventMoveForDrawing'>>
 
 export type OverlayFilter<E = unknown> = Partial<Pick<Overlay<E>, 'id' | 'groupId' | 'name' | 'paneId'>>
 
@@ -204,17 +208,17 @@ export type OverlayInnerConstructor<E = unknown> = new () => OverlayImp<E>
 export type OverlayConstructor<E = unknown> = new () => Overlay<E>
 
 const OVERLAY_DRAW_STEP_START = 1
-const OVERLAY_DRAW_STEP_FINISHED = -1
+export const OVERLAY_DRAW_STEP_FINISHED = -1
 
 export const OVERLAY_ID_PREFIX = 'overlay_'
 
 export const OVERLAY_FIGURE_KEY_PREFIX = 'overlay_figure_'
 
 export default class OverlayImp<E = unknown> implements Overlay<E> {
-  id: string
+  id!: string
   groupId = ''
-  paneId: string
-  name: string
+  paneId!: string
+  name!: string
   totalStep = 1
   currentStep = OVERLAY_DRAW_STEP_START
   lock = false
@@ -226,7 +230,7 @@ export default class OverlayImp<E = unknown> implements Overlay<E> {
   mode: OverlayMode = 'normal'
   modeSensitivity = 8
   points: Array<Partial<Omit<Point, 'dataIndex'>>> = []
-  extendData: E
+  extendData!: E
   styles: Nullable<DeepPartial<OverlayStyle>> = null
   createPointFigures: Nullable<OverlayCreateFiguresCallback<E>> = null
   createXAxisFigures: Nullable<OverlayCreateFiguresCallback<E>> = null
@@ -251,7 +255,7 @@ export default class OverlayImp<E = unknown> implements Overlay<E> {
 
   private _prevZLevel = 0
 
-  private _prevOverlay: Overlay<E>
+  private _prevOverlay!: Overlay<E>
 
   private _prevPressedPoint: Nullable<Partial<Point>> = null
   private _prevPressedPoints: Array<Partial<Point>> = []
@@ -269,7 +273,7 @@ export default class OverlayImp<E = unknown> implements Overlay<E> {
     const {
       id,
       name,
-      currentStep: _,
+      currentStep,
       points,
       styles,
       ...others
@@ -292,10 +296,13 @@ export default class OverlayImp<E = unknown> implements Overlay<E> {
 
     if (isArray(points) && points.length > 0) {
       let repeatTotalStep = 0
+      const hasAllPoints = points.length >= this.totalStep - 1
       this.points = [...points]
-      if (points.length >= this.totalStep - 1) {
+      // An overlay that is complete stays complete, whatever its point count:
+      // dropping it back into drawing would hand it to the next click.
+      if (hasAllPoints || currentStep === OVERLAY_DRAW_STEP_FINISHED || !this.isDrawing()) {
         this.currentStep = OVERLAY_DRAW_STEP_FINISHED
-        repeatTotalStep = this.totalStep - 1
+        repeatTotalStep = Math.min(points.length, this.totalStep - 1)
       } else {
         this.currentStep = points.length + 1
         repeatTotalStep = points.length
@@ -313,7 +320,7 @@ export default class OverlayImp<E = unknown> implements Overlay<E> {
         }
       }
 
-      if (this.currentStep === OVERLAY_DRAW_STEP_FINISHED) {
+      if (hasAllPoints) {
         this.performEventPressedMove?.({
           currentStep: this.currentStep,
           mode: this.mode,
@@ -384,6 +391,9 @@ export default class OverlayImp<E = unknown> implements Overlay<E> {
 
   eventPressedPointMove (point: Partial<Point>, pointIndex: number): void {
     this.points[pointIndex].timestamp = point.timestamp
+    if (isNumber(point.dataIndex)) {
+      (this.points[pointIndex] as Partial<Point>).dataIndex = point.dataIndex
+    }
     if (isNumber(point.value)) {
       this.points[pointIndex].value = point.value
     }

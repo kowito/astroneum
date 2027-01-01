@@ -16,10 +16,46 @@ TradingView-class features, zero licensing fees, and MIT license.
 
 ![Astroneum chart — dark theme with multi-pane indicators](screenshort-2.png)
 
+## What's new in 0.6
+
+| | 0.5 | 0.6 |
+|---|---|---|
+| TradingView Pine Script | no, JavaScript scripts only | versions 1 to 6, strategies with a report included |
+| Drawing tools in apps built with Vite or webpack | 15 of 35 | all 35 |
+| Indicator lines and bars | Canvas2D | WebGPU or WebGL2, with Canvas2D as the fallback |
+| After a lost connection | gap in the chart | the missed bars are loaded |
+| OKX live prices | not updating | live |
+| Extended hours | not shown | shaded, with `SessionVisualizer` |
+| Languages | call `loadLocale()` first | set `locale`, and the chart loads it |
+| **Live ticks:** work per frame, 1 chart | 11.6 ms | 3.1 ms |
+| **Live ticks:** work per frame, 16 charts | 164 ms | 10 ms |
+| **Live ticks:** late frames, 1 chart on a CPU 4× slower | 57 of 80 | 0 of 80 |
+| Memory of a page with 2 charts of 2,000 bars | 73 MB | 7 MB |
+| Download of an app with one chart | 97 KB | 101 KB; the script engine loads when it is first used |
+
+<sub>Measured on 2 January 2027 with the published 0.5.0 and the 0.6.0 build: headless Chrome on an Apple M3 Pro, 20,000 bars
+per chart unless stated, with EMA, Bollinger Bands, volume, MACD and RSI. One tick per frame went to every chart. Memory is the
+JavaScript heap. Downloads are brotli-compressed, without React. Panning and zooming a single chart cost about the same in both
+versions.</sub>
+
+**Upgrading from 0.5.** Run `npm install astroneum@latest`; a `^0.5.0` range does not pick up 0.6 by itself. No export was
+removed, but check these first:
+
+- **Indicator values change.** RSI uses Wilder's averages, VWAP starts again every trading day on intraday charts, and about
+  a dozen other formulas were corrected. OKX derivatives report volume in the base currency instead of contracts.
+- **Renko, Kagi, range and point-and-figure charts** are built differently.
+- **Price alerts fire by themselves** for the symbols of open charts, without a call to `AlertManager.check()`.
+- **`UndoManager` restores drawings only**, not the symbol, period or other settings.
+- **Keyboard shortcuts** act on the chart that was clicked last.
+- **JavaScript scripts** are stopped after 2 seconds.
+- **Wrappers around a datafeed** have to pass on the new fourth argument of `subscribe`, `onReconnect`.
+
+The [changelog](https://github.com/kowito/astroneum/blob/main/CHANGELOG.md) lists every change.
+
 ## Features
 
 ### Chart Types
-- **Candlestick, OHLC, bar, area, line, Heikin-Ashi** — rendered via Canvas2D / WebGL2 with GPU acceleration
+- **Candlestick, OHLC, bar, area, line, Heikin-Ashi** — drawn on the GPU with WebGPU or WebGL2, or with Canvas2D
 - **Real-time line chart** — `styles={{ candle: { type: 'line' } }}` (or `'area'` for a filled line); the last point follows every datafeed tick
 - **Live Heikin-Ashi, Renko and Range bars** — wrap any datafeed with `createTransformedDatafeed(datafeed, …)`: history and live ticks are re-derived and streamed to the chart
 - **Non-time-based bars** — Renko, Kagi, Tick, Range, and Point & Figure generators
@@ -37,10 +73,10 @@ TradingView-class features, zero licensing fees, and MIT license.
 - **JavaScript indicators** — the script editor also takes plain JS with `ta.*` helpers
 
 ### Drawing Tools
-- **18 drawing tools** — trend lines, Fibonacci (circle, spiral, extension, segment, fan), Gann boxes, pitchforks, Elliott waves, harmonic patterns (ABCD, XABCD), and **measure/ruler tool**
+- **35 drawing tools** — trend lines, shapes, Fibonacci (circle, spiral, extension, segment, fan), Gann boxes, pitchforks, Elliott waves, harmonic patterns (ABCD, XABCD), and **measure/ruler tool**
 - **Magnet/Snap** — snap to bar OHLC within 8px, angle snap to 0°/30°/45°/60°/90°
 - **Drawing style presets** (7 built-in + custom) with live preview and per-drawing color
-- **Undo/Redo** — `UndoManager` with 50-entry depth via Ctrl+Z / Ctrl+Y
+- **Undo/Redo** — `UndoManager` with 50-entry depth; bind `undo()` and `redo()` to your own keys or buttons
 - **Copy/Paste drawings** — Ctrl+C/V across charts via clipboard
 - **Lock all drawings** toggle
 - **Session visualizer** — auto session high/low/open/close lines
@@ -55,8 +91,9 @@ TradingView-class features, zero licensing fees, and MIT license.
 
 ### Data & Performance
 - **History cache** — opt-in `historyCache` prop keeps loaded history per symbol in the Origin Private File System: reloads fetch only the newest bars, and the chart still opens with cached bars when the datafeed is down. Stored as compact `BarsCodec` frames (56 bytes per bar, volume included)
-- **Indicator acceleration** — MA, EMA, RSI, BOLL, VOL and MACD update only the changed bar on each live tick, always. Opt-in `configureIndicatorWorkers({ enabled: true })` also runs their full recomputes in Web Workers on series of 20 000+ bars, with results identical to the main-thread calculation
-- **GPU indicator rendering** — with WebGL2, solid indicator lines, histogram bars and the grid are drawn in one instanced draw call per layer, like the candles. Dashed, smooth and gradient figures use Canvas2D
+- **Indicator acceleration** — built-in indicators update only the changed bar on each live tick. Opt-in `configureIndicatorWorkers({ enabled: true })` also runs the full recomputes of MA, EMA, RSI, BOLL, VOL and MACD in Web Workers on series of 20 000+ bars, with results identical to the main-thread calculation
+- **GPU indicator rendering** — solid indicator lines and histogram bars are drawn with WebGPU (or WebGL2), in one instanced draw call per pane for each, like the candles. Dashed, smooth and gradient figures use Canvas2D
+- **Many charts on one page** — all charts share one WebGPU device, and a tick redraws only the layers that look different
 - **TickAnimator** — smooth close/high/low interpolation at 60fps
 - **TaskScheduler** with priority queue (data > indicator > overlay)
 
@@ -158,7 +195,7 @@ The pages below are the plain-Markdown versions, for reading on GitHub:
 | `theme` | `string` | `'dark'`, `'light'`, or `'high-contrast'` |
 | `barStyle` | `'candle' \| 'heikin_ashi'` | Candle rendering style |
 | `priceScale` | `'linear' \| 'log' \| 'percent' \| 'indexed'` | Price axis scale |
-| `locale` | `string` | BCP-47 locale (e.g. `'ja-JP'`) |
+| `locale` | `string` | Language, e.g. `'ja-JP'`; 18 are built in, and the chart loads the one it shows |
 | `drawingBarVisible` | `boolean` | Show drawing toolbar |
 | `mainIndicators` | `IndicatorDef[]` | Main pane indicators |
 | `subIndicators` | `string[]` | Sub-pane indicators (`['VOL', 'MACD', 'RSI']`); add `'LINE'` for a live close-price line chart pane under the candles |
@@ -209,12 +246,12 @@ import { createCompareIndicator }         from 'astroneum'  // compare symbols o
 
 | Browser | Minimum | Notes |
 |---------|---------|-------|
-| Chrome / Edge | 110+ | Full WebGL2, history cache, WebTransport |
-| Firefox | 115+ | Full WebGL2, history cache, WebTransport |
-| Safari | 16.4+ | Full WebGL2; history cache on 26+ |
+| Chrome / Edge | 110+ | WebGPU (113+), WebGL2, history cache, WebTransport |
+| Firefox | 115+ | WebGPU where the browser has it, WebGL2, history cache, WebTransport |
+| Safari | 16.4+ | WebGPU (26+), WebGL2; history cache on 26+ |
 | iOS Safari | 16.4+ | Touch + pinch |
 
-Graceful fallback: no WebGL2 → Canvas2D; no writable OPFS (older Safari, private browsing) → history loads from the datafeed as usual; no Web Workers → indicators stay on the main thread; no OffscreenCanvas → main-thread rendering.
+Graceful fallback: no WebGPU → WebGL2; no WebGL2 → Canvas2D; no writable OPFS (older Safari, private browsing) → history loads from the datafeed as usual; no Web Workers → indicators stay on the main thread; no OffscreenCanvas → main-thread rendering.
 
 ## Next.js Usage
 

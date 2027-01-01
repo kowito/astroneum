@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Sma {
   sma?: number
@@ -17,25 +18,23 @@ const simpleMovingAverage: IndicatorTemplate<Sma, number> = {
     { key: 'sma', title: 'SMA: ', type: 'line' }
   ],
   shouldOhlc: true,
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
-    let closeSum = 0
-    let smaValue = 0
-    return dataList.map((candleData, i) => {
-      const sma: Sma = {}
-      const close = candleData.close
-      closeSum += close
-      if (i >= params[0] - 1) {
-        if (i > params[0] - 1) {
-          smaValue = (close * params[1] + smaValue * (params[0] - params[1] + 1)) / (params[0] + 1)
+  calc: stepByStep(({ params }) => {
+    const [n, weight] = params
+    const state = { closeSum: 0, sma: 0 }
+    return {
+      state,
+      step: ({ close }, i, row) => {
+        state.closeSum += close
+        if (i < n - 1) return
+        if (i > n - 1) {
+          state.sma = (close * weight + state.sma * (n - weight + 1)) / (n + 1)
         } else {
-          smaValue = closeSum / params[0]
+          state.sma = state.closeSum / n
         }
-        sma.sma = smaValue
+        row.sma = state.sma
       }
-      return sma
-    })
-  }
+    }
+  })
 }
 
 export default simpleMovingAverage

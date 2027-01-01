@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Dema {
   dema?: number
@@ -21,32 +22,25 @@ const doubleExponentialMovingAverage: IndicatorTemplate<Dema, number> = {
   figures: [
     { key: 'dema', title: 'DEMA: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
+  calc: stepByStep(({ params }) => {
     const n = params[0]
-    let closeSum = 0
-    let ema1 = 0
-    let ema2 = 0
-    const result: Dema[] = []
-    dataList.forEach((candleData, i) => {
-      const demaResult: Dema = {}
-      const close = candleData.close
-      closeSum += close
-      if (i >= n - 1) {
+    const state = { closeSum: 0, ema1: 0, ema2: 0 }
+    return {
+      state,
+      step: ({ close }, i, row) => {
+        state.closeSum += close
+        if (i < n - 1) return
         if (i > n - 1) {
-          const prevEma1 = ema1
-          ema1 = (2 * close + (n - 1) * ema1) / (n + 1)
-          ema2 = (2 * prevEma1 + (n - 1) * ema2) / (n + 1)
+          state.ema1 = (2 * close + (n - 1) * state.ema1) / (n + 1)
+          state.ema2 = (2 * state.ema1 + (n - 1) * state.ema2) / (n + 1)
         } else {
-          ema1 = closeSum / n
-          ema2 = ema1
+          state.ema1 = state.closeSum / n
+          state.ema2 = state.ema1
         }
-        demaResult.dema = 2 * ema1 - ema2
+        row.dema = 2 * state.ema1 - state.ema2
       }
-      result.push(demaResult)
-    })
-    return result
-  }
+    }
+  })
 }
 
 export default doubleExponentialMovingAverage

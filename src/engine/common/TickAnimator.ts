@@ -9,7 +9,8 @@
  *   targeting 60–120 fps via requestAnimationFrame.
  *
  * Design rules (per SKILL.md):
- *   - Zero allocations inside the rAF loop — all state is pre-allocated
+ *   - One small object per frame and no other allocation: consumers keep the bars
+ *     they are given, so a frame object must never be written to again
  *   - Uses `performance.now()` for sub-millisecond frame timing
  *   - Single rAF handle — never stacks multiple loops
  *   - Price fields use the branded Price type (compatible with engine CandleData)
@@ -60,7 +61,7 @@ export class TickAnimator {
   private readonly _duration: number
   private readonly _easing: 'easeOut' | 'linear'
 
-  // ─── Animation state — all pre-allocated, zero rAF-loop allocation ───────
+  // ─── Animation state ─────────────────────────────────────────────────────
 
   /** Snapshot of the bar at the moment the last tick arrived (animation start). */
   private _fromClose = 0
@@ -77,13 +78,6 @@ export class TickAnimator {
   private _open = 0
   private _volume = 0
   private _turnover = 0
-
-  /** Reused output object — written in-place every rAF frame. No allocation.
-   * @warning Consumers MUST NOT retain or mutate this object. It is reused
-   * across frames — storing a reference will see stale/corrupted data. */
-  private readonly _frame: CandleData = {
-    timestamp: 0, open: 0, high: 0, low: 0, close: 0, volume: 0, turnover: 0
-  }
 
   private _startTime = 0
   private _rafId: number | null = null
@@ -106,11 +100,17 @@ export class TickAnimator {
    */
   feed(next: CandleData): void {
     const nextTimestamp = next.timestamp as number
+    // A late tick for a closed bar can't be drawn: the chart only takes updates
+    // for its last bar. Letting it in would restart the animation from there.
+    if (this._timestamp !== 0 && nextTimestamp < this._timestamp) return
     const newBar = this._timestamp !== 0 && nextTimestamp !== this._timestamp
 
     // Never blend high/low across different bars: reset interpolation origin
     // when timestamp changes, otherwise previous bar extremes leak into new bar.
     if (newBar) {
+      // The previous bar can't animate any further. Deliver its final values now, or
+      // it keeps whatever frame was drawn last (none at all in a background tab).
+      if (this._running) this._emit(1)
       const open = next.open as number
       this._fromClose = open
       this._fromHigh = open
@@ -159,6 +159,7 @@ export class TickAnimator {
     }
     this._running = false
     // Reset target state so next feed() starts clean
+    this._timestamp = 0
     this._fromClose = 0
     this._fromHigh = 0
     this._fromLow = 0
@@ -175,33 +176,31 @@ export class TickAnimator {
     return this._easing === 'linear' ? t : easeOut(t)
   }
 
+  /** Deliver the bar at progress `t`; at 1 it carries the exact target values. */
+  private _emit(t: number): void {
+    const done = t >= 1
+    this._onFrame({
+      timestamp: this._timestamp,
+      open: this._open,
+      high: done ? this._toHigh : lerp(this._fromHigh, this._toHigh, t),
+      low: done ? this._toLow : lerp(this._fromLow, this._toLow, t),
+      close: done ? this._toClose : lerp(this._fromClose, this._toClose, t),
+      volume: this._volume,
+      turnover: this._turnover
+    })
+  }
+
   private _tick(): void {
     this._rafId = null
     if (!this._running) return
 
     const t = this._elapsed()
+    if (t >= 1) this._running = false
+    this._emit(t)
 
-    // Write interpolated values into the pre-allocated frame object
-    this._frame.timestamp = this._timestamp as CandleData['timestamp']
-    this._frame.open = this._open as CandleData['open']
-    this._frame.close = lerp(this._fromClose, this._toClose, t) as CandleData['close']
-    this._frame.high = lerp(this._fromHigh, this._toHigh, t) as CandleData['high']
-    this._frame.low = lerp(this._fromLow, this._toLow, t) as CandleData['low']
-    this._frame.volume = this._volume as CandleData['volume']
-    this._frame.turnover = this._turnover as CandleData['turnover']
-
-    this._onFrame(this._frame)
-
-    if (t < 1) {
-      // Continue loop until animation completes
+    // onFrame may have cancelled the animation, or fed a tick that scheduled a frame.
+    if (this._running && this._rafId === null) {
       this._rafId = requestAnimationFrame(this._tick)
-    } else {
-      // Animation done — emit exact final values
-      this._frame.close = this._toClose as CandleData['close']
-      this._frame.high = this._toHigh as CandleData['high']
-      this._frame.low = this._toLow as CandleData['low']
-      this._onFrame(this._frame)
-      this._running = false
     }
   }
 }

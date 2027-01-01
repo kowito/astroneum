@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { type Component } from '@/react-shared'
 
@@ -16,11 +16,11 @@ export interface PeriodBarProps {
   onSymbolClick: () => void
   onPeriodChange: (period: Period) => void
   onIndicatorClick: () => void
-  onScriptClick?: () => void
   onTimezoneClick: () => void
   onSettingClick: () => void
   onScreenshotClick: () => void
   onAlertClick?: () => void
+  onScriptClick?: () => void
 }
 
 const fullscreenEvents = ['fullscreenchange', 'mozfullscreenchange', 'webkitfullscreenchange', 'msfullscreenchange'] as const
@@ -39,17 +39,25 @@ function exitFullScreen () {
   void (exitFullscreenFn as (() => Promise<void>) | undefined)?.call(document)
 }
 
+function getFullScreenElement (): Element | null {
+  const vendorDocument = document as Document & Partial<Record<'webkitFullscreenElement' | 'mozFullScreenElement' | 'msFullscreenElement', Element | null>>
+  return document.fullscreenElement ?? vendorDocument.webkitFullscreenElement ??
+    vendorDocument.mozFullScreenElement ?? vendorDocument.msFullscreenElement ?? null
+}
+
 function periodsEqual (a: Period, b: Period): boolean {
   return a.multiplier === b.multiplier && a.timespan === b.timespan
 }
 
 const PeriodBar: Component<PeriodBarProps> = props => {
-  let ref: Node
+  const ref = useRef<HTMLDivElement | null>(null)
 
   const [fullScreen, setFullScreen] = useState(false)
 
   const fullScreenChange = (): void => {
-    setFullScreen(document.fullscreenElement !== null)
+    // The page may also show something else in full screen, or an element around the chart.
+    const element = getFullScreenElement()
+    setFullScreen(element !== null && element === ref.current?.parentElement)
   }
 
   useEffect(() => {
@@ -62,7 +70,7 @@ const PeriodBar: Component<PeriodBarProps> = props => {
 
   return (
     <div
-      ref={el => { ref = el }}
+      ref={el => { ref.current = el }}
       role="toolbar"
       aria-label="Chart toolbar"
       className="astroneum-period-bar">
@@ -111,6 +119,7 @@ const PeriodBar: Component<PeriodBarProps> = props => {
         role="button"
         tabIndex={0}
         aria-label={i18n('indicator', props.locale)}
+        title={i18n('indicator', props.locale)}
         onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); props.onIndicatorClick() } }}
         onClick={props.onIndicatorClick}>
         <svg viewBox="0 0 20 20">
@@ -124,6 +133,7 @@ const PeriodBar: Component<PeriodBarProps> = props => {
           role="button"
           tabIndex={0}
           aria-label={i18n('script_editor', props.locale)}
+          title={i18n('script_editor', props.locale)}
           onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); props.onScriptClick?.() } }}
           onClick={props.onScriptClick}>
           <svg viewBox="0 0 20 20">
@@ -137,6 +147,7 @@ const PeriodBar: Component<PeriodBarProps> = props => {
         role="button"
         tabIndex={0}
         aria-label={i18n('timezone', props.locale)}
+        title={i18n('timezone', props.locale)}
         onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); props.onTimezoneClick() } }}
         onClick={props.onTimezoneClick}>
         <svg width="20" height="20" viewBox="0 0 20 20">
@@ -151,6 +162,7 @@ const PeriodBar: Component<PeriodBarProps> = props => {
         role="button"
         tabIndex={0}
         aria-label={i18n('setting', props.locale)}
+        title={i18n('setting', props.locale)}
         onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); props.onSettingClick() } }}
         onClick={props.onSettingClick}>
         <svg viewBox="0 0 20 20">
@@ -163,6 +175,7 @@ const PeriodBar: Component<PeriodBarProps> = props => {
         role="button"
         tabIndex={0}
         aria-label={i18n('screenshot', props.locale)}
+        title={i18n('screenshot', props.locale)}
         onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); props.onScreenshotClick() } }}
         onClick={props.onScreenshotClick}>
         <svg viewBox="0 0 20 20">
@@ -176,6 +189,7 @@ const PeriodBar: Component<PeriodBarProps> = props => {
           role="button"
           tabIndex={0}
           aria-label={i18n('alerts', props.locale)}
+          title={i18n('alerts', props.locale)}
           onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); props.onAlertClick?.() } }}
           onClick={props.onAlertClick}>
           <svg viewBox="0 0 20 20">
@@ -186,9 +200,10 @@ const PeriodBar: Component<PeriodBarProps> = props => {
       )}
       <div
         className='item tools'
+        title={i18n(fullScreen ? 'exit_full_screen' : 'full_screen', props.locale)}
         onClick={() => {
           if (!fullScreen) {
-            const el = ref?.parentElement
+            const el = ref.current?.parentElement
             if (el) { enterFullScreen(el) }
           } else {
             exitFullScreen()

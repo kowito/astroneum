@@ -1,5 +1,5 @@
 import type { Coordinate, Bounding, LineAttrs, TextAttrs } from '@/types'
-import { utils } from '@/engine'
+import { getLinearSlopeIntercept, getLinearYFromCoordinates } from '@/engine/extension/figure/line'
 
 export function getRotateCoordinate (coordinate: Coordinate, targetCoordinate: Coordinate, angle: number): Coordinate {
   const x = (coordinate.x - targetCoordinate.x) * Math.cos(angle) - (coordinate.y - targetCoordinate.y) * Math.sin(angle) + targetCoordinate.x
@@ -25,12 +25,12 @@ export function getRayLine (coordinates: Coordinate[], bounding: Bounding): Line
     } else if (coordinates[0].x > coordinates[1].x) {
       coordinate = {
         x: 0,
-        y: utils.getLinearYFromCoordinates(coordinates[0], coordinates[1], { x: 0, y: coordinates[0].y })
+        y: getLinearYFromCoordinates(coordinates[0], coordinates[1], { x: 0, y: coordinates[0].y })
       }
     } else {
       coordinate = {
         x: bounding.width,
-        y: utils.getLinearYFromCoordinates(coordinates[0], coordinates[1], { x: bounding.width, y: coordinates[0].y })
+        y: getLinearYFromCoordinates(coordinates[0], coordinates[1], { x: bounding.width, y: coordinates[0].y })
       }
     }
     return { coordinates: [coordinates[0], coordinate] }
@@ -42,7 +42,7 @@ export const OVERLAY_FILL_COLOR = 'rgba(22, 119, 255, 0.08)'
 
 export function getOffsetAngle (c0: Coordinate, c1: Coordinate): number {
   const flag = c1.x > c0.x ? 0 : 1
-  const kb = utils.getLinearSlopeIntercept(c0, c1)
+  const kb = getLinearSlopeIntercept(c0, c1)
   if (kb) {
     return Math.atan(kb[0]) + Math.PI * flag
   }
@@ -63,13 +63,16 @@ export function fibonacciLines (
   valueDif: number,
   baseValue: number,
   pricePrecision: number,
+  yAxis?: { convertToPixel: (value: number) => number } | null,
 ): { lines: LineAttrs[]; texts: TextAttrs[] } {
   const textX = coordEnd.x > coordStart.x ? coordStart.x : coordEnd.x
   const lines: LineAttrs[] = []
   const texts: TextAttrs[] = []
   percents.forEach(p => {
-    const y = coordEnd.y + yDif * p
-    const price = (baseValue + valueDif * p).toFixed(pricePrecision)
+    const value = baseValue + valueDif * p
+    // Asked from the axis: on a logarithmic one the levels are not evenly spread.
+    const y = yAxis?.convertToPixel(value) ?? coordEnd.y + yDif * p
+    const price = value.toFixed(pricePrecision)
     lines.push({ coordinates: [{ x: coordStart.x, y }, { x: coordEnd.x, y }] })
     texts.push({ x: textX, y, text: `${price} (${(p * 100).toFixed(1)}%)`, baseline: 'bottom' })
   })

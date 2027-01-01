@@ -57,6 +57,7 @@ interface Subscription {
   symbol: SymbolInfo
   period: Period
   callback: DatafeedSubscribeCallback
+  onReconnect: (() => void) | undefined
   /** Bars received since the last delivery, newest version per timestamp. */
   pending: Map<number, CandleData>
   flushScheduled: boolean
@@ -152,14 +153,15 @@ export class WebTransportDatafeed implements Datafeed {
     return bars
   }
 
-  subscribe (symbol: SymbolInfo, period: Period, callback: DatafeedSubscribeCallback): void {
+  subscribe (symbol: SymbolInfo, period: Period, callback: DatafeedSubscribeCallback, onReconnect?: () => void): void {
     const key = subscriptionKey(symbol, period)
     const existing = this._subscriptions.get(key)
     if (existing !== undefined) {
       existing.callback = callback
+      existing.onReconnect = onReconnect
       return
     }
-    const sub: Subscription = { id: ++this._nextId, symbol, period, callback, pending: new Map(), flushScheduled: false }
+    const sub: Subscription = { id: ++this._nextId, symbol, period, callback, onReconnect, pending: new Map(), flushScheduled: false }
     this._subscriptions.set(key, sub)
     this._byId.set(sub.id, sub)
     this._sendControl(() => this._subscribeMessage(sub))
@@ -204,8 +206,9 @@ export class WebTransportDatafeed implements Datafeed {
   private _sendControl (message: () => Record<string, unknown>): void {
     this._control = this._control
       .then(async () => { await this._request(message()) })
-      // A failed request is retried by the re-subscribe that follows a reconnect.
-      .catch(() => undefined)
+      // A failed request is retried by the re-subscribe that follows a reconnect. When
+      // there was no connection to lose, nothing else would schedule that reconnect.
+      .catch(() => { if (this._transport === null) this._scheduleReconnect() })
   }
 
   private async _connected (): Promise<WebTransportLike> {
@@ -222,6 +225,11 @@ export class WebTransportDatafeed implements Datafeed {
     }
     const transport = new WebTransport(this._url, this._transportOptions)
     await transport.ready
+    if (this._closed) {
+      // close() ran while connecting and had no transport to close yet.
+      transport.close()
+      throw new Error('[WebTransportDatafeed] closed')
+    }
     this._transport = transport
     this._reconnectDelay = this._initialDelay
     void this._acceptStreams(transport)
@@ -318,7 +326,12 @@ export class WebTransportDatafeed implements Datafeed {
     this._reconnectTimer = setTimeout(() => {
       this._reconnectTimer = null
       this._connected().then(
-        () => { this._subscriptions.forEach(sub => { this._sendControl(() => this._subscribeMessage(sub)) }) },
+        () => {
+          this._subscriptions.forEach(sub => {
+            this._sendControl(() => this._subscribeMessage(sub))
+            sub.onReconnect?.()
+          })
+        },
         () => { this._scheduleReconnect() }
       )
     }, delay)

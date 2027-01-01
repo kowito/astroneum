@@ -1,16 +1,25 @@
 import type Bounding from '../common/Bounding'
 import type { AxisStyle, Styles } from '../common/Styles'
+import { countFontLoads } from '../common/utils/canvas'
 
 import type { LineAttrs } from '../extension/figure/line'
 import type { TextAttrs } from '../extension/figure/text'
 
 import type { AxisTick, Axis } from '../component/Axis'
 
-import type DrawWidget from '../widget/DrawWidget'
-
 import View from './View'
 
 export default abstract class AxisView<C extends Axis = Axis> extends View<C> {
+  /** Everything that drawImp() depends on, apart from the size of the canvas. */
+  getContent (): string {
+    const pane = this.getWidget().getPane()
+    return JSON.stringify([
+      this.getAxisStyles(pane.getChart().getStyles()),
+      pane.getAxisComponent().getTicks().map(({ coord, text }) => [coord, text]),
+      countFontLoads()
+    ])
+  }
+
   override drawImp (ctx: CanvasRenderingContext2D, extend: unknown[]): void {
     const widget = this.getWidget()
     const pane = widget.getPane()
@@ -39,32 +48,11 @@ export default abstract class AxisView<C extends Axis = Axis> extends View<C> {
         }
         if (styles.tickText.show) {
           const texts = this.createTickTexts(ticks, bounding, styles)
-          // Prefer GPU text via TextWebGLRenderer; fall back to Canvas2D.
-          const tr = (widget as DrawWidget).getTextRenderer()
-          if (tr !== null) {
-            const ts = styles.tickText
-            const color: string = ts.color ?? '#888888'
-            const fontSize: number = ts.size ?? 12
-            const fontFamily: string = ts.family ?? 'Helvetica Neue'
-            for (const t of texts) {
-              tr.queue({
-                text: t.text,
-                x: t.x,
-                y: t.y,
-                fontSize,
-                fontFamily,
-                color,
-                align: t.align,
-                baseline: t.baseline
-              })
-            }
-          } else {
-            this.createFigure({
-              name: 'text',
-              attrs: texts,
-              styles: styles.tickText
-            })?.draw(ctx)
-          }
+          this.createFigure({
+            name: 'text',
+            attrs: texts,
+            styles: styles.tickText
+          })?.draw(ctx)
         }
       }
     }

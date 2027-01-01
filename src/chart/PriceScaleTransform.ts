@@ -63,9 +63,8 @@ export function untransformPrice(
   switch (mode) {
     case 'linear': return value
     case 'log': return exp(value)
-    case 'percent':
-    case 'indexed':
-      return basePrice * (1 + value / 100)
+    case 'percent': return basePrice * (1 + value / 100)
+    case 'indexed': return basePrice * value / 100
     default: return value
   }
 }

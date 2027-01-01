@@ -1,10 +1,6 @@
-// @ts-nocheck
-
-import type {
-  TooltipLegend, TooltipLegendChild
-} from '../common/Styles'
+import type { CandleTooltipLegendsCustomCallback, TooltipLegend, TooltipLegendChild } from '../common/Styles'
 import { formatPrecision, formatTemplateString } from '../common/utils/format'
-import { createFont, cachedTextWidth } from '../common/utils/canvas'
+import { createFont, measureTextWidth } from '../common/utils/canvas'
 import { isFunction, isObject, isValid } from '../common/utils/typeChecks'
 import { PeriodTypeCrosshairTooltipFormat } from '../common/Period'
 import { SymbolDefaultPrecisionConstants } from '../common/SymbolInfo'
@@ -90,8 +86,9 @@ export default class CandleTooltipView extends IndicatorTooltipView {
       // TradingView style: build combined row [date, O, H, L, C, ...]
       const legends = this._getCandleTooltipLegends()
       if (tooltipTitleStyles.show) {
-        const { type = '', span = '' } = chartStore.getPeriod() ?? {}
-        const text = formatTemplateString(tooltipTitleStyles.template, { ...chartStore.getSymbol(), period: `${span}${i18n(type, chartStore.getLocale())}` })
+        const period = chartStore.getPeriod()
+        const periodText = isValid(period) ? `${period.multiplier}${i18n(period.timespan, chartStore.getLocale())}` : ''
+        const text = formatTemplateString(tooltipTitleStyles.template, { ...chartStore.getSymbol(), period: periodText })
         const color = tooltipTitleStyles.color
         legends.unshift({ title: { text: '', color }, value: { text, color } })
       }
@@ -169,12 +166,12 @@ export default class CandleTooltipView extends IndicatorTooltipView {
       let rectWidth = 0
       let rectHeight = 0
       if (isDrawCandleTooltip) {
-        ctx.font = createFont(baseLegendSize, baseLegendWeight, baseLegendFamily)
+        const font = createFont(baseLegendSize, baseLegendWeight, baseLegendFamily)
         candleLegends.forEach(data => {
           const title = data.title as TooltipLegendChild
           const value = data.value as TooltipLegendChild
           const text = `${title.text}${value.text}`
-          const labelWidth = cachedTextWidth(ctx, text) + baseLegendMarginLeft + baseLegendMarginRight
+          const labelWidth = measureTextWidth(text, font) + baseLegendMarginLeft + baseLegendMarginRight
           maxTextWidth = Math.max(maxTextWidth, labelWidth)
         })
         rectHeight += ((baseLegendMarginBottom + baseLegendMarginTop + baseLegendSize) * candleLegends.length)
@@ -192,7 +189,7 @@ export default class CandleTooltipView extends IndicatorTooltipView {
       const indicatorLegendsArray: TooltipLegend[][] = []
       if (isDrawIndicatorTooltip) {
         const indicators = chartStore.getIndicatorsByPaneId(pane.getId())
-        ctx.font = createFont(indicatorLegendSize, indicatorLegendWeight, indicatorLegendFamily)
+        const font = createFont(indicatorLegendSize, indicatorLegendWeight, indicatorLegendFamily)
         indicators.forEach(indicator => {
           const tooltipDataLegends = this.getIndicatorTooltipData(indicator).legends
           indicatorLegendsArray.push(tooltipDataLegends)
@@ -200,7 +197,7 @@ export default class CandleTooltipView extends IndicatorTooltipView {
             const title = data.title as TooltipLegendChild
             const value = data.value as TooltipLegendChild
             const text = `${title.text}${value.text}`
-            const textWidth = cachedTextWidth(ctx, text) + indicatorLegendMarginLeft + indicatorLegendMarginRight
+            const textWidth = measureTextWidth(text, font) + indicatorLegendMarginLeft + indicatorLegendMarginRight
             maxTextWidth = Math.max(maxTextWidth, textWidth)
             rectHeight += (indicatorLegendMarginTop + indicatorLegendMarginBottom + indicatorLegendSize)
           })
@@ -388,21 +385,21 @@ export default class CandleTooltipView extends IndicatorTooltipView {
       change: prevClose === 0 ? defaultValue : `${thousandsSeparator.format(formatPrecision(changeValue / prevClose * 100))}%`
     }
     const legends = (
-      isFunction(template)
+      isFunction<CandleTooltipLegendsCustomCallback>(template)
         ? template({ prev, current, next: dataList[dataIndex + 1] ?? null }, styles)
         : template
     )
     return legends.map(({ title, value }) => {
       let titleLegend: TooltipLegendChild = { text: '', color: textColor }
       if (isObject(title)) {
-        titleLegend = { ...title }
+        titleLegend = { ...title as TooltipLegendChild }
       } else {
         titleLegend.text = title
       }
       titleLegend.text = i18n(titleLegend.text, locale)
       let valueLegend: TooltipLegendChild = { text: defaultValue, color: textColor }
       if (isObject(value)) {
-        valueLegend = { ...value }
+        valueLegend = { ...value as TooltipLegendChild }
       } else {
         valueLegend.text = value
       }

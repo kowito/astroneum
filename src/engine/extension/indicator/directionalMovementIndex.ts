@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Dmi {
   pdi?: number
@@ -42,73 +43,62 @@ const directionalMovementIndex: IndicatorTemplate<Dmi, number> = {
     { key: 'adx', title: 'ADX: ', type: 'line' },
     { key: 'adxr', title: 'ADXR: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
-    let trSum = 0
-    let hSum = 0
-    let lSum = 0
-    let mtr = 0
-    let dmp = 0
-    let dmm = 0
-    let dxSum = 0
-    let adx = 0
-    const result: Dmi[] = []
-    dataList.forEach((candleData, i) => {
-      const dmi: Dmi = {}
-      const prevCandleData = dataList[i - 1] ?? candleData
-      const preClose = prevCandleData.close
-      const high = candleData.high
-      const low = candleData.low
-      const hl = high - low
-      const hcy = Math.abs(high - preClose)
-      const lcy = Math.abs(preClose - low)
-      const hhy = high - prevCandleData.high
-      const lyl = prevCandleData.low - low
-      const tr = Math.max(Math.max(hl, hcy), lcy)
-      const h = (hhy > 0 && hhy > lyl) ? hhy : 0
-      const l = (lyl > 0 && lyl > hhy) ? lyl : 0
-      trSum += tr
-      hSum += h
-      lSum += l
-      if (i >= params[0] - 1) {
-        if (i > params[0] - 1) {
-          mtr = mtr - mtr / params[0] + tr
-          dmp = dmp - dmp / params[0] + h
-          dmm = dmm - dmm / params[0] + l
+  calc: stepByStep(({ dataList, rows, params }) => {
+    const [n, back] = params
+    const state = { trSum: 0, hSum: 0, lSum: 0, mtr: 0, dmp: 0, dmm: 0, dxSum: 0, adx: 0 }
+    return {
+      state,
+      step: (bar, i, row) => {
+        const prev = dataList[i - 1] ?? bar
+        const { high, low } = bar
+        const hl = high - low
+        const hcy = Math.abs(high - prev.close)
+        const lcy = Math.abs(prev.close - low)
+        const hhy = high - prev.high
+        const lyl = prev.low - low
+        const tr = Math.max(Math.max(hl, hcy), lcy)
+        const h = (hhy > 0 && hhy > lyl) ? hhy : 0
+        const l = (lyl > 0 && lyl > hhy) ? lyl : 0
+        state.trSum += tr
+        state.hSum += h
+        state.lSum += l
+        if (i < n - 1) return
+        if (i > n - 1) {
+          state.mtr = state.mtr - state.mtr / n + tr
+          state.dmp = state.dmp - state.dmp / n + h
+          state.dmm = state.dmm - state.dmm / n + l
         } else {
-          mtr = trSum
-          dmp = hSum
-          dmm = lSum
+          state.mtr = state.trSum
+          state.dmp = state.hSum
+          state.dmm = state.lSum
         }
         let pdi = 0
         let mdi = 0
-        if (mtr !== 0) {
-          pdi = dmp * 100 / mtr
-          mdi = dmm * 100 / mtr
+        if (state.mtr !== 0) {
+          pdi = state.dmp * 100 / state.mtr
+          mdi = state.dmm * 100 / state.mtr
         }
-        dmi.pdi = pdi
-        dmi.mdi = mdi
+        row.pdi = pdi
+        row.mdi = mdi
         let dx = 0
         if (mdi + pdi !== 0) {
           dx = Math.abs((mdi - pdi)) / (mdi + pdi) * 100
         }
-        dxSum += dx
-        if (i >= params[0] * 2 - 2) {
-          if (i > params[0] * 2 - 2) {
-            adx = (adx * (params[0] - 1) + dx) / params[0]
+        state.dxSum += dx
+        if (i >= n * 2 - 2) {
+          if (i > n * 2 - 2) {
+            state.adx = (state.adx * (n - 1) + dx) / n
           } else {
-            adx = dxSum / params[0]
+            state.adx = state.dxSum / n
           }
-          dmi.adx = adx
-          if (i >= params[0] * 2 + params[1] - 3) {
-            dmi.adxr = ((result[i - (params[1] - 1)].adx ?? 0) + adx) / 2
+          row.adx = state.adx
+          if (i >= n * 2 + back - 3) {
+            row.adxr = ((rows[i - (back - 1)].adx ?? 0) + state.adx) / 2
           }
         }
       }
-      result.push(dmi)
-    })
-    return result
-  }
+    }
+  })
 }
 
 export default directionalMovementIndex

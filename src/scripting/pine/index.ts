@@ -6,6 +6,7 @@
  */
 import type { CandleData, Nullable, Period, SymbolInfo } from '@/types'
 import type { Indicator, IndicatorFigure, IndicatorTemplate } from '@/engine/component/Indicator'
+import { pause } from '../pause'
 import { propertyInputs } from './builtins/strategy'
 import { compile, type FindLibrary, type InputInfo, type Program, type ScriptInfo } from './compiler'
 import { drawPine, isForced, type Hint, type Place } from './render'
@@ -23,7 +24,6 @@ export type { StrategyReport, TradeStats } from './report'
 export type { StrategyTrade } from './broker'
 export type { ScriptTable, ScriptTableCell, ScriptTile, ScriptTileChart, TileFormat } from './tiles'
 export { PineError } from './values'
-export { SOURCES } from './builtins/core'
 
 /** What a script needs to know about the chart it runs on. */
 export interface PineChart {
@@ -199,6 +199,9 @@ const sessions = new WeakMap<Indicator, Session>()
 /** Rounds of loading bars before giving up; each round can ask for more symbols. */
 const MAX_ROUNDS = 10
 
+/** How long a run may keep the page from drawing before it pauses. */
+const SLICE_MS = 10
+
 class Session {
   private rt: Runtime | null = null
   private security: Security | null = null
@@ -216,13 +219,24 @@ class Session {
   private requestBars: RequestBars | undefined
   /** Number of bars the last run failed on, or -1 when it did not fail. */
   private failedAt = -1
+  /** The run that pauses between slices, if one is going on. */
+  private slicing: Promise<Row[]> | null = null
+  /** What the last call gave, for a run that was overtaken by it. */
+  private latest: Row[] | Promise<Row[]> = []
   /** The bars of another timeframe an indicator runs on, and its plots moved to the bars of the chart. */
   private other: { context: SecurityContext, restarts: number, chart: Runtime, plots: PlotOutput[], gaps: boolean } | null = null
 
   constructor (readonly program: Program, private readonly overlay: boolean) {}
 
   calc (dataList: CandleData[], indicator: Indicator, chart: PineChart, round = 0): Row[] | Promise<Row[]> {
-    if (dataList.length === 0) return []
+    return (this.latest = this.calculate(dataList, indicator, chart, round))
+  }
+
+  private calculate (dataList: CandleData[], indicator: Indicator, chart: PineChart, round: number): Row[] | Promise<Row[]> {
+    if (dataList.length === 0) {
+      this.slicing = null
+      return []
+    }
     const all = indicator.calcParams
     const inputs = all.slice(0, this.program.inputs)
     const more: Value[] = all.slice(this.program.inputs)
@@ -240,6 +254,10 @@ class Session {
 
     // A script that failed fails again until something other than the last price changes.
     if (same && this.failedAt === dataList.length) return this.rows
+
+    // Ticks that come in during a run wait for its end. Anything else starts another one.
+    if (same && this.slicing !== null) return this.slicing.then(() => this.calc(dataList, indicator, chart))
+    this.slicing = null
 
     const step = same && this.rt !== null && this.continues(dataList)
     if (!step) {
@@ -266,15 +284,55 @@ class Session {
       this.bars.set(i, d.timestamp, d.open, d.high, d.low, d.close, d.volume ?? 0)
     }
 
-    let error: PineError | null = null
+    /** The next slice of the run: an error, or whether that was the last one. */
+    const advance = (): PineError | boolean => {
+      try {
+        // With bars on their way, the run starts over when they are there.
+        return this.rt!.advance(undefined, SLICE_MS) || (security.waiting.size > 0 && round < MAX_ROUNDS)
+      } catch (e) {
+        return e instanceof PineError ? e : new PineError(String(e))
+      }
+    }
+    const finish = (error: PineError | null): Row[] | Promise<Row[]> =>
+      this.finish(error, step ? from : 0, step, { dataList, indicator, chart, round, market })
+
+    let state: PineError | boolean
     try {
       security.refresh()
       this.elsewhere(market, inputs, more, chart)
-      this.rt!.advance()
+      state = advance()
     } catch (e) {
-      error = e instanceof PineError ? e : new PineError(String(e))
+      state = e instanceof PineError ? e : new PineError(String(e))
     }
+    if (state !== false) return finish(state === true ? null : state)
+
+    const run = async (): Promise<Row[]> => {
+      let state: PineError | boolean = false
+      while (state === false) {
+        await pause()
+        if (this.slicing !== slicing) return await this.latest
+        // Newer bars of another symbol have arrived.
+        if (security.version !== this.version) return await this.calc(dataList, indicator, chart)
+        state = advance()
+      }
+      this.slicing = null
+      return await finish(state === true ? null : state)
+    }
+    const slicing = run()
+    this.slicing = slicing
+    return slicing
+  }
+
+  private finish (
+    error: PineError | null,
+    first: number,
+    step: boolean,
+    { dataList, indicator, chart, round, market }: { dataList: CandleData[], indicator: Indicator, chart: PineChart, round: number, market: Market }
+  ): Row[] | Promise<Row[]> {
     const rt = this.rt!
+    const security = this.security!
+    // The list may have grown since the run began.
+    const count = this.bars.n
 
     if (security.waiting.size > 0 && round < MAX_ROUNDS) {
       const waiting = [...security.waiting]
@@ -284,17 +342,16 @@ class Session {
 
     if (error !== null) {
       this.rt = null
-      this.failedAt = dataList.length
-      this.rows = dataList.map(() => ({}))
+      this.failedAt = count
+      this.rows = Array.from({ length: count }, () => ({}))
       outputs.set(this.rows, { plots: [], drawings: () => [], overlay: this.overlay, error, info: { args: {} }, strategy: null, tiles: () => [], hints: {} })
       console.error(`[Pine] ${indicator.name}, line ${error.line}: ${error.message}`)
       return this.rows
     }
 
-    const first = step ? from : 0
     const plots = this.other === null ? rt.plots : this.spread(rt, this.other, first)
     this.fill(plots, first)
-    this.filled = dataList.length
+    this.filled = count
     // Alerts are for what happens from now on.
     rt.onAlert ??= alert => {
       const event: ScriptAlert = { ...alert, script: indicator.name, ticker: nameSymbol(market.symbol).id, timeframe: formatTimeframe(market.timeframe) }

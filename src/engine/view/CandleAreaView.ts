@@ -24,7 +24,7 @@ export default class CandleAreaView extends ChildrenView {
 
   private _animationFrameTime = 0
 
-  private _gradientCache: { gradient: CanvasGradient; height: number; minY: number } | null = null
+  private _gradientCache: { gradient: CanvasGradient; height: number; minY: number; colors: string } | null = null
 
   private readonly _animation = new Animation({ iterationCount: Infinity }).doFrame((time) => {
     this._animationFrameTime = time
@@ -79,10 +79,12 @@ export default class CandleAreaView extends ChildrenView {
         const backgroundColor = styles.backgroundColor
         let color: string | CanvasGradient = ''
         if (isArray<GradientColor>(backgroundColor)) {
+          const colors = backgroundColor.map(({ offset, color }) => `${offset} ${color}`).join()
           if (
             this._gradientCache === null ||
             this._gradientCache.height !== bounding.height ||
-            this._gradientCache.minY !== minY
+            this._gradientCache.minY !== minY ||
+            this._gradientCache.colors !== colors
           ) {
             const gradient = ctx.createLinearGradient(0, bounding.height, 0, minY)
             try {
@@ -91,7 +93,7 @@ export default class CandleAreaView extends ChildrenView {
               })
             } catch (e) {
             }
-            this._gradientCache = { gradient, height: bounding.height, minY }
+            this._gradientCache = { gradient, height: bounding.height, minY, colors }
           }
           color = this._gradientCache.gradient
         } else {

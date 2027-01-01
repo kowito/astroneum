@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import type { IndicatorTemplate } from '../../component/Indicator'
 
 interface Rsi {
@@ -10,7 +8,11 @@ interface Rsi {
 
 /**
  * RSI
- * RSI = SUM(MAX(CLOSE - REF(CLOSE,1),0),N) / SUM(ABS(CLOSE - REF(CLOSE,1)),N) × 100
+ * RSI = 100 - 100 / (1 + AVG(gains, N) / AVG(losses, N))
+ * with Wilder's averages: the mean of the first N changes, then
+ * AVG = (REF(AVG, 1) * (N - 1) + change) / N.
+ *
+ * rsiKernel in workers/TypedArrayIndicators.ts mirrors this arithmetic.
  */
 const relativeStrengthIndex: IndicatorTemplate<Rsi, number> = {
   name: 'RSI',
@@ -27,32 +29,25 @@ const relativeStrengthIndex: IndicatorTemplate<Rsi, number> = {
   }),
   calc: (dataList, indicator) => {
     const { calcParams: params, figures } = indicator
-    const sumCloseAs: number[] = []
-    const sumCloseBs: number[] = []
+    const avgGains: number[] = params.map(() => 0)
+    const avgLosses: number[] = params.map(() => 0)
     return dataList.map((candleData, dataIndex) => {
-      const rsi = {}
-      const prevClose = (dataList[dataIndex - 1] ?? candleData).close
-      const closeDelta = candleData.close - prevClose
+      const rsi: Rsi = {}
+      const change = candleData.close - (dataList[dataIndex - 1] ?? candleData).close
+      const gain = Math.max(change, 0)
+      const loss = Math.max(-change, 0)
       params.forEach((period, index) => {
-        if (closeDelta > 0) {
-          sumCloseAs[index] = (sumCloseAs[index] ?? 0) + closeDelta
+        if (dataIndex <= period) {
+          avgGains[index] += gain / period
+          avgLosses[index] += loss / period
         } else {
-          sumCloseBs[index] = (sumCloseBs[index] ?? 0) + Math.abs(closeDelta)
+          avgGains[index] = (avgGains[index] * (period - 1) + gain) / period
+          avgLosses[index] = (avgLosses[index] * (period - 1) + loss) / period
         }
-        if (dataIndex >= period - 1) {
-          if (sumCloseBs[index] !== 0) {
-            rsi[figures[index].key] = 100 - (100.0 / (1 + sumCloseAs[index] / sumCloseBs[index]))
-          } else {
-            rsi[figures[index].key] = 0
-          }
-          const periodStartData = dataList[dataIndex - (period - 1)]
-          const periodStartPrevData = dataList[dataIndex - period] ?? periodStartData
-          const periodStartCloseDelta = periodStartData.close - periodStartPrevData.close
-          if (periodStartCloseDelta > 0) {
-            sumCloseAs[index] -= periodStartCloseDelta
-          } else {
-            sumCloseBs[index] -= Math.abs(periodStartCloseDelta)
-          }
+        if (dataIndex >= period) {
+          rsi[figures[index].key as keyof Rsi] = avgLosses[index] === 0
+            ? 100
+            : 100 - 100 / (1 + avgGains[index] / avgLosses[index])
         }
       })
       return rsi

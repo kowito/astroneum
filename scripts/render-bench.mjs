@@ -6,9 +6,13 @@
 //   node scripts/render-bench.mjs [--url http://localhost:3000/bench/]
 //        [--bars 20000] [--path auto|webgl|worker|canvas2d] [--ind default|none]
 //        [--frames 120] [--settle 20] [--scenarios idle,hover,pan,wheelpan,zoom,settle,tick,newbar]
+//        [--charts 16] [--cpu 4] [--dpr 3] [--size 390x844]
 //        [--zoomout 40] [--repeat 3] [--trace] [--profile <scenario>|all]
 //        [--json results.json] [--chrome /path/to/chrome]
 //
+//   --charts N   N charts in a grid; ticks go to all of them, the mouse to the first
+//   --cpu N      make the page's main thread N times slower. A phone is roughly
+//                --cpu 4 --dpr 3 --size 390x844; its GPU is not imitated
 //   --zoomout N  zoom out N wheel notches first, so many more bars are visible
 //   --repeat N   run each scenario N times and report the median of each number
 //   --settle N   frames to keep measuring after the input stops (use --frames 1 --settle 240
@@ -17,6 +21,9 @@
 //   --profile    sample the CPU during that scenario and print the hottest functions
 //   --tree       with --profile, also print a top-down call tree
 //   --metrics    also print Chrome's whole-page time per scenario (tasks, script, layout, style, GC)
+//
+// The `late` column counts frames that reached the page late. Work that the
+// drawing times leave out, such as waiting for the GPU, shows up only there.
 //
 // The GPU must stay enabled: with --disable-gpu, headless Chrome has no
 // WebGL2 at all and every path silently becomes Canvas2D.
@@ -31,6 +38,10 @@ const url = args.url ?? 'http://localhost:3000/bench/'
 const bars = Number(args.bars ?? 20000)
 const path = args.path ?? 'auto'
 const ind = args.ind ?? 'default'
+const charts = Number(args.charts ?? 1)
+const cpu = Number(args.cpu ?? 1)
+const dpr = Number(args.dpr ?? 1)
+const [width, height] = (args.size ?? '1280x900').split('x').map(Number)
 const frames = Number(args.frames ?? 120)
 const settle = Number(args.settle ?? 20)
 const scenarios = (args.scenarios ?? 'idle,hover,pan,wheelpan,zoom,tick,newbar').split(',')
@@ -43,7 +54,7 @@ const port = 9400 + Math.floor(Math.random() * 400)
 const profile = mkdtempSync(join(tmpdir(), 'astroneum-bench-'))
 const chrome = spawn(chromePath, [
   '--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
-  '--window-size=1280,900', '--hide-scrollbars', '--no-first-run', 'about:blank'
+  `--window-size=${width},${height}`, '--hide-scrollbars', '--no-first-run', 'about:blank'
 ], { stdio: 'ignore' })
 const cleanup = () => { try { chrome.kill() } catch {} setTimeout(() => rmSync(profile, { recursive: true, force: true }), 300) }
 process.on('exit', cleanup)
@@ -81,14 +92,15 @@ const readMetrics = async () => {
   const res = await send('Performance.getMetrics')
   return Object.fromEntries(res.result.metrics.filter(m => METRICS.includes(m.name)).map(m => [m.name, m.value]))
 }
-await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false })
-const target = `${url}${url.includes('?') ? '&' : '?'}bars=${bars}&path=${path}&ind=${ind}`
+await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dpr, mobile: false })
+const target = `${url}${url.includes('?') ? '&' : '?'}bars=${bars}&path=${path}&ind=${ind}&charts=${charts}`
 await send('Page.navigate', { url: target })
 
 let ready = false
 for (let i = 0; i < 300 && !ready; i++) { await sleep(200); ready = (await evaluate('window.__bench?.ready === true')) === true }
 if (!ready) { console.error('bench page never became ready; is the demo running at', url, '?'); process.exit(1) }
 
+if (cpu > 1) await send('Emulation.setCPUThrottlingRate', { rate: cpu })
 if (args.zoomout) await evaluate(`window.__bench.zoomOut(${Number(args.zoomout)})`)
 const info = await evaluate('window.__bench.info')
 
@@ -208,11 +220,11 @@ function mergeProfile (a, b) {
 }
 
 const fmt = (v) => v.toFixed(2).padStart(7)
-console.log(`\n${info.bars} bars · path=${info.path} · indicators=${info.ind} · ${info.renderer}`)
-console.log(`canvases=${info.canvases} glContexts=${info.glContexts} dpr=${info.devicePixelRatio} frames=${frames} repeat=${repeat}\n`)
-console.log('scenario   draws layouts   total ms  mean ms   p50 ms   p95 ms   max ms  >16.7ms')
+console.log(`\n${info.bars} bars · path=${info.path} · indicators=${info.ind} · charts=${info.charts ?? 1} · ${info.renderer}`)
+console.log(`canvases=${info.canvases} glContexts=${info.glContexts} dpr=${info.devicePixelRatio} size=${width}x${height} cpu=1/${cpu} frames=${frames} repeat=${repeat}\n`)
+console.log('scenario   draws layouts   total ms  mean ms   p50 ms   p95 ms   max ms  >16.7ms  late')
 for (const r of results) {
-  console.log(`${r.scenario.padEnd(9)} ${String(r.drawFrames).padStart(6)} ${String(r.layouts ?? '-').padStart(7)} ${fmt(r.totalMs).padStart(10)} ${fmt(r.meanMs)} ${fmt(r.p50Ms)} ${fmt(r.p95Ms)} ${fmt(r.maxMs)} ${String(r.longFrames).padStart(8)}`)
+  console.log(`${r.scenario.padEnd(9)} ${String(r.drawFrames).padStart(6)} ${String(r.layouts ?? '-').padStart(7)} ${fmt(r.totalMs).padStart(10)} ${fmt(r.meanMs)} ${fmt(r.p50Ms)} ${fmt(r.p95Ms)} ${fmt(r.maxMs)} ${String(r.longFrames).padStart(8)} ${String(r.lateFrames ?? '-').padStart(5)}`)
 }
 if ('metrics' in args) {
   console.log('\nwhole-page time per scenario, ms (Chrome Performance metrics):')

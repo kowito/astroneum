@@ -7,15 +7,19 @@ import 'astroneum/style.css'
 // ---------------------------------------------------------------------------
 // Render benchmark page — driven by scripts/render-bench.mjs.
 //
-//   /bench/?bars=20000&path=webgl&ind=default
+//   /bench/?bars=20000&path=webgl&ind=default&charts=1
 //
-//   bars  number of synthetic 1-minute bars (default 20000)
-//   path  auto | webgl | worker | canvas2d — which candle renderer to allow
-//   ind   default | none — a representative indicator set, or candles only
+//   bars    number of synthetic 1-minute bars (default 20000)
+//   path    auto | webgl | worker | canvas2d — which candle renderer to allow
+//   ind     default | none — a representative indicator set, or candles only
+//   charts  number of charts in a grid (default 1); ticks go to all of them,
+//           the mouse to the first
 //
 // The page exposes window.__bench: { ready, info, run(scenario, frames) }.
 // Every requestAnimationFrame callback is timed, so a scenario reports the
-// main-thread time the chart spends drawing while the input runs.
+// main-thread time the chart spends drawing while the input runs. `lateFrames`
+// counts the frames that the browser itself delivered late: work outside these
+// callbacks, such as waiting for the GPU, shows up only there.
 // ---------------------------------------------------------------------------
 
 type SubscribeCallback = Parameters<Datafeed['subscribe']>[2]
@@ -32,6 +36,8 @@ interface ScenarioResult {
   p95Ms: number
   maxMs: number
   longFrames: number
+  /** Frames that came at least half a frame later than the screen could show them. */
+  lateFrames: number
 }
 
 interface TraceEntry { callback: string, frames: number, totalMs: number }
@@ -103,15 +109,16 @@ function applyPathStubs (path: string): void {
 
 export default function BenchPage () {
   const [Chart, setChart] = useState<typeof AstroneumChartType | null>(null)
-  const [config, setConfig] = useState<{ bars: number, path: string, ind: string } | null>(null)
-  const datafeedRef = useRef<Datafeed | null>(null)
+  const [config, setConfig] = useState<{ bars: number, path: string, ind: string, charts: number } | null>(null)
+  const datafeedsRef = useRef<Datafeed[]>([])
 
   useEffect(() => {
     const params = new URLSearchParams(location.search)
     const barCount = Math.max(100, Number(params.get('bars') ?? 20000))
     const path = params.get('path') ?? 'auto'
     const ind = params.get('ind') ?? 'default'
-    document.title = `Render benchmark · ${barCount} bars · ${path}`
+    const chartCount = Math.min(64, Math.max(1, Math.floor(Number(params.get('charts') ?? 1)) || 1))
+    document.title = `Render benchmark · ${barCount} bars · ${path}${chartCount > 1 ? ` · ${chartCount} charts` : ''}`
 
     applyPathStubs(path)
 
@@ -147,23 +154,32 @@ export default function BenchPage () {
       return ctx
     } as typeof HTMLCanvasElement.prototype.getContext
 
-    // ── Datafeed ────────────────────────────────────────────────────────────
+    // ── Datafeeds, one per chart over the same bars ─────────────────────────
     const bars = makeBars(barCount)
-    let live: SubscribeCallback | null = null
-    const datafeed: Datafeed = {
+    const live = new Map<number, SubscribeCallback>()
+    // As a task of its own, between two frames, like a message from a server. Inside an
+    // animation frame, two ticks in a row could end up in one draw.
+    const push = (bar: CandleData): void => { setTimeout(() => { live.forEach(callback => { callback(bar) }) }, 0) }
+    datafeedsRef.current = Array.from({ length: chartCount }, (_, chart): Datafeed => ({
       searchSymbols: async () => [SYMBOL],
       getHistoryData: async (_symbol, _period, from) => {
         // First request covers the whole series; scroll-back requests get nothing.
         if (from < bars[0].timestamp) return []
         return bars
       },
-      subscribe: (_symbol, _period, callback) => { live = callback },
-      unsubscribe: () => { live = null }
-    }
-    datafeedRef.current = datafeed
+      subscribe: (_symbol, _period, callback) => { live.set(chart, callback) },
+      unsubscribe: () => { live.delete(chart) }
+    }))
 
     // ── Scenario driver ─────────────────────────────────────────────────────
     const nextFrame = (): Promise<number> => new Promise(resolve => originalRaf(resolve))
+    /** Time between two frames of this screen, measured while the page is idle. */
+    let screenFrameMs = 1000 / 60
+    const measureScreen = async (): Promise<void> => {
+      const times: number[] = []
+      for (let i = 0; i < 31; i++) times.push(await nextFrame())
+      screenFrameMs = times.slice(1).map((time, i) => time - times[i]).sort((a, b) => a - b)[15]
+    }
     const mainCanvas = (): HTMLCanvasElement => {
       let best: HTMLCanvasElement | null = null
       let bestArea = 0
@@ -215,19 +231,19 @@ export default function BenchPage () {
       tick: (i) => {
         const last = bars[bars.length - 1]
         const close = last.close + Math.sin(i / 3) * 0.4
-        live?.({ ...last, close, high: Math.max(last.high, close), low: Math.min(last.low, close) })
+        push({ ...last, close, high: Math.max(last.high, close), low: Math.min(last.low, close) })
       },
       newbar: () => {
         const last = bars[bars.length - 1]
         const bar: CandleData = { ...last, timestamp: last.timestamp + 60000, open: last.close, close: last.close + 0.2, volume: 300 }
         bars.push(bar)
-        live?.(bar)
+        push(bar)
       }
     }
 
     const api: BenchApi = {
       ready: false,
-      info: { bars: barCount, path, ind },
+      info: { bars: barCount, path, ind, charts: chartCount },
       trace: async (frames = 60, scenario?: string) => {
         const fn = scenario !== undefined ? scenarios[scenario] : undefined
         const { cx, cy } = centre()
@@ -259,17 +275,19 @@ export default function BenchPage () {
         let layouts = 0
         const marks = new PerformanceObserver(list => { layouts += list.getEntries().filter(e => e.name === 'astroneum:frame-start').length })
         marks.observe({ entryTypes: ['mark'] })
+        const frameTimes: number[] = []
         recording = true
         for (let i = 0; i < inputFrames; i++) {
-          await nextFrame()
+          frameTimes.push(await nextFrame())
           fn(i, inputFrames, cx, cy)
         }
-        for (let i = 0; i < settleFrames; i++) await nextFrame()
-        await nextFrame()
+        for (let i = 0; i < settleFrames; i++) frameTimes.push(await nextFrame())
+        frameTimes.push(await nextFrame())
         recording = false
         marks.disconnect()
         const samples = [...frameMs.values()].sort((a, b) => a - b)
         const total = samples.reduce((sum, v) => sum + v, 0)
+        const intervals = frameTimes.slice(1).map((time, i) => time - frameTimes[i])
         const pick = (q: number): number => samples.length === 0 ? 0 : samples[Math.min(samples.length - 1, Math.floor(q * samples.length))]
         return {
           scenario,
@@ -282,7 +300,8 @@ export default function BenchPage () {
           p50Ms: pick(0.5),
           p95Ms: pick(0.95),
           maxMs: samples.length === 0 ? 0 : samples[samples.length - 1],
-          longFrames: samples.filter(v => v > 16.7).length
+          longFrames: samples.filter(v => v > 16.7).length,
+          lateFrames: intervals.filter(v => v > screenFrameMs * 1.5).length
         }
       }
     }
@@ -290,10 +309,10 @@ export default function BenchPage () {
 
     import('astroneum').then(mod => {
       setChart(() => mod.AstroneumChart)
-      setConfig({ bars: barCount, path, ind })
-      // Ready once the chart has subscribed (history loaded) and settled.
+      setConfig({ bars: barCount, path, ind, charts: chartCount })
+      // Ready once every chart has subscribed (history loaded) and settled.
       const waitReady = (): void => {
-        if (live === null) { setTimeout(waitReady, 50); return }
+        if (live.size < chartCount) { setTimeout(waitReady, 50); return }
         setTimeout(() => {
           const probe = document.createElement('canvas')
           const gl = probe.getContext('webgl2')
@@ -303,31 +322,36 @@ export default function BenchPage () {
           api.info.canvases = document.querySelectorAll('.astroneum canvas').length
           api.info.glContexts = glContexts - 1
           api.info.devicePixelRatio = devicePixelRatio
-          api.ready = true
+          void measureScreen().then(() => { api.ready = true })
         }, 600)
       }
       waitReady()
     }).catch((error: unknown) => { console.error(error) })
   }, [])
 
-  if (Chart === null || config === null || datafeedRef.current === null) {
+  if (Chart === null || config === null) {
     return <p style={{ fontFamily: 'sans-serif', padding: 16 }}>Loading benchmark…</p>
   }
   const indicators = config.ind === 'none'
     ? { main: [] as Array<{ name: string, calcParams?: number[] }>, sub: [] as string[] }
     : { main: [{ name: 'EMA', calcParams: [7, 25, 99] }, { name: 'BOLL' }], sub: ['VOL', 'MACD', 'RSI'] }
+  const columns = Math.ceil(Math.sqrt(config.charts))
+  const rows = Math.ceil(config.charts / columns)
   return (
-    <div style={{ position: 'fixed', inset: 0, background: '#0d1117' }}>
-      <Chart
-        symbol={SYMBOL}
-        period={PERIOD}
-        datafeed={datafeedRef.current}
-        theme="dark"
-        mainIndicators={indicators.main}
-        subIndicators={indicators.sub}
-        drawingBarVisible={false}
-        style={{ width: '100%', height: '100%' }}
-      />
+    <div style={{ position: 'fixed', inset: 0, background: '#0d1117', display: 'grid', gridTemplate: `repeat(${rows}, minmax(0, 1fr)) / repeat(${columns}, minmax(0, 1fr))` }}>
+      {datafeedsRef.current.map((datafeed, chart) => (
+        <Chart
+          key={chart}
+          symbol={SYMBOL}
+          period={PERIOD}
+          datafeed={datafeed}
+          theme="dark"
+          mainIndicators={indicators.main}
+          subIndicators={indicators.sub}
+          drawingBarVisible={false}
+          style={{ width: '100%', height: '100%' }}
+        />
+      ))}
     </div>
   )
 }

@@ -29,7 +29,7 @@ export interface MultiPeriodLayoutOptions extends Omit<AstroneumOptions, 'symbol
   symbol: SymbolInfo
   /** Periods for each pane (top to bottom). Default: [4H, 1H, 15m] */
   periods?: Period[]
-  /** localStorage key for persistence. Pass null to disable. */
+  /** Reserved for persistence; nothing is stored yet. */
   storageKey?: string | null
 }
 
@@ -83,6 +83,9 @@ export class MultiPeriodLayout {
       boxSizing: 'border-box',
     })
     this._wrapperEl = wrapper
+    // In the page first, so that the charts are created at their real size
+    this._container.innerHTML = ''
+    this._container.appendChild(wrapper)
 
     for (let i = 0; i < this._periods.length; i++) {
       const period = this._periods[i]
@@ -114,6 +117,7 @@ export class MultiPeriodLayout {
         root.render(
           React.createElement(AstroneumChart, {
             ...slotOptions,
+            style: { width: '100%', height: '100%', ...slotOptions.style }, // of the cell
             ref: (chart: AstroneumHandle | null) => { if (chart) chartHandle = chart },
           })
         )
@@ -132,8 +136,6 @@ export class MultiPeriodLayout {
       })
     }
 
-    this._container.innerHTML = ''
-    this._container.appendChild(wrapper)
   }
 
   private _destroy(): void {
@@ -142,7 +144,7 @@ export class MultiPeriodLayout {
     }
     this._charts = []
     if (this._wrapperEl) {
-      this._container.removeChild(this._wrapperEl)
+      this._wrapperEl.remove()
       this._wrapperEl = null
     }
   }

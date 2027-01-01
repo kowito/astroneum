@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Vroc {
   vroc?: number
@@ -18,21 +19,20 @@ const volumeRateOfChange: IndicatorTemplate<Vroc, number> = {
   figures: [
     { key: 'vroc', title: 'VROC: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
+  calc: stepByStep(({ dataList, params }) => {
     const n = params[0]
-    return dataList.map((candleData, i) => {
-      const result: Vroc = {}
-      if (i >= n) {
+    return {
+      state: {},
+      step: (bar, i, row) => {
+        if (i < n) return
         const prevVolume = dataList[i - n].volume ?? 0
-        const currentVolume = candleData.volume ?? 0
+        const currentVolume = bar.volume ?? 0
         if (prevVolume !== 0) {
-          result.vroc = ((currentVolume - prevVolume) / prevVolume) * 100
+          row.vroc = ((currentVolume - prevVolume) / prevVolume) * 100
         }
       }
-      return result
-    })
-  }
+    }
+  })
 }
 
 export default volumeRateOfChange

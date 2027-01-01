@@ -6,6 +6,7 @@ import { TickAnimator } from '@/engine/common/TickAnimator'
 //
 // A base class that handles all the WebSocket boilerplate for you:
 // - Automatic reconnection with exponential backoff
+// - Reports a reconnect, so that the chart loads the bars it missed from getHistoryBars
 // - TickAnimator for smooth real-time rendering
 // - Per-symbol/period subscription key management
 // - Clean unsubscribe / teardown
@@ -84,6 +85,8 @@ export abstract class WebSocketDatafeed implements Datafeed {
   private readonly _reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly _reconnectDelays = new Map<string, number>()
   private readonly _manualClose = new Set<string>()
+  /** Subscriptions that lost their connection and don't have a new one yet. */
+  private readonly _dropped = new Set<string>()
 
   constructor(options: WebSocketDatafeedOptions = {}) {
     this.smoothingDuration = options.smoothingDuration ?? 140
@@ -144,7 +147,7 @@ export abstract class WebSocketDatafeed implements Datafeed {
     return this.getHistoryBars(symbol, period, from, to)
   }
 
-  subscribe(symbol: SymbolInfo, period: Period, callback: DatafeedSubscribeCallback): void {
+  subscribe(symbol: SymbolInfo, period: Period, callback: DatafeedSubscribeCallback, onReconnect?: () => void): void {
     const key = this._key(symbol, period)
 
     // Tear down any existing subscription for this key
@@ -160,7 +163,7 @@ export abstract class WebSocketDatafeed implements Datafeed {
       else callback(tick)
     }
 
-    this._connect(symbol, period, key, emit)
+    this._connect(symbol, period, key, emit, onReconnect)
   }
 
   unsubscribe(symbol: SymbolInfo, period: Period): void {
@@ -205,7 +208,8 @@ export abstract class WebSocketDatafeed implements Datafeed {
     symbol: SymbolInfo,
     period: Period,
     key: string,
-    emit: (tick: CandleData) => void
+    emit: (tick: CandleData) => void,
+    onReconnect?: () => void
   ): void {
     const url = this.getWebSocketUrl(symbol, period)
     // Validate URL scheme — only wss:// (secure WebSocket) is allowed by default
@@ -219,6 +223,7 @@ export abstract class WebSocketDatafeed implements Datafeed {
     ws.onopen = () => {
       this._reconnectDelays.set(key, this.reconnectBaseMs)
       this.onOpen(ws, symbol, period)
+      if (this._dropped.delete(key)) onReconnect?.()
     }
 
     ws.onmessage = (event) => {
@@ -230,25 +235,30 @@ export abstract class WebSocketDatafeed implements Datafeed {
       }
     }
 
-    ws.onerror = () => {
-      ws.close()
-    }
-
-    ws.onclose = () => {
+    let lost = false
+    const onLost = (): void => {
+      if (lost) return
+      lost = true
       this._sockets.delete(key)
       if (this._manualClose.has(key)) {
         this._manualClose.delete(key)
         return
       }
-      this._scheduleReconnect(symbol, period, key, emit)
+      this._dropped.add(key)
+      this._scheduleReconnect(symbol, period, key, emit, onReconnect)
     }
+    ws.onclose = onLost
+    // Browsers raise a close event after every error. Node doesn't for a connection
+    // that could not be made, and calling close() there raises the error again.
+    ws.onerror = () => { if (ws.readyState === 0) onLost() }
   }
 
   private _scheduleReconnect(
     symbol: SymbolInfo,
     period: Period,
     key: string,
-    emit: (tick: CandleData) => void
+    emit: (tick: CandleData) => void,
+    onReconnect?: () => void
   ): void {
     if (this._reconnectTimers.has(key) || this._manualClose.has(key)) return
 
@@ -258,7 +268,7 @@ export abstract class WebSocketDatafeed implements Datafeed {
     const timer = setTimeout(() => {
       this._reconnectTimers.delete(key)
       if (!this._manualClose.has(key)) {
-        this._connect(symbol, period, key, emit)
+        this._connect(symbol, period, key, emit, onReconnect)
       }
     }, delay)
 
@@ -292,5 +302,6 @@ export abstract class WebSocketDatafeed implements Datafeed {
     }
 
     this._reconnectDelays.delete(key)
+    this._dropped.delete(key)
   }
 }

@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Pp {
   pp?: number
@@ -39,23 +40,21 @@ const pivotPoints: IndicatorTemplate<Pp, number> = {
     { key: 's2', title: 'S2: ', type: 'line' },
     { key: 's3', title: 'S3: ', type: 'line' }
   ],
-  calc: (dataList) => {
-    return dataList.map((candleData, i) => {
-      const result: Pp = {}
-      const prev = dataList[i - 1]
-      if (prev) {
-        const pp = (prev.high + prev.low + prev.close) / 3
-        result.pp = pp
-        result.r1 = 2 * pp - prev.low
-        result.r2 = pp + (prev.high - prev.low)
-        result.r3 = prev.high + 2 * (pp - prev.low)
-        result.s1 = 2 * pp - prev.high
-        result.s2 = pp - (prev.high - prev.low)
-        result.s3 = prev.low - 2 * (prev.high - pp)
-      }
-      return result
-    })
-  }
+  calc: stepByStep(({ dataList }) => ({
+    state: {},
+    step: (_, i, row) => {
+      if (i === 0) return
+      const { high, low, close } = dataList[i - 1]
+      const pp = (high + low + close) / 3
+      row.pp = pp
+      row.r1 = 2 * pp - low
+      row.r2 = pp + (high - low)
+      row.r3 = high + 2 * (pp - low)
+      row.s1 = 2 * pp - high
+      row.s2 = pp - (high - low)
+      row.s3 = low - 2 * (high - pp)
+    }
+  }))
 }
 
 export default pivotPoints

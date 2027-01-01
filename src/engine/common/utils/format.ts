@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import { isNumber, isValid } from './typeChecks'
 
 export interface DateTime {
@@ -38,7 +36,7 @@ export function formatValue (data: unknown, key: string, defaultValue?: unknown)
     let index = 0
     const length = path.length
     while (isValid(value) && index < length) {
-      value = value?.[path[index++]]
+      value = (value as Record<string, unknown>)[path[index++]]
     }
     return isValid(value) ? value : (defaultValue ?? '--')
   }
@@ -79,10 +77,25 @@ export function formatTimestampToDateTime (dateTimeFormat: Intl.DateTimeFormat, 
   return date as unknown as DateTime
 }
 
+/** The time axis and the legend ask for the same few dates in every frame, and formatting one is slow. */
+const MAX_DATE_TEXTS = 2000
+const dateTexts = new WeakMap<Intl.DateTimeFormat, Map<string, string>>()
+
 export function formatTimestampByTemplate (dateTimeFormat: Intl.DateTimeFormat, timestamp: number, template: string): string {
-  const date = formatTimestampToDateTime(dateTimeFormat, timestamp)
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-return -- ignore
-  return template.replace(/YYYY|MM|DD|HH|mm|ss/g, key => date[key])
+  let texts = dateTexts.get(dateTimeFormat)
+  if (texts === undefined) {
+    texts = new Map()
+    dateTexts.set(dateTimeFormat, texts)
+  }
+  const key = `${timestamp} ${template}`
+  let text = texts.get(key)
+  if (text === undefined) {
+    const date = formatTimestampToDateTime(dateTimeFormat, timestamp)
+    text = template.replace(/YYYY|MM|DD|HH|mm|ss/g, part => date[part as keyof DateTime])
+    if (texts.size >= MAX_DATE_TEXTS) texts.clear()
+    texts.set(key, text)
+  }
+  return text
 }
 
 export function formatPrecision (value: string | number, precision?: number): string {
@@ -96,13 +109,14 @@ export function formatPrecision (value: string | number, precision?: number): st
 export function formatBigNumber (value: string | number): string {
   const numericValue = +value
   if (isNumber(numericValue)) {
-    if (numericValue > 1000000000) {
+    const absValue = Math.abs(numericValue)
+    if (absValue >= 1000000000) {
       return `${+((numericValue / 1000000000).toFixed(3))}B`
     }
-    if (numericValue > 1000000) {
+    if (absValue >= 1000000) {
       return `${+((numericValue / 1000000).toFixed(3))}M`
     }
-    if (numericValue > 1000) {
+    if (absValue >= 1000) {
       return `${+((numericValue / 1000).toFixed(3))}K`
     }
   }

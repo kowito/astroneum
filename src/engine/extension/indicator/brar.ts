@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Brar {
   br?: number
@@ -22,46 +23,30 @@ const brar: IndicatorTemplate<Brar, number> = {
     { key: 'br', title: 'BR: ', type: 'line' },
     { key: 'ar', title: 'AR: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
-    let hcy = 0
-    let cyl = 0
-    let ho = 0
-    let ol = 0
-    return dataList.map((candleData, i) => {
-      const brar: Brar = {}
-      const high = candleData.high
-      const low = candleData.low
-      const open = candleData.open
-      const prevClose = (dataList[i - 1] ?? candleData).close
-      ho += (high - open)
-      ol += (open - low)
-      hcy += (high - prevClose)
-      cyl += (prevClose - low)
-      if (i >= params[0] - 1) {
-        if (ol !== 0) {
-          brar.ar = ho / ol * 100
-        } else {
-          brar.ar = 0
-        }
-        if (cyl !== 0) {
-          brar.br = hcy / cyl * 100
-        } else {
-          brar.br = 0
-        }
-        const agoCandleData = dataList[i - (params[0] - 1)]
-        const agoHigh = agoCandleData.high
-        const agoLow = agoCandleData.low
-        const agoOpen = agoCandleData.open
-        const agoPreClose = (dataList[i - params[0]] ?? dataList[i - (params[0] - 1)]).close
-        hcy -= (agoHigh - agoPreClose)
-        cyl -= (agoPreClose - agoLow)
-        ho -= (agoHigh - agoOpen)
-        ol -= (agoOpen - agoLow)
+  calc: stepByStep(({ dataList, params }) => {
+    const n = params[0]
+    const state = { hcy: 0, cyl: 0, ho: 0, ol: 0 }
+    return {
+      state,
+      step: (bar, i, row) => {
+        const { high, low, open } = bar
+        const prevClose = (dataList[i - 1] ?? bar).close
+        state.ho += (high - open)
+        state.ol += (open - low)
+        state.hcy += (high - prevClose)
+        state.cyl += (prevClose - low)
+        if (i < n - 1) return
+        row.ar = state.ol !== 0 ? state.ho / state.ol * 100 : 0
+        row.br = state.cyl !== 0 ? state.hcy / state.cyl * 100 : 0
+        const ago = dataList[i - (n - 1)]
+        const agoPreClose = (dataList[i - n] ?? ago).close
+        state.hcy -= (ago.high - agoPreClose)
+        state.cyl -= (agoPreClose - ago.low)
+        state.ho -= (ago.high - ago.open)
+        state.ol -= (ago.open - ago.low)
       }
-      return brar
-    })
-  }
+    }
+  })
 }
 
 export default brar

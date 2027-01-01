@@ -1,7 +1,7 @@
 {
   "name": "astroneum",
-  "version": "0.5.1-beta.4",
-  "packageManager": "pnpm@9.0.0",
+  "version": "0.6.0-0",
+  "packageManager": "pnpm@12.31.0",
   "description": "Astroneum - Professional financial charting library, ready out of the box.",
   "type": "module",
   "main": "./dist/index.js",
@@ -108,7 +108,7 @@
     "clean": "node -e \"const fs=require('node:fs');fs.rmSync('dist',{ recursive: true, force: true })\"",
     "dev": "node scripts/dev.mjs",
     "gen:worker": "node scripts/gen-indicator-worker.mjs",
-    "build:js": "node scripts/gen-indicator-worker.mjs && tsup --config tsup.config.ts",
+    "build:js": "node scripts/gen-indicator-worker.mjs && tsdown",
     "build:css": "sass src/styles/index.scss src/styles/.tmp-astroneum.css --no-source-map && esbuild src/styles/.tmp-astroneum.css --bundle --minify --loader:.eot=dataurl --loader:.ttf=dataurl --loader:.woff=dataurl --loader:.svg=dataurl --outfile=dist/astroneum.css && node -e \"const fs=require('node:fs');fs.rmSync('src/styles/.tmp-astroneum.css',{ force: true })\"",
     "build": "pnpm clean && pnpm build:js && pnpm build:css",
     "typecheck": "tsc --noEmit",
@@ -120,33 +120,26 @@
     "prepublishOnly": "pnpm verify"
   },
   "devDependencies": {
-    "@size-limit/preset-big-lib": "^12.1.0",
-    "@types/node": "^24.9.1",
-    "@types/react": "^19.2.2",
-    "@types/react-dom": "^19.2.2",
-    "@webgpu/types": "^0.1.69",
-    "esbuild": "^0.25.11",
-    "eslint": "^9.39.4",
-    "react": "^19.2.0",
-    "react-dom": "^19.2.0",
-    "sass": "^1.0.0",
-    "size-limit": "^12.1.0",
-    "tsup": "^8.5.1",
-    "tsx": "^4.20.6",
-    "typescript": "^5.8.3",
-    "typescript-eslint": "^8.59.0"
+    "@size-limit/file": "^14.3.0",
+    "@size-limit/webpack": "^14.3.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@typescript/native": "npm:typescript@^7.1.2",
+    "@webgpu/types": "^0.1.74",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sass": "^2.3.0",
+    "size-limit": "^14.3.0",
+    "tsdown": "^0.23.13",
+    "tsx": "^4.23.18",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "typescript-eslint": "^8.79.0"
   },
   "peerDependencies": {
     "react": "^18.0.0 || ^19.0.0",
     "react-dom": "^18.0.0 || ^19.0.0"
-  },
-  "pnpm": {
-    "overrides": {
-      "esbuild": ">=0.25.0"
-    },
-    "onlyBuiltDependencies": [
-      "@parcel/watcher",
-      "esbuild"
-    ]
   }
 }

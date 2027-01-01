@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import type Nullable from './common/Nullable'
 import type PickPartial from './common/PickPartial'
 import type DeepPartial from './common/DeepPartial'
@@ -67,6 +65,10 @@ export interface EventOverlayInfo {
 
 type ProcessOverlayEventCallback = (overlay: OverlayImp, figure: Nullable<OverlayFigure>) => boolean
 
+function createEmptyEventOverlayInfo (): EventOverlayInfo {
+  return { paneId: '', overlay: null, figureType: 'none', figureIndex: -1, figure: null }
+}
+
 const DEFAULT_BAR_SPACE = 10
 
 const DEFAULT_OFFSET_RIGHT_DISTANCE = 80
@@ -75,6 +77,9 @@ const BAR_GAP_RATIO = 0.2
 
 /** Pause after scrolling before indicators that depend on the visible bars are calculated again. */
 const VISIBLE_RANGE_CALC_DELAY = 200
+
+/** Pause before more bars are requested again after a failed load. */
+const LOAD_RETRY_DELAY = 3000
 
 export const SCALE_MULTIPLIER = 10
 
@@ -209,7 +214,7 @@ export default class StoreImp implements Store {
   /**
      * Time format
      */
-  private _dateTimeFormat: Intl.DateTimeFormat
+  private _dateTimeFormat!: Intl.DateTimeFormat
 
   /**
    * Scale enabled flag
@@ -242,7 +247,7 @@ export default class StoreImp implements Store {
   /**
    * The space of the draw bar
    */
-  private _gapBarSpace: number
+  private _gapBarSpace!: number
 
   /**
    * Distance from the last data to the right of the drawing area
@@ -319,14 +324,14 @@ export default class StoreImp implements Store {
    */
   private readonly _pendingCalcMap = new Map<string, { ind: IndicatorImp; mode: 'full' | 'tail' }>()
   private _calcMicrotaskScheduled = false
-  private _visibleRangeCalcTimer: ReturnType<typeof setTimeout> | undefined
 
   /**
-   * Batch-14: minimum data-list length that triggers requestIdleCallback
-   * deferral of the indicator calc batch.  Below this threshold the calc
-   * runs in the microtask directly (keeps live-tick latency sub-frame).
+   * Counts data resets. A load or subscription started under an older epoch
+   * belongs to a previous symbol, period or loader and must not touch the data.
    */
-  private static readonly _IDLE_CALC_THRESHOLD = 2000
+  private _epoch = 0
+  private _destroyed = false
+  private _visibleRangeCalcTimer: ReturnType<typeof setTimeout> | undefined
 
   /**
    * Set to true when a data update requires a full layout (y-axis tick rebuild +
@@ -357,35 +362,17 @@ export default class StoreImp implements Store {
   /**
    * Overlay information by the mouse pressed
    */
-  private _pressedOverlayInfo: EventOverlayInfo = {
-    paneId: '',
-    overlay: null,
-    figureType: 'none',
-    figureIndex: -1,
-    figure: null
-  }
+  private _pressedOverlayInfo: EventOverlayInfo = createEmptyEventOverlayInfo()
 
   /**
    * Overlay information by hover
    */
-  private _hoverOverlayInfo: EventOverlayInfo = {
-    paneId: '',
-    overlay: null,
-    figureType: 'none',
-    figureIndex: -1,
-    figure: null
-  }
+  private _hoverOverlayInfo: EventOverlayInfo = createEmptyEventOverlayInfo()
 
   /**
    * Overlay information by the mouse click
    */
-  private _clickOverlayInfo: EventOverlayInfo = {
-    paneId: '',
-    overlay: null,
-    figureType: 'none',
-    figureIndex: -1,
-    figure: null
-  }
+  private _clickOverlayInfo: EventOverlayInfo = createEmptyEventOverlayInfo()
 
   constructor (chart: Chart, options?: Options) {
     this._chart = chart
@@ -413,7 +400,8 @@ export default class StoreImp implements Store {
       this.setZoomAnchor(zoomAnchor)
     }
 
-    this._taskScheduler = new TaskScheduler(() => {
+    this._taskScheduler = new TaskScheduler(late => {
+      if (this._destroyed) return
       if (!this._didInitialForcedLayout && this._dataList.length > 0) {
         this._didInitialForcedLayout = true
         this._chart.layout({
@@ -433,7 +421,7 @@ export default class StoreImp implements Store {
       // so the viewport auto-scrolls when the price hits the top/bottom edge.
       // YAxis.getAutoSize() rounds to 4 px so label-width fluctuations don't
       // trigger canvas resize (blink) even with buildYAxisTick enabled.
-      const needsFull = this._fullLayoutNeeded
+      const needsFull = this._fullLayoutNeeded || late
       this._fullLayoutNeeded = false
       if (needsFull) {
         this._chart.layout({
@@ -544,13 +532,16 @@ export default class StoreImp implements Store {
 
   setSymbol (symbol: PickPartial<SymbolInfo, 'pricePrecision' | 'volumePrecision'>): void {
     this.resetData(() => {
+      // Fields carry over only between updates of the same symbol. Another
+      // ticker has its own precision, exchange and so on.
+      const prev = this._symbol?.ticker === symbol.ticker ? this._symbol : null
       // eslint-disable-next-line @typescript-eslint/ban-ts-comment -- ignore
       // @ts-expect-error
       this._symbol = {
-        pricePrecision: SymbolDefaultPrecisionConstants.PRICE,
-        volumePrecision: SymbolDefaultPrecisionConstants.VOLUME,
-        ...this._symbol,
-        ...symbol
+        ...prev,
+        ...symbol,
+        pricePrecision: symbol.pricePrecision ?? prev?.pricePrecision ?? SymbolDefaultPrecisionConstants.PRICE,
+        volumePrecision: symbol.volumePrecision ?? prev?.volumePrecision ?? SymbolDefaultPrecisionConstants.VOLUME
       }
       this._synchronizeIndicatorSeriesPrecision()
     })
@@ -603,7 +594,9 @@ export default class StoreImp implements Store {
       switch (type) {
         case 'init': {
           this._clearData()
-          this._dataList = data
+          // Copied: live ticks are written into the last bar, and the loader may
+          // hand the same array to another chart or keep it in a cache.
+          this._dataList = data.map(item => ({ ...item }))
           this._dataLoadMore.backward = realMore.backward
           this._dataLoadMore.forward = realMore.forward
           this.setOffsetRightDistance(this._offsetRightDistance)
@@ -611,9 +604,9 @@ export default class StoreImp implements Store {
           break
         }
         case 'backward': {
-          this._dataList = this._dataList.concat(data)
+          this._dataList = this._dataList.concat(data.map(item => ({ ...item })))
           this._dataLoadMore.backward = realMore.backward
-          this._lastBarRightSideDiffBarCount -= dataLengthChange
+          this._shiftRightSideBarCount(dataLengthChange)
           adjustFlag = dataLengthChange > 0
           break
         }
@@ -630,39 +623,21 @@ export default class StoreImp implements Store {
       success = true
     } else {
       const dataCount = this._dataList.length
-      const copyTick = (): CandleData => ({
-        timestamp: data.timestamp,
-        open: data.open,
-        high: data.high,
-        low: data.low,
-        close: data.close,
-        volume: data.volume,
-        turnover: data.turnover
-      })
       // Determine where individual data should be added
       const timestamp = data.timestamp
       const lastDataTimestamp = formatValue(this._dataList[dataCount - 1], 'timestamp', 0) as number
       if (timestamp > lastDataTimestamp) {
-        this._dataList.push(copyTick())
-        let lastBarRightSideDiffBarCount = this.getLastBarRightSideDiffBarCount()
-        if (lastBarRightSideDiffBarCount < 0) {
-          this.setLastBarRightSideDiffBarCount(--lastBarRightSideDiffBarCount)
+        this._dataList.push({ ...data })
+        if (this._lastBarRightSideDiffBarCount < 0) {
+          this._shiftRightSideBarCount(1)
         }
         dataLengthChange = 1
         success = true
         adjustFlag = true
       } else if (timestamp === lastDataTimestamp) {
         const prev = this._dataList[dataCount - 1]
-        if (isValid(prev)) {
-          prev.open = data.open
-          prev.high = data.high
-          prev.low = data.low
-          prev.close = data.close
-          prev.volume = data.volume
-          prev.turnover = data.turnover
-        } else {
-          this._dataList[dataCount - 1] = copyTick()
-        }
+        // Custom fields of the bar stay unless the tick brings new ones.
+        Object.assign(prev, data)
         success = true
         adjustFlag = true
       }
@@ -701,6 +676,16 @@ export default class StoreImp implements Store {
         }
       }
     }
+  }
+
+  /**
+   * Keeps the same bars in view when `count` bars are added on the right. The
+   * start position of a scroll in progress moves along, or the next scroll step
+   * would undo the shift.
+   */
+  private _shiftRightSideBarCount (count: number): void {
+    this._lastBarRightSideDiffBarCount -= count
+    this._startLastBarRightSideDiffBarCount -= count
   }
 
   setDataLoader (dataLoader: DataLoader): void {
@@ -803,20 +788,27 @@ export default class StoreImp implements Store {
   private _processDataLoad (type: DataLoadType): void {
     if (!this._loading && isValid(this._dataLoader) && isValid(this._symbol) && isValid(this._period)) {
       this._loading = true
+      const epoch = this._epoch
       const params: DataLoaderGetBarsParams = {
         type,
         symbol: this._symbol,
         period: this._period,
         timestamp: null,
         callback: (data: CandleData[], more?: DataLoadMore) => {
+          if (epoch !== this._epoch) {
+            return
+          }
           this._loading = false
           this._addData(data, type, more)
-          if (type === 'init') {
+          // Adding the data can run user code that switches the symbol.
+          if (type === 'init' && epoch === this._epoch) {
             this._dataLoader?.subscribeBar?.({
               symbol: this._symbol!,
               period: this._period!,
               callback: (data: CandleData) => {
-                this._addData(data, 'update')
+                if (epoch === this._epoch) {
+                  this._addData(data, 'update')
+                }
               }
             })
           }
@@ -835,8 +827,34 @@ export default class StoreImp implements Store {
           break
         }
       }
-      void this._dataLoader.getBars(params)
+      try {
+        Promise.resolve(this._dataLoader.getBars(params)).catch((error: unknown) => {
+          this._processDataLoadError(error, type, epoch)
+        })
+      } catch (error) {
+        this._processDataLoadError(error, type, epoch)
+      }
     }
+  }
+
+  private _processDataLoadError (error: unknown, type: DataLoadType, epoch: number): void {
+    console.error('[astroneum] The data loader failed to load bars:', error)
+    if (epoch !== this._epoch || !this._loading) {
+      return
+    }
+    if (type === 'init') {
+      // Don't leave the bars of the previous symbol under the new name.
+      this._loading = false
+      this._addData([], 'init')
+      return
+    }
+    // Every redraw at the edge of the data asks for more, so wait a little
+    // before the next request gets through.
+    setTimeout(() => {
+      if (epoch === this._epoch) {
+        this._loading = false
+      }
+    }, LOAD_RETRY_DELAY)
   }
 
   private _processDataUnsubscribe (): void {
@@ -850,6 +868,7 @@ export default class StoreImp implements Store {
 
   resetData (fn?: () => void): void {
     this._processDataUnsubscribe()
+    ++this._epoch
     fn?.()
     this._loading = false
     this._processDataLoad('init')
@@ -1215,8 +1234,15 @@ export default class StoreImp implements Store {
       prevCrosshair.paneId !== nextCrosshair.paneId ||
       (forceInvalidate ?? false)
     ) {
-      if (isValid(candleDataAtCrosshair) && !(notExecuteAction ?? false) && this.hasAction('onCrosshairChange') && isString(this._crosshair.paneId)) {
-        this.executeAction('onCrosshairChange', crosshair)
+      if (!(notExecuteAction ?? false) && this.hasAction('onCrosshairChange')) {
+        if (isString(this._crosshair.paneId)) {
+          if (isValid(candleDataAtCrosshair)) {
+            this.executeAction('onCrosshairChange', this._crosshair)
+          }
+        } else if (isString(prevCrosshair.paneId)) {
+          // An empty crosshair tells the subscribers that the pointer has left.
+          this.executeAction('onCrosshairChange', {})
+        }
       }
       if (!(notInvalidate ?? false)) {
         this._chart.updatePane(UpdateLevel.Overlay)
@@ -1283,7 +1309,7 @@ export default class StoreImp implements Store {
 
     queueMicrotask(() => {
       this._calcMicrotaskScheduled = false
-      if (this._pendingCalcMap.size === 0) return
+      if (this._destroyed || this._pendingCalcMap.size === 0) return
 
       const tasks: Record<string, Promise<unknown>> = {}
       const context: IndicatorCalcContext = {
@@ -1298,22 +1324,9 @@ export default class StoreImp implements Store {
       })
       this._pendingCalcMap.clear()
 
-      // P5-A: Use scheduler.postTask with 'background' priority when available.
-      // This yields to user-visible work (paints, input) before running indicator maths.
-      // Falls back to requestIdleCallback / setTimeout for broader compatibility.
-      type TaskSchedulerAPI = { postTask: (fn: () => void, opts: { priority: string }) => void }
-      const sched = (globalThis as unknown as { scheduler?: TaskSchedulerAPI }).scheduler
-      const runTasks = (): void => { this._taskScheduler.add(tasks) }
-
-      if (sched !== undefined) {
-        sched.postTask(runTasks, { priority: 'background' })
-      } else if (this._dataList.length >= StoreImp._IDLE_CALC_THRESHOLD && typeof requestIdleCallback === 'function') {
-        requestIdleCallback(runTasks)
-      } else if (this._dataList.length >= StoreImp._IDLE_CALC_THRESHOLD) {
-        setTimeout(runTasks, 0)
-      } else {
-        runTasks()
-      }
+      // The calculations have started above. Waiting for an idle moment here would
+      // only hold back the redraw, and a busy page might not have one for a while.
+      this._taskScheduler.add(tasks)
     })
   }
 
@@ -1386,7 +1399,7 @@ export default class StoreImp implements Store {
     return indicators
   }
 
-  removeIndicator (filter: IndicatorFilter): boolean {
+  removeIndicator (filter: IndicatorFilter = {}): boolean {
     let removed = false
     const filterIndicators = this.getIndicatorsByFilter(filter)
     filterIndicators.forEach(indicator => {
@@ -1441,6 +1454,7 @@ export default class StoreImp implements Store {
 
   overrideIndicator (override: IndicatorOverride): boolean {
     let updateFlag = false
+    let calcFlag = false
     let sortFlag = false
     const filterIndicators = this.getIndicatorsByFilter(override)
     filterIndicators.forEach(indicator => {
@@ -1450,6 +1464,7 @@ export default class StoreImp implements Store {
         sortFlag = true
       }
       if (calc) {
+        calcFlag = true
         this._calcIndicator(indicator)
       } else {
         if (draw) {
@@ -1465,9 +1480,8 @@ export default class StoreImp implements Store {
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- ignore
     if (updateFlag) {
       this._chart.layout({ update: true })
-      return true
     }
-    return false
+    return updateFlag || calcFlag
   }
 
   getOverlaysByFilter (filter: OverlayFilter): OverlayImp[] {
@@ -1491,9 +1505,11 @@ export default class StoreImp implements Store {
         overlays = overlays.concat(paneOverlays.filter(match))
       })
     }
-    const progressOverlay = this._progressOverlayInfo?.overlay
-    if (isValid(progressOverlay) && match(progressOverlay)) {
-      overlays.push(progressOverlay)
+    if (this._progressOverlayInfo !== null) {
+      const { overlay, paneId: progressPaneId } = this._progressOverlayInfo
+      if (match(overlay) && (isValid(id) || !isValid(paneId) || progressPaneId === paneId)) {
+        overlays.push(overlay)
+      }
     }
     return overlays
   }
@@ -1633,7 +1649,7 @@ export default class StoreImp implements Store {
     return false
   }
 
-  removeOverlay (filter: OverlayFilter): boolean {
+  removeOverlay (filter: OverlayFilter = {}): boolean {
     const updatePaneIds: string[] = []
     const filterOverlays = this.getOverlaysByFilter(filter)
     filterOverlays.forEach(overlay => {
@@ -1653,6 +1669,12 @@ export default class StoreImp implements Store {
       }
       if (paneOverlays.length === 0) {
         this._overlays.delete(paneId)
+      }
+      if (this._hoverOverlayInfo.overlay === overlay) {
+        this._hoverOverlayInfo = createEmptyEventOverlayInfo()
+      }
+      if (this._clickOverlayInfo.overlay === overlay) {
+        this._clickOverlayInfo = createEmptyEventOverlayInfo()
       }
     })
     if (updatePaneIds.length > 0) {
@@ -1782,6 +1804,11 @@ export default class StoreImp implements Store {
   }
 
   destroy (): void {
+    // The loader outlives the chart; without this it keeps its live feed open.
+    this._processDataUnsubscribe()
+    this._destroyed = true
+    ++this._epoch
+    this._pendingCalcMap.clear()
     clearTimeout(this._visibleRangeCalcTimer)
     this._clearData()
     this._clearLastPriceMarkExtendTextUpdateTimer()

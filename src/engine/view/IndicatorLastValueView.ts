@@ -1,14 +1,10 @@
-// @ts-nocheck
+import { isNumber } from '../common/utils/typeChecks'
 
-import { isNumber, isValid } from '../common/utils/typeChecks'
-
-import { eachFigures, type IndicatorFigure, type IndicatorFigureStyle } from '../component/Indicator'
+import { eachFigures } from '../component/Indicator'
 
 import View from './View'
 
 import type { YAxis } from '../component/YAxis'
-import { getTextRect } from '../extension/figure/text'
-import { drawRect } from '../extension/figure/rect'
 
 export default class IndicatorLastValueView extends View<YAxis> {
   override drawImp (ctx: CanvasRenderingContext2D): void {
@@ -30,11 +26,10 @@ export default class IndicatorLastValueView extends View<YAxis> {
       const thousandsSeparator = chartStore.getThousandsSeparator()
       indicators.forEach(indicator => {
         const result = indicator.result
-        const data = result[dataIndex] ?? {}
-        if (isValid(data) && indicator.visible) {
+        const data = (result[dataIndex] ?? {}) as Record<string, unknown>
+        if (indicator.visible) {
           const precision = indicator.precision
-          eachFigures(indicator, dataIndex, defaultStyles, (figure: IndicatorFigure, figureStyles: Required<IndicatorFigureStyle>) => {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- ignore
+          eachFigures(indicator, dataIndex, defaultStyles, (figure, figureStyles) => {
             const value = data[figure.key]
             if (isNumber(value)) {
               const y = yAxis.convertToNicePixel(value)
@@ -59,35 +54,11 @@ export default class IndicatorLastValueView extends View<YAxis> {
                 textAlign = 'right'
               }
 
-              const labelStyles = { ...lastValueMarkTextStyles, backgroundColor: figureStyles.color }
-              const textAttrs = { x, y, text, align: textAlign, baseline: 'middle' }
-              const tr = widget.getTextRenderer()
-              if (tr !== null) {
-                // Hybrid: Canvas2D background badge + GPU text glyph.
-                const bgColor = labelStyles.backgroundColor
-                if (bgColor) {
-                  const rect = getTextRect(textAttrs, labelStyles)
-                  drawRect(ctx, [rect], { ...labelStyles, color: bgColor })
-                }
-                tr.queue({
-                  text,
-                  x,
-                  y,
-                  fontSize: labelStyles.size ?? 12,
-                  fontFamily: labelStyles.family ?? 'Helvetica Neue',
-                  color: labelStyles.color ?? '#ffffff',
-                  align: textAlign,
-                  baseline: 'middle',
-                  paddingLeft: labelStyles.paddingLeft,
-                  paddingTop: labelStyles.paddingTop
-                })
-              } else {
-                this.createFigure({
-                  name: 'text',
-                  attrs: textAttrs,
-                  styles: labelStyles
-                })?.draw(ctx)
-              }
+              this.createFigure({
+                name: 'text',
+                attrs: { x, y, text, align: textAlign, baseline: 'middle' },
+                styles: { ...lastValueMarkTextStyles, backgroundColor: figureStyles.color }
+              })?.draw(ctx)
             }
           })
         }
