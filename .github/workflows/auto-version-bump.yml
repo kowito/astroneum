@@ -40,20 +40,6 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-          registry-url: https://registry.npmjs.org/
-
-      # Fail fast with a clear cause: an expired/revoked NPM_TOKEN otherwise only
-      # surfaces as an opaque "404 Not Found - PUT" after the full verify run.
-      # Runs outside the checkout so that a .npmrc in the repository cannot redirect the token.
-      - name: Check npm credentials
-        working-directory: ${{ runner.temp }}
-        run: |
-          if ! npm whoami; then
-            echo "::error title=npm authentication failed::NPM_TOKEN is missing, expired or revoked. Create a granular access token with read and write access to the astroneum package (bypass 2FA) and update the NPM_TOKEN repository secret."
-            exit 1
-          fi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Determine version and npm dist-tag
         id: version
@@ -130,11 +116,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # Trusted publishing needs npm 11.5.1 or later, and Node.js 22 ships npm 10.
+      # No registry-url: it sets up token login, which this job does not use. With no token
+      # configured, a failed exchange stops with a clear ENEEDAUTH error.
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version-file: .nvmrc
-          registry-url: https://registry.npmjs.org/
+          node-version: 24
 
       - name: Download package
         uses: actions/download-artifact@v8
@@ -142,13 +130,20 @@ jobs:
           name: npm-package
           path: ${{ runner.temp }}/package
 
+      # Trusted publishing: npm exchanges this job's GitHub identity (id-token: write) for a
+      # short-lived credential, so there is no npm token to store. npmjs.com must list this
+      # workflow's file name as a trusted publisher of the package; renaming the file breaks it.
       # Publishes the finished tarball, outside the checkout: no lifecycle script and
-      # no .npmrc from the repository can reach the token.
+      # no .npmrc from the repository can reach the credential.
+      # Verbose, because npm gives the reason for a failed exchange only at that level.
       - name: Publish package
         working-directory: ${{ runner.temp }}/package
-        run: npm publish "./astroneum-$VERSION.tgz" --ignore-scripts --access public --tag "$DIST_TAG" --provenance
+        run: |
+          if ! npm publish "./astroneum-$VERSION.tgz" --ignore-scripts --access public --tag "$DIST_TAG" --provenance --loglevel verbose; then
+            echo "::error title=npm publish failed::For ENEEDAUTH, look for 'oidc' in this log and check the trusted publisher of the astroneum package on npmjs.com: user kowito, repository astroneum, workflow auto-version-bump.yml, with npm publish allowed."
+            exit 1
+          fi
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           VERSION: ${{ needs.prepare.outputs.version }}
           DIST_TAG: ${{ needs.prepare.outputs.dist_tag }}
 
