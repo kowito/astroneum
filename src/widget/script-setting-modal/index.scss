@@ -49,27 +49,6 @@
     }
   }
 
-  // This dialog is only as high as its rows and would cut off a floating list,
-  // so the list opens between them.
-  .astroneum-select {
-    display: block;
-    height: auto;
-
-    .selector-container {
-      height: 30px;
-    }
-
-    .drop-down-container {
-      display: none;
-      position: static;
-      margin-top: 2px;
-    }
-
-    &.astroneum-select-show .drop-down-container {
-      display: block;
-    }
-  }
-
   .script-setting-field {
     width: 180px;
     flex-shrink: 0;

@@ -76,6 +76,23 @@
       }
     }
   }
+  // The list opens in place and pushes down what follows. For dialogs that are
+  // only as high as their contents, which would cut off a floating list.
+  &.astroneum-select-inline {
+    display: block;
+    height: auto;
+    .selector-container {
+      height: 30px;
+    }
+    .drop-down-container {
+      display: none;
+      position: static;
+      margin-top: 2px;
+    }
+    &.astroneum-select-show .drop-down-container {
+      display: block;
+    }
+  }
 }
 
 .#{$prefix-cls}-select-show {

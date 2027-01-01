@@ -53,7 +53,7 @@ const ScriptSettingModal: Component<ScriptSettingModalProps> = props => {
     if (options !== undefined) {
       return (
         <Select
-          className="script-setting-field"
+          className="astroneum-select-inline script-setting-field"
           value={String(value)}
           dataSource={options.map(option => ({ key: String(option), text: String(option) }))}
           onSelected={item => { change(options.find(option => String(option) === (item as { key: string }).key) ?? value) }}/>
