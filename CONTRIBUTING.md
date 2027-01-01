@@ -18,6 +18,12 @@ Requirements:
   file, and the `engines` field requires ≥ 22.
 - **pnpm 10+** (the lockfile is pnpm v10).
 
+Two TypeScript versions are installed on purpose. `tsc` and `pnpm build` use
+TypeScript 7, listed in [package.json](package.json) as `@typescript/native`.
+The package called `typescript` is version 6: typescript-eslint needs its
+JavaScript API, which version 7 no longer has. The demo is on version 6 too,
+because Next.js 15 doesn't support 7.
+
 `pnpm verify` runs the full gate: `lint → typecheck → build → test`. Every
 change must keep this green.
 

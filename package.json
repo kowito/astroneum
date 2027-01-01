@@ -124,6 +124,7 @@
     "@types/node": "^24.9.1",
     "@types/react": "^19.2.2",
     "@types/react-dom": "^19.2.2",
+    "@typescript/native": "npm:typescript@^7.1.2",
     "@webgpu/types": "^0.1.69",
     "esbuild": "^0.25.11",
     "eslint": "^9.39.4",
@@ -133,7 +134,7 @@
     "size-limit": "^12.1.0",
     "tsdown": "^0.23.13",
     "tsx": "^4.20.6",
-    "typescript": "^5.8.3",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-eslint": "^8.59.0"
   },
   "peerDependencies": {

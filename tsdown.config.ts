@@ -1,6 +1,25 @@
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-import { defineConfig } from 'tsdown'
+import { defineConfig, type Rolldown } from 'tsdown'
+
+/**
+ * TypeScript 7 writes no declarations for JSON files, and the public types use
+ * the keys of src/i18n/en-US.json. This writes them for the language files,
+ * which hold nothing but texts.
+ */
+const localeTypes: Rolldown.Plugin = {
+  name: 'locale-types',
+  load: {
+    order: 'pre',
+    filter: { id: /[\\/]i18n[\\/][^\\/]+\.json\.d\.ts$/ },
+    handler(id) {
+      const texts = JSON.parse(readFileSync(id.slice(0, -'.d.ts'.length), 'utf8')) as Record<string, string>
+      const keys = Object.keys(texts).map(key => `  ${JSON.stringify(key)}: string;`)
+      return `declare const texts: {\n${keys.join('\n')}\n};\nexport { texts as default };\n`
+    },
+  },
+}
 
 export default defineConfig({
   entry: [
@@ -21,7 +40,9 @@ export default defineConfig({
   outDir: 'dist',
   // `pnpm build` empties dist/ itself; in watch mode dist/astroneum.css must stay.
   clean: false,
-  dts: true,
+  // `typescript` is version 6, for ESLint; the types come from version 7, like `pnpm typecheck`.
+  dts: { generator: 'tsgo', tsgo: { moduleUrl: import.meta.resolve('@typescript/native') } },
+  plugins: [localeTypes],
   // ASTRONEUM_MINIFY=0 keeps function names for profiling (scripts/render-bench.mjs --profile).
   minify: process.env.ASTRONEUM_MINIFY !== '0',
   deps: { neverBundle: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime'] },

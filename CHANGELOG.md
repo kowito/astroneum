@@ -75,6 +75,8 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
   allows it, and `figure.styles` may return a `dashed` line style.
 - The package is built with tsdown instead of tsup. `astroneum/script` is 11% smaller, and the type
   declarations no longer contain errors that show up with `skipLibCheck: false`.
+- TypeScript 7 checks the code and writes the published types, which work as before in projects on older
+  versions. ESLint and the demo site use TypeScript 6, because typescript-eslint and Next.js 15 need it.
 
 - Every diagram in `docs/*.md` carries a `%% diagram: <id>` tag so the website can draw the same diagrams.
 
