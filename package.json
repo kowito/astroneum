@@ -1,6 +1,6 @@
 {
   "name": "astroneum",
-  "version": "0.5.1-beta.4",
+  "version": "0.6.0-0",
   "packageManager": "pnpm@12.31.0",
   "description": "Astroneum - Professional financial charting library, ready out of the box.",
   "type": "module",
