@@ -41,6 +41,7 @@
     background-color: var(--astroneum-popover-background-color);
     box-shadow: 0 4px 16px 0 rgba(0, 0, 0, .4);
     border: solid 1px var(--astroneum-border-color);
+    box-sizing: border-box;
     position: absolute;
     left: 0;
     width: 100%;

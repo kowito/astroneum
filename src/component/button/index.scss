@@ -2,6 +2,17 @@
 
 .#{$prefix-cls}-button {
   &.button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0 14px;
+    border: 1px solid var(--astroneum-border-color);
+    color: var(--astroneum-text-color);
+    background-color: transparent;
+    white-space: nowrap;
+    cursor: pointer;
     font-family: inherit;
     font-weight: 600;
     height: 32px;
@@ -9,9 +20,16 @@
     border-radius: 5px;
     font-size: 12px;
     transition: opacity 0.12s, background-color 0.12s;
-    // Confirm button hover
-    &.is-primary:hover {
-      opacity: 0.85;
+    &:hover {
+      border-color: var(--astroneum-text-second-color);
+    }
+    &.is-primary {
+      border-color: var(--astroneum-primary-color);
+      color: #fff;
+      background-color: var(--astroneum-primary-color);
+      &:hover {
+        opacity: 0.85;
+      }
     }
   }
 }

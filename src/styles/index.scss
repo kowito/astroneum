@@ -14,35 +14,7 @@
   --astroneum-border-color: #{$c-border-light};
   --astroneum-selected-color: #{rgba($c-primary, 0.15)};
 
-  // — Bulma primary: #2962ff ≈ hsl(224deg, 100%, 58%) —
-  --bulma-primary-h: 224deg;
-  --bulma-primary-s: 100%;
-  --bulma-primary-l: 58%;
-  --bulma-link-h: 224deg;
-  --bulma-link-s: 100%;
-  --bulma-link-l: 58%;
-  --bulma-family-primary: 'Trebuchet MS', -apple-system, BlinkMacSystemFont, Roboto, Ubuntu, sans-serif;
-  --bulma-radius: 4px;
-  --bulma-radius-small: 3px;
-  --bulma-radius-large: 6px;
-
-  // — Bulma component overrides using astroneum vars (cascade through DOM) —
-  // Button: neutral style
-  .button:not([class*="is-"]) {
-    color: var(--astroneum-text-color);
-    border-color: var(--astroneum-border-color);
-    background-color: transparent;
-    box-shadow: none;
-    &:hover {
-      border-color: var(--astroneum-text-second-color);
-      background-color: transparent;
-      color: var(--astroneum-text-color);
-    }
-    &:focus {
-      border-color: var(--astroneum-primary-color);
-      box-shadow: none;
-    }
-  }
+  // — Colours of the shared components —
   // Input field
   .input {
     color: var(--astroneum-text-color);
@@ -59,12 +31,6 @@
       border-color: var(--astroneum-primary-color);
       box-shadow: 0 0 0 2px rgba(#2962ff, 0.2);
     }
-  }
-  // Icon inside control
-  .icon {
-    color: var(--astroneum-text-second-color);
-    height: 30px;
-    width: 2rem;
   }
   // Modal card
   .modal-card-head {
@@ -136,6 +102,12 @@
     --astroneum-text-second-color: #ffff00;
     --astroneum-border-color: #ffffff;
     --astroneum-selected-color: rgba(255, 255, 0, 0.25);
+
+    // White on yellow could not be read.
+    .button.is-primary,
+    .astroneum-alert-modal .alert-cond-btn.active {
+      color: #000000;
+    }
 
     // Ensure focus rings are visible
     *:focus-visible {
