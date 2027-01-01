@@ -79,6 +79,27 @@
   padding: 36px 20px 64px;
 }
 
+.lp-badge {
+  display: inline-block;
+  margin-bottom: 18px;
+  padding: 5px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted) !important;
+  font-size: 13px;
+}
+
+.lp-badge strong {
+  margin-right: 4px;
+  color: var(--text);
+}
+
+.lp-badge:hover {
+  border-color: var(--accent);
+  text-decoration: none !important;
+}
+
 .lp-eyebrow {
   margin-bottom: 12px;
   font-size: 13px;
@@ -296,6 +317,73 @@
   font-size: 13px;
 }
 
+/* ── what's new ──────────────────────────────────────────────────────── */
+
+.lp-pine {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  gap: 16px;
+}
+
+.lp-pine-chart {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #131722;
+}
+
+.lp-pine-chart > .dc-live-wait {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.lp-numbers-title {
+  margin-top: 40px;
+  font-size: 20px;
+}
+
+.lp-numbers {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.lp-number {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.lp-number dt,
+.lp-number dd span {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.lp-number dd strong {
+  display: block;
+  font-size: 32px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.lp-footnote {
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 /* ── get started ─────────────────────────────────────────────────────── */
 
 .lp-steps {
@@ -390,8 +478,13 @@
 /* ── small screens ───────────────────────────────────────────────────── */
 
 @media (max-width: 860px) {
-  .lp-links {
+  .lp-links,
+  .lp-numbers {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .lp-pine {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .lp-hero {
