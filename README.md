@@ -16,6 +16,42 @@ TradingView-class features, zero licensing fees, and MIT license.
 
 ![Astroneum chart — dark theme with multi-pane indicators](screenshort-2.png)
 
+## What's new in 0.6
+
+| | 0.5 | 0.6 |
+|---|---|---|
+| TradingView Pine Script | no, JavaScript scripts only | versions 1 to 6, strategies with a report included |
+| Drawing tools in apps built with Vite or webpack | 15 of 35 | all 35 |
+| Indicator lines and bars | Canvas2D | WebGPU or WebGL2, with Canvas2D as the fallback |
+| After a lost connection | gap in the chart | the missed bars are loaded |
+| OKX live prices | not updating | live |
+| Extended hours | not shown | shaded, with `SessionVisualizer` |
+| Languages | call `loadLocale()` first | set `locale`, and the chart loads it |
+| **Live ticks:** work per frame, 1 chart | 11.6 ms | 3.1 ms |
+| **Live ticks:** work per frame, 16 charts | 164 ms | 10 ms |
+| **Live ticks:** late frames, 1 chart on a CPU 4× slower | 57 of 80 | 0 of 80 |
+| Memory of a page with 2 charts of 2,000 bars | 73 MB | 7 MB |
+| Download of an app with one chart | 97 KB | 101 KB; the script engine loads when it is first used |
+
+<sub>Measured on 2 January 2027 with the published 0.5.0 and the 0.6.0 build: headless Chrome on an Apple M3 Pro, 20,000 bars
+per chart unless stated, with EMA, Bollinger Bands, volume, MACD and RSI. One tick per frame went to every chart. Memory is the
+JavaScript heap. Downloads are brotli-compressed, without React. Panning and zooming a single chart cost about the same in both
+versions.</sub>
+
+**Upgrading from 0.5.** Run `npm install astroneum@latest`; a `^0.5.0` range does not pick up 0.6 by itself. No export was
+removed, but check these first:
+
+- **Indicator values change.** RSI uses Wilder's averages, VWAP starts again every trading day on intraday charts, and about
+  a dozen other formulas were corrected. OKX derivatives report volume in the base currency instead of contracts.
+- **Renko, Kagi, range and point-and-figure charts** are built differently.
+- **Price alerts fire by themselves** for the symbols of open charts, without a call to `AlertManager.check()`.
+- **`UndoManager` restores drawings only**, not the symbol, period or other settings.
+- **Keyboard shortcuts** act on the chart that was clicked last.
+- **JavaScript scripts** are stopped after 2 seconds.
+- **Wrappers around a datafeed** have to pass on the new fourth argument of `subscribe`, `onReconnect`.
+
+The [changelog](https://github.com/kowito/astroneum/blob/main/CHANGELOG.md) lists every change.
+
 ## Features
 
 ### Chart Types
@@ -37,7 +73,7 @@ TradingView-class features, zero licensing fees, and MIT license.
 - **JavaScript indicators** — the script editor also takes plain JS with `ta.*` helpers
 
 ### Drawing Tools
-- **18 drawing tools** — trend lines, Fibonacci (circle, spiral, extension, segment, fan), Gann boxes, pitchforks, Elliott waves, harmonic patterns (ABCD, XABCD), and **measure/ruler tool**
+- **35 drawing tools** — trend lines, shapes, Fibonacci (circle, spiral, extension, segment, fan), Gann boxes, pitchforks, Elliott waves, harmonic patterns (ABCD, XABCD), and **measure/ruler tool**
 - **Magnet/Snap** — snap to bar OHLC within 8px, angle snap to 0°/30°/45°/60°/90°
 - **Drawing style presets** (7 built-in + custom) with live preview and per-drawing color
 - **Undo/Redo** — `UndoManager` with 50-entry depth; bind `undo()` and `redo()` to your own keys or buttons

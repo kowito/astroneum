@@ -9,6 +9,34 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
 
 ## [Unreleased]
 
+## [0.6.0] — 2027-01-02
+
+### Highlights
+
+- **Pine Script.** TradingView indicators and strategies, versions 1 to 6, run on the chart as they are.
+- **Cheap live ticks.** With five indicators on 20,000 bars, a tick takes 3 ms instead of 12 ms on one chart, and
+  10 ms instead of 164 ms on 16 charts.
+- **Much less memory.** A page with two charts of 2,000 bars uses 7 MB instead of 73 MB, and a chart with live data
+  no longer grows.
+- **All 35 drawing tools** work in apps built with Vite or webpack, which got 15 of them.
+- **Indicators on the GPU**, with WebGPU or WebGL2.
+- **Fixes to the data.** No holes in the history, no gaps after a lost connection, and OKX prices are live again.
+
+### Upgrade notes (from 0.5.0)
+
+- A `^0.5.0` range does not pick up 0.6 by itself. Run `npm install astroneum@latest`.
+- No export was removed.
+- **Indicator values change:** RSI uses Wilder's averages, VWAP starts again every trading day on intraday charts, and
+  the formulas listed under "Indicators and scripts" were corrected.
+- OKX derivatives report volume in the base currency instead of contracts.
+- Renko, Kagi, range and point-and-figure charts are built differently.
+- Price alerts fire without a call to `AlertManager.check()`. Only symbols that no open chart shows still need
+  it.
+- `UndoManager` restores overlays only, keyboard shortcuts act on the chart that was clicked last, and JavaScript
+  scripts are stopped after 2 seconds.
+- Wrappers around a datafeed have to pass on the new fourth argument of `subscribe`, `onReconnect`.
+- `astroneum/script` is 74 KB instead of 21 KB, because it contains the Pine Script interpreter.
+
 ### Added
 
 - **Pine Script.** `ScriptEngine.compile()` and the script editor run TradingView indicators and strategies as they
@@ -66,15 +94,14 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
   one frame to work out the layout and another one to draw. Panning and zooming are a frame faster too.
 - **Many charts no longer slow down the page.** They share one animation frame. When there is more to do than fits,
   charts take turns, and the one in use always goes first. With 16 charts and live ticks on a CPU four times
-  slower, every frame came late; now none does, and each chart is redrawn about 16 times a second.
+  slower, every frame came late; now hardly any does, and each chart is redrawn about 16 times a second.
 - **Many charts on one page.** All charts share one WebGPU device, and WebGL2 is limited to 12
   contexts per page. Every indicator pane used to have its own, and browsers take contexts away
   from charts when a page has more than about 16. A tick also leaves the canvases alone that look the
   same afterwards: the grid, the time axis, and layers that are empty.
-- **Apps load 38% less code for a chart.** The script engine, with its editor, settings and report, loads when it
-  is first used. An app with one chart starts with 101 KB (brotli, without React) instead of 164 KB when it is
-  built with Vite or webpack, and the demo's chart page, built with Next.js, with 912 KB of JavaScript instead of
-  1152 KB (uncompressed). esbuild on its own still loads the engine up front.
+- **The script engine loads when it is first used**, with its editor, settings and report. An app with one chart, built
+  with Vite or webpack, starts with 101 KB (brotli, without React). It would be 164 KB with the engine, and was 97 KB in
+  0.5.0, which had no Pine Script. esbuild on its own still loads the engine up front.
 - Dates on the time axis and in the legend are formatted once instead of in every frame. With 16 charts, a frame
   with live ticks takes about 12% less time. `formatPrice`, `formatVolume` and `formatPercent` are about 35 times
   faster.
@@ -83,8 +110,8 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
   40% of the height. They grow back with the chart.
 - `figure.attrs` of an indicator may return `null`, which leaves the shape to the chart. The type now
   allows it, and `figure.styles` may return a `dashed` line style.
-- The package is built with tsdown instead of tsup. `astroneum/script` is 11% smaller, and the type
-  declarations no longer contain errors that show up with `skipLibCheck: false`.
+- The package is built with tsdown instead of tsup, and the type declarations no longer contain errors
+  that show up with `skipLibCheck: false`.
 - TypeScript 7 checks the code and writes the published types, which work as before in projects on older
   versions. ESLint uses TypeScript 6, because typescript-eslint needs it.
 - The demo site runs on Next.js 16 and is built with Turbopack and TypeScript 7.
