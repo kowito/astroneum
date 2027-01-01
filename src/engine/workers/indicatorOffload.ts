@@ -5,9 +5,8 @@
  * `calc` operation for operation, so:
  *   - A tick (last bar changed) or newly appended bars are recomputed by
  *     stepping only those bars from the kernel state kept from the last run,
- *     O(period) per bar instead of O(bars). This always applies: a full
- *     recompute of every indicator on every tick was the largest per-tick cost
- *     in the chart, larger than all drawing.
+ *     O(period) per bar instead of O(bars). This always applies. The other
+ *     built-in indicators do the same without kernels, see stepByStep.ts.
  *   - A full recompute (new data, new params) runs in a Web Worker when
  *     `configureIndicatorWorkers({ enabled: true })` is set and the series has
  *     at least `minBars` bars; otherwise the kernel runs on the main thread,

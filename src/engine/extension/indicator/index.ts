@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import type Nullable from '../../common/Nullable'
 
 import IndicatorImp, { type IndicatorTemplate, type IndicatorConstructor } from '../../component/Indicator'
@@ -80,13 +78,15 @@ const extensions = [
 // runs can go to workers (see configureIndicatorWorkers).
 const ACCELERATED: Record<string, IndicatorKind> = { MA: 'MA', EMA: 'EMA', RSI: 'RSI', BOLL: 'BOLL', VOL: 'VOL', MACD: 'MACD' }
 
-extensions.forEach((indicator: IndicatorTemplate) => {
+extensions.forEach(extension => {
+  // Each has results and parameters of its own type.
+  const indicator = extension as IndicatorTemplate
   const kind = ACCELERATED[indicator.name]
   indicators[indicator.name] = IndicatorImp.extend(kind !== undefined ? withWorkerOffload(indicator, kind) : indicator)
 })
 
 function registerIndicator<D = unknown, C = unknown, E = unknown>(indicator: IndicatorTemplate<D, C, E>): void {
-  indicators[indicator.name] = IndicatorImp.extend(indicator)
+  indicators[indicator.name] = IndicatorImp.extend(indicator) as IndicatorConstructor
 }
 
 function getIndicatorClass(name: string): Nullable<IndicatorConstructor> {

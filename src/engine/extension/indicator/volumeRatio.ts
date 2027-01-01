@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Vr {
   vr?: number
@@ -21,19 +22,18 @@ const volumeRatio: IndicatorTemplate<Vr, number> = {
     { key: 'vr', title: 'VR: ', type: 'line' },
     { key: 'maVr', title: 'MAVR: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
-    let vrSum = 0
-    const result: Vr[] = []
-    dataList.forEach((_, i) => {
-      const vr: Vr = {}
-      result.push(vr) // first, as an average over one value reads this row
-      if (i >= params[0] - 1) {
+  calc: stepByStep(({ dataList, rows, params }) => {
+    const [n, average] = params
+    const state = { vrSum: 0 }
+    return {
+      state,
+      step: (_, i, row) => {
+        if (i < n - 1) return
         // Summed per bar, not rolled: float residue left by a rolling sum is not zero when the window is.
         let uvs = 0
         let dvs = 0
         let pvs = 0
-        for (let j = i - (params[0] - 1); j <= i; j++) {
+        for (let j = i - (n - 1); j <= i; j++) {
           const close = dataList[j].close
           const preClose = (dataList[j - 1] ?? dataList[j]).close
           const volume = dataList[j].volume ?? 0
@@ -46,20 +46,15 @@ const volumeRatio: IndicatorTemplate<Vr, number> = {
           }
         }
         const halfPvs = pvs / 2
-        if (dvs + halfPvs === 0) {
-          vr.vr = 0
-        } else {
-          vr.vr = (uvs + halfPvs) / (dvs + halfPvs) * 100
-        }
-        vrSum += vr.vr
-        if (i >= params[0] + params[1] - 2) {
-          vr.maVr = vrSum / params[1]
-          vrSum -= (result[i - (params[1] - 1)].vr ?? 0)
+        row.vr = dvs + halfPvs === 0 ? 0 : (uvs + halfPvs) / (dvs + halfPvs) * 100
+        state.vrSum += row.vr
+        if (i >= n + average - 2) {
+          row.maVr = state.vrSum / average
+          state.vrSum -= (rows[i - (average - 1)].vr ?? 0)
         }
       }
-    })
-    return result
-  }
+    }
+  })
 }
 
 export default volumeRatio

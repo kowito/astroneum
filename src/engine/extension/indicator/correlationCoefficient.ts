@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Corr {
   corr?: number
@@ -19,14 +20,14 @@ const correlationCoefficient: IndicatorTemplate<Corr, number> = {
   figures: [
     { key: 'corr', title: 'CORR: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
+  calc: stepByStep(({ dataList, params }) => {
     const n = params[0]
-    return dataList.map((candleData, i) => {
-      const result: Corr = {}
-      if (i >= n - 1) {
+    return {
+      state: {},
+      step: (bar, i, row) => {
+        if (i < n - 1) return
         // A constant shift doesn't change the correlation, and makes a flat window exactly zero.
-        const base = candleData.close
+        const base = bar.close
         let sumX = 0
         let sumY = 0
         let sumXy = 0
@@ -43,11 +44,10 @@ const correlationCoefficient: IndicatorTemplate<Corr, number> = {
         }
         const num = n * sumXy - sumX * sumY
         const den = Math.sqrt((n * sumX2 - sumX * sumX) * (n * sumY2 - sumY * sumY))
-        result.corr = den > 0 ? num / den : 0
+        row.corr = den > 0 ? num / den : 0
       }
-      return result
-    })
-  }
+    }
+  })
 }
 
 export default correlationCoefficient

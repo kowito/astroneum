@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Emv {
   emv?: number
@@ -25,42 +26,37 @@ const easeOfMovementValue: IndicatorTemplate<Emv, number> = {
     { key: 'emv', title: 'EMV: ', type: 'line' },
     { key: 'maEmv', title: 'MAEMV: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
-    let emSum = 0
+  calc: stepByStep(({ dataList, rows, params }) => {
+    const [n, average] = params
+    const first = Math.max(1, n)
     const emList: number[] = []
-    let emvSum = 0
-    const emvList: number[] = []
-    return dataList.map((candleData, i) => {
-      const emv: Emv = {}
-      if (i > 0) {
+    const state = { emSum: 0, emvSum: 0 }
+    return {
+      state,
+      step: ({ high, low, volume: barVolume }, i, row) => {
+        if (i === 0) return
         const prevCandleData = dataList[i - 1]
-        const high = candleData.high
-        const low = candleData.low
-        const volume = candleData.volume ?? 0
+        const volume = barVolume ?? 0
         const distanceMoved = (high + low) / 2 - (prevCandleData.high + prevCandleData.low) / 2
-
         let em = 0
         if (volume !== 0 && high - low !== 0) {
           const ratio = volume / 100000000 / (high - low)
           em = distanceMoved / ratio
         }
-        emSum += em
-        emList.push(em)
-        if (i >= params[0]) {
-          emv.emv = emSum
-          emSum -= emList[i - params[0]]
-          emvSum += emv.emv
-          emvList.push(emv.emv)
-          if (emvList.length >= params[1]) {
-            emv.maEmv = emvSum / params[1]
-            emvSum -= emvList[emvList.length - params[1]]
+        state.emSum += em
+        emList[i - 1] = em
+        if (i >= first) {
+          row.emv = state.emSum
+          state.emSum -= emList[i - n]
+          state.emvSum += row.emv
+          if (i - first + 1 >= average) {
+            row.maEmv = state.emvSum / average
+            state.emvSum -= (rows[i - (average - 1)].emv ?? 0)
           }
         }
       }
-      return emv
-    })
-  }
+    }
+  })
 }
 
 export default easeOfMovementValue

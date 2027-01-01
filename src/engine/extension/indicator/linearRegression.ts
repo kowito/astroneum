@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface LinReg {
   linreg?: number
@@ -24,12 +25,12 @@ const linearRegression: IndicatorTemplate<LinReg, number> = {
   figures: [
     { key: 'linreg', title: 'LinReg: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
+  calc: stepByStep(({ dataList, params }) => {
     const n = params[0]
-    return dataList.map((candleData, i) => {
-      const result: LinReg = {}
-      if (i >= n - 1) {
+    return {
+      state: {},
+      step: (_, i, row) => {
+        if (i < n - 1) return
         let sumX = 0
         let sumY = 0
         let sumXy = 0
@@ -44,12 +45,11 @@ const linearRegression: IndicatorTemplate<LinReg, number> = {
         }
         const slope = (n * sumXy - sumX * sumY) / (n * sumX2 - sumX * sumX)
         const intercept = (sumY - slope * sumX) / n
-        result.linreg = slope * n + intercept
-        result.slope = slope
+        row.linreg = slope * n + intercept
+        row.slope = slope
       }
-      return result
-    })
-  }
+    }
+  })
 }
 
 export default linearRegression

@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import type Nullable from '../common/Nullable'
 import type DeepPartial from '../common/DeepPartial'
 import type ExcludePickPartial from '../common/ExcludePickPartial'
@@ -217,10 +215,10 @@ export const OVERLAY_ID_PREFIX = 'overlay_'
 export const OVERLAY_FIGURE_KEY_PREFIX = 'overlay_figure_'
 
 export default class OverlayImp<E = unknown> implements Overlay<E> {
-  id: string
+  id!: string
   groupId = ''
-  paneId: string
-  name: string
+  paneId!: string
+  name!: string
   totalStep = 1
   currentStep = OVERLAY_DRAW_STEP_START
   lock = false
@@ -232,7 +230,7 @@ export default class OverlayImp<E = unknown> implements Overlay<E> {
   mode: OverlayMode = 'normal'
   modeSensitivity = 8
   points: Array<Partial<Omit<Point, 'dataIndex'>>> = []
-  extendData: E
+  extendData!: E
   styles: Nullable<DeepPartial<OverlayStyle>> = null
   createPointFigures: Nullable<OverlayCreateFiguresCallback<E>> = null
   createXAxisFigures: Nullable<OverlayCreateFiguresCallback<E>> = null
@@ -257,7 +255,7 @@ export default class OverlayImp<E = unknown> implements Overlay<E> {
 
   private _prevZLevel = 0
 
-  private _prevOverlay: Overlay<E>
+  private _prevOverlay!: Overlay<E>
 
   private _prevPressedPoint: Nullable<Partial<Point>> = null
   private _prevPressedPoints: Array<Partial<Point>> = []

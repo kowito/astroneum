@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface SuperTrend {
   superTrend?: number
@@ -32,62 +33,52 @@ const superTrend: IndicatorTemplate<SuperTrend, number> = {
   figures: [
     { key: 'superTrend', title: 'SuperTrend: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
-    const n = params[0]
-    const multiplier = params[1]
-
-    let trSum = 0
-    let atr = 0
-    let direction = 1
-    let finalUpper = 0
-    let finalLower = 0
-    const result: SuperTrend[] = []
-
-    dataList.forEach((candleData, i) => {
-      const stResult: SuperTrend = {}
-      const hl2 = (candleData.high + candleData.low) / 2
-      const prev = dataList[i - 1] ?? candleData
-      const tr = Math.max(
-        candleData.high - candleData.low,
-        Math.abs(candleData.high - prev.close),
-        Math.abs(prev.close - candleData.low)
-      )
-      trSum += tr
-
-      if (i >= n - 1) {
+  calc: stepByStep(({ dataList, params }) => {
+    const [n, multiplier] = params
+    const state = { trSum: 0, atr: 0, direction: 1, finalUpper: 0, finalLower: 0 }
+    return {
+      state,
+      step: (bar, i, row) => {
+        const { high, low, close } = bar
+        const hl2 = (high + low) / 2
+        const prev = dataList[i - 1] ?? bar
+        const tr = Math.max(
+          high - low,
+          Math.abs(high - prev.close),
+          Math.abs(prev.close - low)
+        )
+        state.trSum += tr
+        if (i < n - 1) return
         if (i > n - 1) {
-          atr = (atr * (n - 1) + tr) / n
+          state.atr = (state.atr * (n - 1) + tr) / n
         } else {
-          atr = trSum / n
+          state.atr = state.trSum / n
         }
 
-        const upperBand = hl2 + multiplier * atr
-        const lowerBand = hl2 - multiplier * atr
+        const upperBand = hl2 + multiplier * state.atr
+        const lowerBand = hl2 - multiplier * state.atr
 
         if (i === n - 1) {
-          finalUpper = upperBand
-          finalLower = lowerBand
-          direction = 1
+          state.finalUpper = upperBand
+          state.finalLower = lowerBand
+          state.direction = 1
         } else {
           // Ratchet bands: only tighten in the direction of the trend
-          finalUpper = (upperBand < finalUpper || prev.close > finalUpper) ? upperBand : finalUpper
-          finalLower = (lowerBand > finalLower || prev.close < finalLower) ? lowerBand : finalLower
+          state.finalUpper = (upperBand < state.finalUpper || prev.close > state.finalUpper) ? upperBand : state.finalUpper
+          state.finalLower = (lowerBand > state.finalLower || prev.close < state.finalLower) ? lowerBand : state.finalLower
 
-          if (direction === 1 && candleData.close < finalLower) {
-            direction = -1
-          } else if (direction === -1 && candleData.close > finalUpper) {
-            direction = 1
+          if (state.direction === 1 && close < state.finalLower) {
+            state.direction = -1
+          } else if (state.direction === -1 && close > state.finalUpper) {
+            state.direction = 1
           }
         }
 
-        stResult.superTrend = direction === 1 ? finalLower : finalUpper
-        stResult.direction = direction
+        row.superTrend = state.direction === 1 ? state.finalLower : state.finalUpper
+        row.direction = state.direction
       }
-      result.push(stResult)
-    })
-    return result
-  }
+    }
+  })
 }
 
 export default superTrend

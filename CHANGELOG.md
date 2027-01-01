@@ -28,14 +28,14 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
   datafeeds, indicators, speed and offline, how it works, reference) with live charts next to the code, rendered
   diagrams, a chart type playground, an indicator playground with generated props, a datafeed call inspector, a
   history cache inspector and a tick-rule simulator.
-- **Indicator lines and bars on the GPU.** With WebGL2, solid indicator lines (moving
-  averages, Bollinger Bands, MACD and RSI lines, volume MAs), histogram bars (volume, MACD)
-  and the grid are drawn by the WebGL2 renderers in one instanced draw call per layer,
-  instead of one Canvas2D call per bar. Dashed, smooth and gradient figures stay on Canvas2D;
-  without WebGL2 nothing changes.
+- **Indicator lines and bars on the GPU.** Solid indicator lines (moving averages, Bollinger
+  Bands, MACD and RSI lines, volume MAs) and histogram bars (volume, MACD) are drawn with
+  WebGPU, in one instanced draw call per pane for each, instead of one Canvas2D call per bar.
+  Browsers without WebGPU use WebGL2. Dashed, smooth and gradient figures stay on Canvas2D, and
+  so does everything else when there is no GPU.
 - A render benchmark: `scripts/render-bench.mjs` drives the demo's `/bench/` page in headless
-  Chrome and reports main-thread draw time under pan, zoom, hover and live ticks. See
-  `demo/README.md`.
+  Chrome and reports main-thread draw time and late frames under pan, zoom, hover and live ticks,
+  for one chart or a grid of them, and on a slowed-down CPU. See `demo/README.md`.
 - **Plugins:** `calc` may return a promise; `perBar: false` marks output that is not one entry per
   bar (a volume profile, say) and keeps it out of the legend and the price scale; and the viewport
   has `barFrom` and `barTo`, which place a bar at any zoom and with empty space at either side.
@@ -58,11 +58,21 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
   inputs of a Pine script can be of any type.
 - Scripts that ask for `overlay: true` in the script editor are placed on the price pane, and scripts show up in
   `serializeState()`.
-- **Live ticks no longer recompute indicators from scratch.** MA, EMA, RSI, BOLL, VOL and
-  MACD step the changed bar from the state kept since the last full run, whether or not
-  `configureIndicatorWorkers` is enabled. On 20 000 bars with those five, a tick went from
-  about 6.6 ms of calculation plus 2.5 ms of garbage collection to too little to measure.
-  Other indicators still recompute in full.
+- **Live ticks no longer recompute indicators from scratch.** Every built-in indicator steps
+  the changed bar from the state kept since the last full run, whether or not
+  `configureIndicatorWorkers` is enabled. On 20 000 bars, a tick with all of them took tens of
+  milliseconds; now it is too little to measure. Indicators of your own still recompute in full.
+- **Prices reach the screen in the next frame, also on a busy page.** The redraw after a tick
+  waited for an idle moment. With 16 charts, or a slow CPU, many ticks waited longer than a frame.
+- **Many charts on one page.** All charts share one WebGPU device, and WebGL2 is limited to 12
+  contexts per page. Every indicator pane used to have its own, and browsers take contexts away
+  from charts when a page has more than about 16. A tick also leaves the canvases alone that look the
+  same afterwards: the grid, the time axis, and layers that are empty.
+- **Long Pine scripts no longer freeze the page.** They run in slices of about 10 ms.
+- When the panes under the candles don't fit, they shrink together and the candles keep at least
+  40% of the height. They grow back with the chart.
+- `figure.attrs` of an indicator may return `null`, which leaves the shape to the chart. The type now
+  allows it, and `figure.styles` may return a `dashed` line style.
 
 - Every diagram in `docs/*.md` carries a `%% diagram: <id>` tag so the website can draw the same diagrams.
 
@@ -107,6 +117,13 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
 - GPU lines are drawn at full strength: a 1px line was faded to about 84% by the edge
   anti-aliasing.
 - Each pane no longer pre-allocates 131 072 bar objects (about 10 MB) it will mostly never use.
+- Charts in `MultiChartLayout` and `MultiPeriodLayout` fill their cells. They started with almost no
+  height and grew a few pixels at a time.
+- A chart that is created in a hidden container, such as a closed tab, keeps its indicator panes.
+  They used to collapse for good.
+- Restoring a maximized pane no longer squeezes the candles out of the chart.
+- A chart draws itself again after the browser has thrown its pictures away, for example when the GPU
+  process restarts, and carries on with WebGL2 when it loses the WebGPU device.
 - **OKX symbols update live again.** `OkxAdapter` subscribed to candles on `/ws/v5/public`, where
   OKX rejects them, so charts kept their history and never ticked. It now uses `/ws/v5/business`
   on the default port; OKX closes port 8443 on 11 January 2027. Thanks to @harbourlark for the

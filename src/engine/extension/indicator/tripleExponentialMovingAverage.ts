@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Tema {
   tema?: number
@@ -22,34 +23,27 @@ const tripleExponentialMovingAverage: IndicatorTemplate<Tema, number> = {
   figures: [
     { key: 'tema', title: 'TEMA: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
+  calc: stepByStep(({ params }) => {
     const n = params[0]
-    let closeSum = 0
-    let ema1 = 0
-    let ema2 = 0
-    let ema3 = 0
-    const result: Tema[] = []
-    dataList.forEach((candleData, i) => {
-      const temaResult: Tema = {}
-      const close = candleData.close
-      closeSum += close
-      if (i >= n - 1) {
+    const state = { closeSum: 0, ema1: 0, ema2: 0, ema3: 0 }
+    return {
+      state,
+      step: ({ close }, i, row) => {
+        state.closeSum += close
+        if (i < n - 1) return
         if (i > n - 1) {
-          ema1 = (2 * close + (n - 1) * ema1) / (n + 1)
-          ema2 = (2 * ema1 + (n - 1) * ema2) / (n + 1)
-          ema3 = (2 * ema2 + (n - 1) * ema3) / (n + 1)
+          state.ema1 = (2 * close + (n - 1) * state.ema1) / (n + 1)
+          state.ema2 = (2 * state.ema1 + (n - 1) * state.ema2) / (n + 1)
+          state.ema3 = (2 * state.ema2 + (n - 1) * state.ema3) / (n + 1)
         } else {
-          ema1 = closeSum / n
-          ema2 = ema1
-          ema3 = ema1
+          state.ema1 = state.closeSum / n
+          state.ema2 = state.ema1
+          state.ema3 = state.ema1
         }
-        temaResult.tema = 3 * ema1 - 3 * ema2 + ema3
+        row.tema = 3 * state.ema1 - 3 * state.ema2 + state.ema3
       }
-      result.push(temaResult)
-    })
-    return result
-  }
+    }
+  })
 }
 
 export default tripleExponentialMovingAverage

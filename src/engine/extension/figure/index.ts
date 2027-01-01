@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import type Nullable from '../../common/Nullable'
 
 import FigureImp, { type FigureTemplate, type FigureConstructor, type FigureInnerConstructor } from '../../component/Figure'
@@ -15,8 +13,8 @@ import path from './path'
 const figures: Record<string, FigureInnerConstructor> = {}
 
 const extensions = [circle, line, polygon, rect, text, arc, path]
-extensions.forEach((figure: FigureTemplate) => {
-  figures[figure.name] = FigureImp.extend(figure)
+extensions.forEach(figure => {
+  registerFigure(figure as FigureTemplate)
 })
 
 function getSupportedFigures (): string[] {
@@ -24,7 +22,8 @@ function getSupportedFigures (): string[] {
 }
 
 function registerFigure<A = unknown, S = unknown> (figure: FigureTemplate<A, S>): void {
-  figures[figure.name] = FigureImp.extend(figure)
+  // The list holds figures of every kind. Which attributes one takes is up to its name.
+  figures[figure.name] = FigureImp.extend(figure) as FigureInnerConstructor
 }
 
 function getInnerFigureClass (name: string): Nullable<FigureInnerConstructor> {

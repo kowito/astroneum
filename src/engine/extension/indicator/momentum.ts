@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Mtm {
   mtm?: number
@@ -17,26 +18,22 @@ const momentum: IndicatorTemplate<Mtm, number> = {
     { key: 'mtm', title: 'MTM: ', type: 'line' },
     { key: 'maMtm', title: 'MAMTM: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
-    let mtmSum = 0
-    const result: Mtm[] = []
-    dataList.forEach((candleData, i) => {
-      const mtm: Mtm = {}
-      result.push(mtm) // first, as an average over one value reads this row
-      if (i >= params[0]) {
-        const close = candleData.close
-        const agoClose = dataList[i - params[0]].close
-        mtm.mtm = close - agoClose
-        mtmSum += mtm.mtm
-        if (i >= params[0] + params[1] - 1) {
-          mtm.maMtm = mtmSum / params[1]
-          mtmSum -= (result[i - (params[1] - 1)].mtm ?? 0)
+  calc: stepByStep(({ dataList, rows, params }) => {
+    const [n, average] = params
+    const state = { mtmSum: 0 }
+    return {
+      state,
+      step: ({ close }, i, row) => {
+        if (i < n) return
+        row.mtm = close - dataList[i - n].close
+        state.mtmSum += row.mtm
+        if (i >= n + average - 1) {
+          row.maMtm = state.mtmSum / average
+          state.mtmSum -= (rows[i - (average - 1)].mtm ?? 0)
         }
       }
-    })
-    return result
-  }
+    }
+  })
 }
 
 export default momentum

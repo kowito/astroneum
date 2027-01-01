@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import type DeepRequired from '../common/DeepRequired'
 import type Nullable from '../common/Nullable'
 import type { UpdateLevel } from '../common/Updater'
@@ -25,7 +23,7 @@ export default abstract class DrawPane<C extends Axis = Axis> extends Pane {
   private readonly _mainWidget: DrawWidget<DrawPane<C>>
   private readonly _yAxisWidget: Nullable<YAxisWidget> = null
 
-  private _axis: C
+  private _axis!: C
 
   private readonly _options: DeepRequired<PaneOptions> = {
     id: '',

@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import type Nullable from './common/Nullable'
 import type PickPartial from './common/PickPartial'
 import type DeepPartial from './common/DeepPartial'
@@ -216,7 +214,7 @@ export default class StoreImp implements Store {
   /**
      * Time format
      */
-  private _dateTimeFormat: Intl.DateTimeFormat
+  private _dateTimeFormat!: Intl.DateTimeFormat
 
   /**
    * Scale enabled flag
@@ -249,7 +247,7 @@ export default class StoreImp implements Store {
   /**
    * The space of the draw bar
    */
-  private _gapBarSpace: number
+  private _gapBarSpace!: number
 
   /**
    * Distance from the last data to the right of the drawing area
@@ -334,13 +332,6 @@ export default class StoreImp implements Store {
   private _epoch = 0
   private _destroyed = false
   private _visibleRangeCalcTimer: ReturnType<typeof setTimeout> | undefined
-
-  /**
-   * Batch-14: minimum data-list length that triggers requestIdleCallback
-   * deferral of the indicator calc batch.  Below this threshold the calc
-   * runs in the microtask directly (keeps live-tick latency sub-frame).
-   */
-  private static readonly _IDLE_CALC_THRESHOLD = 2000
 
   /**
    * Set to true when a data update requires a full layout (y-axis tick rebuild +
@@ -1333,22 +1324,9 @@ export default class StoreImp implements Store {
       })
       this._pendingCalcMap.clear()
 
-      // P5-A: Use scheduler.postTask with 'background' priority when available.
-      // This yields to user-visible work (paints, input) before running indicator maths.
-      // Falls back to requestIdleCallback / setTimeout for broader compatibility.
-      type TaskSchedulerAPI = { postTask: (fn: () => void, opts: { priority: string }) => void }
-      const sched = (globalThis as unknown as { scheduler?: TaskSchedulerAPI }).scheduler
-      const runTasks = (): void => { this._taskScheduler.add(tasks) }
-
-      if (sched !== undefined) {
-        sched.postTask(runTasks, { priority: 'background' })
-      } else if (this._dataList.length >= StoreImp._IDLE_CALC_THRESHOLD && typeof requestIdleCallback === 'function') {
-        requestIdleCallback(runTasks)
-      } else if (this._dataList.length >= StoreImp._IDLE_CALC_THRESHOLD) {
-        setTimeout(runTasks, 0)
-      } else {
-        runTasks()
-      }
+      // The calculations have started above. Waiting for an idle moment here would
+      // only hold back the redraw, and a busy page might not have one for a while.
+      this._taskScheduler.add(tasks)
     })
   }
 
@@ -1421,7 +1399,7 @@ export default class StoreImp implements Store {
     return indicators
   }
 
-  removeIndicator (filter: IndicatorFilter): boolean {
+  removeIndicator (filter: IndicatorFilter = {}): boolean {
     let removed = false
     const filterIndicators = this.getIndicatorsByFilter(filter)
     filterIndicators.forEach(indicator => {
@@ -1671,7 +1649,7 @@ export default class StoreImp implements Store {
     return false
   }
 
-  removeOverlay (filter: OverlayFilter): boolean {
+  removeOverlay (filter: OverlayFilter = {}): boolean {
     const updatePaneIds: string[] = []
     const filterOverlays = this.getOverlaysByFilter(filter)
     filterOverlays.forEach(overlay => {

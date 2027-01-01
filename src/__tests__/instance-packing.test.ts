@@ -7,6 +7,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   InstanceStaging,
+  isGpuRectEligible,
   packRect,
   packSegment,
   RECT_BYTES,
@@ -14,7 +15,6 @@ import {
   SEGMENT_BYTES,
   SEGMENT_COLOR_OFFSET
 } from '../engine/common/instancePacking.js'
-import { isGpuRectEligible } from '../engine/common/IndicatorRectWebGLRenderer.js'
 
 const RED: readonly [number, number, number, number] = [1, 0, 0, 1]
 const HALF_BLUE: readonly [number, number, number, number] = [0, 0, 1, 0.5]

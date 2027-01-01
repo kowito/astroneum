@@ -1,6 +1,5 @@
-// @ts-nocheck
-
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Bias {
   bias1?: number
@@ -22,24 +21,23 @@ const bias: IndicatorTemplate<Bias, number> = {
     { key: 'bias3', title: 'BIAS24: ', type: 'line' }
   ],
   regenerateFigures: (params) => params.map((p, i) => ({ key: `bias${i + 1}`, title: `BIAS${p}: `, type: 'line' })),
-  calc: (dataList, indicator) => {
-    const { calcParams: params, figures } = indicator
-    const closeSums: number[] = []
-    return dataList.map((candleData, i) => {
-      const bias: Bias = {}
-      const close = candleData.close
-      params.forEach((p, index) => {
-        closeSums[index] = (closeSums[index] ?? 0) + close
-        if (i >= p - 1) {
-          const mean = closeSums[index] / params[index]
-          bias[figures[index].key] = (close - mean) / mean * 100
-
-          closeSums[index] -= dataList[i - (p - 1)].close
-        }
-      })
-      return bias
-    })
-  }
+  calc: stepByStep(({ dataList, params, figures }) => {
+    const state = { closeSums: params.map(() => 0) }
+    return {
+      state,
+      step: ({ close }, i, row) => {
+        const { closeSums } = state
+        params.forEach((p, index) => {
+          closeSums[index] += close
+          if (i >= p - 1) {
+            const mean = closeSums[index] / p
+            row[figures[index].key as keyof Bias] = (close - mean) / mean * 100
+            closeSums[index] -= dataList[i - (p - 1)].close
+          }
+        })
+      }
+    }
+  })
 }
 
 export default bias

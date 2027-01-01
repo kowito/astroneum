@@ -3,6 +3,17 @@ import type { LineAttrs } from '../extension/figure/line'
 import View from './View'
 
 export default class GridView extends View {
+  /** Everything that drawImp() depends on, apart from the size of the canvas. */
+  getContent (): string {
+    const pane = this.getWidget().getPane()
+    const chart = pane.getChart()
+    return JSON.stringify([
+      chart.getStyles().grid,
+      pane.getAxisComponent().getTicks().map(tick => tick.coord),
+      chart.getXAxisPane().getAxisComponent().getTicks().map(tick => tick.coord)
+    ])
+  }
+
   override drawImp (ctx: CanvasRenderingContext2D): void {
     const widget = this.getWidget()
     const pane = this.getWidget().getPane()

@@ -180,9 +180,10 @@ export default class MultiChartLayout {
       boxSizing: 'border-box'
     })
     this._wrapperEl = wrapper
-    this._updateCells()
+    // In the page first, so that the charts are created at their real size
     this._container.innerHTML = ''
     this._container.appendChild(wrapper)
+    this._updateCells()
   }
 
   /** Adds or removes charts until there are as many as the grid has cells. The others stay as they are. */
@@ -230,6 +231,7 @@ export default class MultiChartLayout {
       root.render(
         React.createElement(AstroneumChart, {
           ...slotOptions,
+          style: { width: '100%', height: '100%', ...slotOptions.style }, // of the cell
           ref: (chart: AstroneumHandle | null) => { if (chart) chartHandle = chart }
         })
       )

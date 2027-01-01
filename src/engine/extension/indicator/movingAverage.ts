@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import type { IndicatorTemplate } from '../../component/Indicator'
 
 interface Ma {
@@ -30,12 +28,12 @@ const movingAverage: IndicatorTemplate<Ma, number> = {
     const { calcParams: params, figures } = indicator
     const closeSums: number[] = []
     return dataList.map((candleData, i) => {
-      const ma = {}
+      const ma: Ma = {}
       const close = candleData.close
       params.forEach((p, index) => {
         closeSums[index] = (closeSums[index] ?? 0) + close
         if (i >= p - 1) {
-          ma[figures[index].key] = closeSums[index] / p
+          ma[figures[index].key as keyof Ma] = closeSums[index] / p
           closeSums[index] -= dataList[i - (p - 1)].close
         }
       })

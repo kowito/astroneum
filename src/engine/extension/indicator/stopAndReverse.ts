@@ -1,6 +1,7 @@
 import { formatValue } from '../../common/utils/format'
 
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Sar {
   sar?: number
@@ -31,67 +32,72 @@ const stopAndReverse: IndicatorTemplate<Sar, number> = {
       }
     }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
+  calc: stepByStep(({ dataList, params }) => {
     const startAf = params[0] / 100
     const step = params[1] / 100
     const maxAf = params[2] / 100
 
-    // 加速因子
-    let af = startAf
-    // 极值
-    let ep = -100
-    // 判断是上涨还是下跌  false：下跌
-    let isIncreasing = false
-    let sar = 0
-    return dataList.map((candleData, i) => {
-      // 上一个周期的sar
-      const preSar = sar
-      const high = candleData.high
-      const low = candleData.low
-      if (isIncreasing) {
-        // 上涨
-        if (ep === -100) {
-          ep = high
-          af = startAf
-        } else if (ep < high) {
-          // 重新初始化值
-          ep = high
-          af = Math.min(af + step, maxAf)
+    const state = {
+      // 加速因子
+      af: startAf,
+      // 极值
+      ep: -100,
+      // 判断是上涨还是下跌  false：下跌
+      isIncreasing: false,
+      sar: 0
+    }
+    return {
+      state,
+      step: ({ high, low }, i, row) => {
+        // 上一个周期的sar
+        const preSar = state.sar
+        const previous = dataList[Math.max(1, i) - 1]
+        if (state.isIncreasing) {
+          // 上涨
+          if (state.ep === -100) {
+            // 重新初始化值
+            state.ep = high
+            state.af = startAf
+          } else if (state.ep < high) {
+            state.ep = high
+            state.af = Math.min(state.af + step, maxAf)
+          }
+          state.sar = preSar + state.af * (state.ep - preSar)
+          const lowMin = Math.min(previous.low, low)
+          if (state.sar > low) {
+            state.sar = state.ep
+            // 重新初始化值
+            state.ep = -100
+            state.isIncreasing = !state.isIncreasing
+          } else if (state.sar > lowMin) {
+            state.sar = lowMin
+          }
+        } else {
+          if (state.ep === -100) {
+            // 重新初始化值
+            state.ep = low
+            state.af = startAf
+          } else if (state.ep > low) {
+            state.ep = low
+            state.af = Math.min(state.af + step, maxAf)
+          }
+          state.sar = preSar + state.af * (state.ep - preSar)
+          const highMax = Math.max(previous.high, high)
+          if (state.sar < high) {
+            state.sar = state.ep
+            // 重新初始化值
+            state.ep = -100
+            state.isIncreasing = !state.isIncreasing
+          } else if (state.sar < highMax) {
+            state.sar = highMax
+          }
         }
-        sar = preSar + af * (ep - preSar)
-        const lowMin = Math.min(dataList[Math.max(1, i) - 1].low, low)
-        if (sar > candleData.low) {
-          sar = ep
-          // 重新初始化值
-          ep = -100
-          isIncreasing = !isIncreasing
-        } else if (sar > lowMin) {
-          sar = lowMin
-        }
-      } else {
-        if (ep === -100) {
-          ep = low
-          af = startAf
-        } else if (ep > low) {
-          // 重新初始化值
-          ep = low
-          af = Math.min(af + step, maxAf)
-        }
-        sar = preSar + af * (ep - preSar)
-        const highMax = Math.max(dataList[Math.max(1, i) - 1].high, high)
-        if (sar < candleData.high) {
-          sar = ep
-          // 重新初始化值
-          ep = -100
-          isIncreasing = !isIncreasing
-        } else if (sar < highMax) {
-          sar = highMax
-        }
+        row.high = high
+        row.low = low
+        row.sar = state.sar
       }
-      return { high, low, sar }
-    })
-  }
+    }
+  })
 }
 
 export default stopAndReverse

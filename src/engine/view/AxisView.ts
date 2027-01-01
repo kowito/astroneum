@@ -1,5 +1,6 @@
 import type Bounding from '../common/Bounding'
 import type { AxisStyle, Styles } from '../common/Styles'
+import { countFontLoads } from '../common/utils/canvas'
 
 import type { LineAttrs } from '../extension/figure/line'
 import type { TextAttrs } from '../extension/figure/text'
@@ -9,6 +10,16 @@ import type { AxisTick, Axis } from '../component/Axis'
 import View from './View'
 
 export default abstract class AxisView<C extends Axis = Axis> extends View<C> {
+  /** Everything that drawImp() depends on, apart from the size of the canvas. */
+  getContent (): string {
+    const pane = this.getWidget().getPane()
+    return JSON.stringify([
+      this.getAxisStyles(pane.getChart().getStyles()),
+      pane.getAxisComponent().getTicks().map(({ coord, text }) => [coord, text]),
+      countFontLoads()
+    ])
+  }
+
   override drawImp (ctx: CanvasRenderingContext2D, extend: unknown[]): void {
     const widget = this.getWidget()
     const pane = widget.getPane()

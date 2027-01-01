@@ -1,6 +1,7 @@
 import { formatValue } from '../../common/utils/format'
 
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Ao {
   ao?: number
@@ -29,34 +30,32 @@ const awesomeOscillator: IndicatorTemplate<Ao, number> = {
       return { color, style, borderColor: color }
     }
   }],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
-    const maxPeriod = Math.max(params[0], params[1])
-    let shortPeriodMidpointSum = 0
-    let longPeriodMidpointSum = 0
-    let shortPeriodAverage = 0
-    let longPeriodAverage = 0
-    return dataList.map((candleData, dataIndex) => {
-      const ao: Ao = {}
-      const midpointPrice = (candleData.low + candleData.high) / 2
-      shortPeriodMidpointSum += midpointPrice
-      longPeriodMidpointSum += midpointPrice
-      if (dataIndex >= params[0] - 1) {
-        shortPeriodAverage = shortPeriodMidpointSum / params[0]
-        const exitingShortPeriodData = dataList[dataIndex - (params[0] - 1)]
-        shortPeriodMidpointSum -= ((exitingShortPeriodData.low + exitingShortPeriodData.high) / 2)
+  calc: stepByStep(({ dataList, params }) => {
+    const [short, long] = params
+    const maxPeriod = Math.max(short, long)
+    const state = { shortSum: 0, longSum: 0, shortAverage: 0, longAverage: 0 }
+    return {
+      state,
+      step: ({ high, low }, i, row) => {
+        const midpointPrice = (low + high) / 2
+        state.shortSum += midpointPrice
+        state.longSum += midpointPrice
+        if (i >= short - 1) {
+          state.shortAverage = state.shortSum / short
+          const exiting = dataList[i - (short - 1)]
+          state.shortSum -= ((exiting.low + exiting.high) / 2)
+        }
+        if (i >= long - 1) {
+          state.longAverage = state.longSum / long
+          const exiting = dataList[i - (long - 1)]
+          state.longSum -= ((exiting.low + exiting.high) / 2)
+        }
+        if (i >= maxPeriod - 1) {
+          row.ao = state.shortAverage - state.longAverage
+        }
       }
-      if (dataIndex >= params[1] - 1) {
-        longPeriodAverage = longPeriodMidpointSum / params[1]
-        const exitingLongPeriodData = dataList[dataIndex - (params[1] - 1)]
-        longPeriodMidpointSum -= ((exitingLongPeriodData.low + exitingLongPeriodData.high) / 2)
-      }
-      if (dataIndex >= maxPeriod - 1) {
-        ao.ao = shortPeriodAverage - longPeriodAverage
-      }
-      return ao
-    })
-  }
+    }
+  })
 }
 
 export default awesomeOscillator

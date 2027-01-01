@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Ama {
   ama?: number
@@ -27,39 +28,36 @@ const adaptiveMovingAverage: IndicatorTemplate<Ama, number> = {
   figures: [
     { key: 'ama', title: 'AMA: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
+  calc: stepByStep(({ dataList, params }) => {
     const n = params[0]
     const fastest = 2 / (2 + 1)
     const slowest = 2 / (30 + 1)
-    let ama = 0
-    const result: Ama[] = []
-    dataList.forEach((candleData, i) => {
-      const resultItem: Ama = {}
-      if (i >= n - 1) {
+    const state = { ama: 0 }
+    return {
+      state,
+      step: ({ close }, i, row) => {
+        if (i < n - 1) return
         if (i === n - 1) {
           // Initialize AMA as SMA over first N periods
           let sum = 0
           for (let j = 0; j < n; j++) {
             sum += dataList[j].close
           }
-          ama = sum / n
+          state.ama = sum / n
         } else {
-          const signal = Math.abs(candleData.close - dataList[i - n].close)
+          const signal = Math.abs(close - dataList[i - n].close)
           let noise = 0
           for (let j = i - n + 1; j <= i; j++) {
             noise += Math.abs(dataList[j].close - dataList[j - 1].close)
           }
           const er = noise !== 0 ? signal / noise : 0
           const sc = (er * (fastest - slowest) + slowest) ** 2
-          ama = ama + sc * (candleData.close - ama)
+          state.ama = state.ama + sc * (close - state.ama)
         }
-        resultItem.ama = ama
+        row.ama = state.ama
       }
-      result.push(resultItem)
-    })
-    return result
-  }
+    }
+  })
 }
 
 export default adaptiveMovingAverage

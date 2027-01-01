@@ -1,10 +1,8 @@
-// @ts-nocheck
-
 import type Crosshair from '../common/Crosshair'
 import type { TooltipStyle, TooltipTextStyle, TooltipLegend, TooltipLegendChild, TooltipFeatureStyle, FeatureIconFontStyle, FeaturePathStyle } from '../common/Styles'
 import { formatPrecision } from '../common/utils/format'
 import { isValid, isObject, isString, isNumber, isFunction } from '../common/utils/typeChecks'
-import { createFont, cachedTextWidth } from '../common/utils/canvas'
+import { createFont, measureTextWidth } from '../common/utils/canvas'
 import type Coordinate from '../common/Coordinate'
 import type Nullable from '../common/Nullable'
 import type { ActionType } from '../common/Action'
@@ -13,7 +11,7 @@ import { UpdateLevel } from '../common/Updater'
 
 import type { YAxis } from '../component/YAxis'
 
-import type { Indicator, IndicatorFigure, IndicatorFigureStyle, IndicatorTooltipData } from '../component/Indicator'
+import type { Indicator, IndicatorTooltipData } from '../component/Indicator'
 import { eachFigures } from '../component/Indicator'
 
 import type DrawPane from '../pane/DrawPane'
@@ -181,8 +179,7 @@ export default class IndicatorTooltipView extends View<YAxis> {
   ): number {
     const { marginLeft = 0, marginTop = 0, marginRight = 0, marginBottom = 0, size = 12, family, weight, color } = styles
     const text = isCollapsed ? '›' : '∨'
-    ctx.font = createFont(size, weight, family)
-    const textWidth = cachedTextWidth(ctx, text)
+    const textWidth = measureTextWidth(text, createFont(size, weight, family))
     const h = marginTop + size + marginBottom
     prevRowHeight = Math.max(prevRowHeight, h)
     this.createFigure({
@@ -217,8 +214,7 @@ export default class IndicatorTooltipView extends View<YAxis> {
         let contentWidth = 0
         if (type === 'icon_font') {
           const iconFont = content as FeatureIconFontStyle
-          ctx.font = createFont(size, 'normal', iconFont.family)
-          contentWidth = cachedTextWidth(ctx, iconFont.code)
+          contentWidth = measureTextWidth(iconFont.code, createFont(size, 'normal', iconFont.family))
         } else {
           contentWidth = size
         }
@@ -285,7 +281,7 @@ export default class IndicatorTooltipView extends View<YAxis> {
               backgroundColor: finalBackgroundColor
             }
           }, eventHandler)?.draw(ctx)
-          contentWidth = cachedTextWidth(ctx, iconFont.code)
+          contentWidth = measureTextWidth(iconFont.code, createFont(size, 'normal', iconFont.family))
         } else {
           this.createFigure({
             name: 'rect',
@@ -327,12 +323,12 @@ export default class IndicatorTooltipView extends View<YAxis> {
   ): number {
     if (legends.length > 0) {
       const { marginLeft, marginTop, marginRight, marginBottom, size, family, weight } = styles
-      ctx.font = createFont(size, weight, family)
+      const font = createFont(size, weight, family)
       legends.forEach(data => {
         const title = data.title as TooltipLegendChild
         const value = data.value as TooltipLegendChild
-        const titleTextWidth = cachedTextWidth(ctx, title.text)
-        const valueTextWidth = cachedTextWidth(ctx, value.text)
+        const titleTextWidth = measureTextWidth(title.text, font)
+        const valueTextWidth = measureTextWidth(value.text, font)
         const totalTextWidth = titleTextWidth + valueTextWidth
         const h = marginTop + size + marginBottom
         if (coordinate.x + marginLeft + totalTextWidth + marginRight > maxWidth) {
@@ -394,12 +390,11 @@ export default class IndicatorTooltipView extends View<YAxis> {
     const thousandsSeparator = chartStore.getThousandsSeparator()
     const legends: TooltipLegend[] = []
     if (indicator.visible) {
-      const data = result[dataIndex] ?? {}
+      const data = (result[dataIndex] ?? {}) as Record<string, unknown>
       const defaultValue = tooltipStyles.legend.defaultValue
-      eachFigures(indicator, dataIndex, styles, (figure: IndicatorFigure, figureStyles: Required<IndicatorFigureStyle>) => {
+      eachFigures(indicator, dataIndex, styles, (figure, figureStyles) => {
         if (isString(figure.title)) {
-          const color = figureStyles.color
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment  -- ignore
+          const color = figureStyles.color ?? tooltipStyles.legend.color
           let value = data[figure.key]
           if (isNumber(value)) {
             value = formatPrecision(value, indicator.precision)

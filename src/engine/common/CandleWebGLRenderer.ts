@@ -1,5 +1,5 @@
 import { getPixelRatio } from './utils/canvas'
-import { WebGLCanvas } from './WebGLCanvas'
+import { createWebGLContext, hasFreeWebGLContext, isWebGLSupported, releaseWebGLContext } from './webglContexts'
 import { BYTES_PER_BAR, VERTS_PER_BAR, VERT_SRC, FRAG_SRC, setupBlending } from './candleShaders'
 import { type BarRenderData, CandleFrame, type CandleRenderer } from './candleFrame'
 
@@ -85,13 +85,7 @@ export class CandleWebGLRenderer implements CandleRenderer {
     canvas.style.pointerEvents = 'none'
     this._canvas = canvas
 
-    const gl = canvas.getContext('webgl2', {
-      antialias: false,
-      premultipliedAlpha: true,
-      preserveDrawingBuffer: true, // read back by getConvertPictureUrl
-      powerPreference: 'high-performance',
-      alpha: true
-    })
+    const gl = createWebGLContext(canvas)
     if (gl === null) throw new Error('[CandleWebGLRenderer] WebGL2 unavailable')
     this._gl = gl
 
@@ -249,12 +243,8 @@ export class CandleWebGLRenderer implements CandleRenderer {
     gl.deleteVertexArray(this._vao)
     gl.deleteBuffer(this._vbo)
     gl.deleteProgram(this._program)
-    gl.getExtension('WEBGL_lose_context')?.loseContext()
+    releaseWebGLContext(gl)
     this._canvas.remove()
-  }
-
-  static isSupported(): boolean {
-    return WebGLCanvas.isSupported()
   }
 }
 
@@ -274,9 +264,10 @@ export function getOrCreateRenderer(
   container: HTMLElement,
   onLost: () => void
 ): CandleWebGLRenderer | null {
-  if (!WebGLCanvas.isSupported() || _failedWidgets.has(widgetKey)) return null
+  if (!isWebGLSupported() || _failedWidgets.has(widgetKey)) return null
   let r = _rendererCache.get(widgetKey)
   if (r === undefined) {
+    if (!hasFreeWebGLContext()) return null
     try {
       r = new CandleWebGLRenderer(container, () => {
         _failedWidgets.add(widgetKey)

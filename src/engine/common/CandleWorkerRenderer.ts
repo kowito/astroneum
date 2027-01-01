@@ -26,7 +26,7 @@
 // uses CandleWebGLRenderer (main-thread GL) instead.
 // ---------------------------------------------------------------------------
 
-import { WebGLCanvas } from './WebGLCanvas'
+import { isWebGLSupported } from './webglContexts'
 import { BYTES_PER_BAR, VERTS_PER_BAR, VERT_SRC, FRAG_SRC } from './candleShaders'
 import { type BarRenderData, CandleFrame, type CandleRenderer } from './candleFrame'
 import { getPixelRatio } from './utils/canvas'
@@ -312,7 +312,7 @@ export class CandleWorkerRenderer implements CandleRenderer {
 
   static isSupported(): boolean {
     return (
-      WebGLCanvas.isSupported() &&
+      isWebGLSupported() &&
       typeof OffscreenCanvas !== 'undefined' &&
       typeof Worker !== 'undefined'
     )

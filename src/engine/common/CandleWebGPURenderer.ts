@@ -11,10 +11,6 @@
  *   • GPUQueue.writeBuffer replaces gl.bufferSubData
  *   • Single instanced draw call (drawPrimitives triangles×18 × barCount)
  *
- * Capability gate: `CandleWebGPURenderer.isSupported()` is an async static that
- * resolves to `true` only when `navigator.gpu.requestAdapter()` succeeds.
- * Use the synchronous `_gpuSupported` module-level cache after the first probe.
- *
  * Fallback order (CandleBarView):
  *   CandleWebGPURenderer → CandleWorkerRenderer → CandleWebGLRenderer → Canvas2D
  */
@@ -22,28 +18,7 @@
 import { getPixelRatio } from './utils/canvas'
 import { BYTES_PER_BAR, VERTS_PER_BAR } from './candleShaders'
 import { type BarRenderData, CandleFrame, type CandleRenderer } from './candleFrame'
-
-// ── P2-D: Shared GPU device cache ──────────────────────────────────────────
-// Re-use one GPUDevice per origin-scoped module instance.  All CandleWebGPU-
-// Renderer instances for the same page share the device, saving ~5 ms of
-// adapter/device init time on multi-pane layouts and reducing driver overhead.
-let _sharedDevicePromise: Promise<GPUDevice> | null = null
-
-async function _getSharedGPUDevice(): Promise<GPUDevice> {
-  if (_sharedDevicePromise !== null) return _sharedDevicePromise
-  _sharedDevicePromise = (async () => {
-    const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })
-    if (adapter === null) throw new Error('[CandleWebGPURenderer] No GPU adapter')
-    const features: GPUFeatureName[] = []
-    if (adapter.features.has('timestamp-query')) features.push('timestamp-query')
-    const device = await adapter.requestDevice({ requiredFeatures: features })
-    device.lost.then(() => {
-      _sharedDevicePromise = null
-    }).catch(() => { /* ignore */ })
-    return device
-  })()
-  return _sharedDevicePromise
-}
+import { ALPHA_BLEND, getSharedGPUDevice, hasWebGPU, oncePerDevice } from './webgpuDevice'
 
 // ── WGSL shader source (one module, two entry points) ──────────────────────
 
@@ -172,29 +147,6 @@ fn fs_main(in: VertOut) -> @location(0) vec4<f32> {
 }
 `
 
-// ── Module-level capability cache ────────────────────────────────────────────
-// Resolved asynchronously once; subsequent calls return immediately.
-let _gpuSupportChecked = false
-let _gpuSupported = false
-let _gpuSupportPromise: Promise<boolean> | null = null
-
-async function _checkGpuSupport(): Promise<boolean> {
-  if (_gpuSupportChecked) return _gpuSupported
-  if (_gpuSupportPromise !== null) return _gpuSupportPromise
-  _gpuSupportPromise = (async (): Promise<boolean> => {
-    try {
-      if (!('gpu' in navigator)) return false
-      const adapter = await navigator.gpu.requestAdapter()
-      _gpuSupported = adapter !== null
-    } catch {
-      _gpuSupported = false
-    }
-    _gpuSupportChecked = true
-    return _gpuSupported
-  })()
-  return _gpuSupportPromise
-}
-
 // ── Per-widget factory (same pattern as CandleWebGLRenderer) ─────────────────
 const _renderers = new WeakMap<object, CandleWebGPURenderer>()
 /** Widgets whose renderer is being created, each with a token for that attempt. */
@@ -216,7 +168,7 @@ export function requestWebGPURenderer(
   container: HTMLElement,
   onChange: () => void
 ): boolean {
-  if (_failedWidgets.has(key) || typeof navigator === 'undefined' || !('gpu' in navigator)) return false
+  if (_failedWidgets.has(key) || !hasWebGPU()) return false
   if (_pending.has(key)) return true
   const token = Symbol('pending')
   _pending.set(key, token)
@@ -266,6 +218,36 @@ export function destroyWebGPURenderer(key: object): void {
  */
 const UBO_SIZE = 48
 
+// The async variant rejects when the shader or the pipeline is not accepted;
+// the synchronous one returns an unusable pipeline that draws nothing.
+async function createPipeline(device: GPUDevice, format: GPUTextureFormat): Promise<GPURenderPipeline> {
+  const module = device.createShaderModule({ code: WGSL_SRC })
+  return await device.createRenderPipelineAsync({
+    layout: 'auto',
+    vertex: {
+      module,
+      entryPoint: 'vs_main',
+      // Same packed 32-byte stride as the WebGL path
+      buffers: [{
+        arrayStride: BYTES_PER_BAR,
+        stepMode: 'instance',
+        attributes: [
+          { shaderLocation: 0, offset: 0, format: 'float32' },   // centerX
+          { shaderLocation: 1, offset: 4, format: 'float32' },   // open
+          { shaderLocation: 2, offset: 8, format: 'float32' },   // high
+          { shaderLocation: 3, offset: 12, format: 'float32' },  // low
+          { shaderLocation: 4, offset: 16, format: 'float32' },  // close
+          { shaderLocation: 5, offset: 20, format: 'unorm8x4' }, // wickColor
+          { shaderLocation: 6, offset: 24, format: 'unorm8x4' }, // bodyColor
+          { shaderLocation: 7, offset: 28, format: 'unorm8x4' }  // borderColor
+        ]
+      }]
+    },
+    fragment: { module, entryPoint: 'fs_main', targets: [{ format, blend: ALPHA_BLEND }] },
+    primitive: { topology: 'triangle-list' }
+  })
+}
+
 export class CandleWebGPURenderer implements CandleRenderer {
   private readonly _canvas: HTMLCanvasElement
   private readonly _context: GPUCanvasContext
@@ -296,15 +278,6 @@ export class CandleWebGPURenderer implements CandleRenderer {
   // device.queue.writeBuffer call for the draw args per frame.
   private readonly _indirectBuffer: GPUBuffer
 
-  // P6-B: Timestamp query set for GPU execution timing.
-  private _tsQuerySet: GPUQuerySet | null = null
-  private _tsResolveBuffer: GPUBuffer | null = null
-  private _tsReadbackBuffer: GPUBuffer | null = null
-  private _tsSampleCount = 0
-  private _tsTotalNs = 0
-  private _tsCanQuery = false
-  private _tsReadbackPending = false
-
   // Private constructor — use `CandleWebGPURenderer.create()`.
   private constructor(
     canvas: HTMLCanvasElement,
@@ -328,22 +301,6 @@ export class CandleWebGPURenderer implements CandleRenderer {
       size: 16,   // 4 × u32
       usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST
     })
-
-    // P6-B: timestamp queries (only if device supports the feature)
-    try {
-      this._tsQuerySet = device.createQuerySet({ type: 'timestamp', count: 2 })
-      this._tsResolveBuffer = device.createBuffer({
-        size: 16,   // 2 × u64
-        usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC
-      })
-      this._tsReadbackBuffer = device.createBuffer({
-        size: 16,
-        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ
-      })
-      this._tsCanQuery = true
-    } catch {
-      // timestamp-query not supported on this device — silently disable
-    }
   }
 
   /**
@@ -351,10 +308,9 @@ export class CandleWebGPURenderer implements CandleRenderer {
    * @param onLost called when the browser takes the device away
    */
   static async create(container: HTMLElement, onLost: () => void): Promise<CandleWebGPURenderer> {
-    if (!('gpu' in navigator)) throw new Error('[CandleWebGPURenderer] WebGPU not supported')
-
-    // P2-D: re-use shared device across all panes in the same page
-    const device = await _getSharedGPUDevice()
+    const device = await getSharedGPUDevice()
+    const format = navigator.gpu.getPreferredCanvasFormat()
+    const pipeline = await oncePerDevice(device, 'candles', async () => await createPipeline(device, format))
 
     const canvas = document.createElement('canvas')
     // z-index 0: below the indicator GL layer (1) and the Canvas2D layers (2). This
@@ -365,7 +321,6 @@ export class CandleWebGPURenderer implements CandleRenderer {
     const gpuCtx = canvas.getContext('webgpu') as GPUCanvasContext | null
     if (gpuCtx === null) throw new Error('[CandleWebGPURenderer] Cannot get WebGPU canvas context')
 
-    const format = navigator.gpu.getPreferredCanvasFormat()
     gpuCtx.configure({
       device,
       format,
@@ -378,60 +333,9 @@ export class CandleWebGPURenderer implements CandleRenderer {
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
     })
 
-    // Bind group layout
-    const bindGroupLayout = device.createBindGroupLayout({
-      entries: [{
-        binding: 0,
-        visibility: GPUShaderStage.VERTEX,
-        buffer: { type: 'uniform' }
-      }]
-    })
-
     const uniformBindGroup = device.createBindGroup({
-      layout: bindGroupLayout,
+      layout: pipeline.getBindGroupLayout(0),
       entries: [{ binding: 0, resource: { buffer: uniformBuffer } }]
-    })
-
-    // Shader module
-    const shaderModule = device.createShaderModule({ code: WGSL_SRC })
-
-    // Vertex buffer layout — same packed 32-byte stride as WebGL path
-    const vertexBufferLayout: GPUVertexBufferLayout = {
-      arrayStride: BYTES_PER_BAR,
-      stepMode: 'instance',
-      attributes: [
-        { shaderLocation: 0, offset: 0, format: 'float32' },   // centerX
-        { shaderLocation: 1, offset: 4, format: 'float32' },   // open
-        { shaderLocation: 2, offset: 8, format: 'float32' },   // high
-        { shaderLocation: 3, offset: 12, format: 'float32' },   // low
-        { shaderLocation: 4, offset: 16, format: 'float32' },   // close
-        { shaderLocation: 5, offset: 20, format: 'unorm8x4' },  // wickColor   (normalised)
-        { shaderLocation: 6, offset: 24, format: 'unorm8x4' },  // bodyColor
-        { shaderLocation: 7, offset: 28, format: 'unorm8x4' }   // borderColor
-      ]
-    }
-
-    // The async variant rejects when the shader or the pipeline is not accepted;
-    // the synchronous one returns an unusable pipeline that draws nothing.
-    const pipeline = await device.createRenderPipelineAsync({
-      layout: device.createPipelineLayout({ bindGroupLayouts: [bindGroupLayout] }),
-      vertex: {
-        module: shaderModule,
-        entryPoint: 'vs_main',
-        buffers: [vertexBufferLayout]
-      },
-      fragment: {
-        module: shaderModule,
-        entryPoint: 'fs_main',
-        targets: [{
-          format,
-          blend: {
-            color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-            alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }
-          }
-        }]
-      },
-      primitive: { topology: 'triangle-list' }
     })
 
     const renderer = new CandleWebGPURenderer(canvas, gpuCtx, device, format, pipeline, uniformBuffer, uniformBindGroup)
@@ -441,13 +345,6 @@ export class CandleWebGPURenderer implements CandleRenderer {
     // Last, so that a failed attempt leaves nothing in the page.
     container.appendChild(canvas)
     return renderer
-  }
-
-  // ── Capability check ──────────────────────────────────────────────────────
-
-  /** Async: resolves `true` only when a WebGPU adapter is available. */
-  static async isSupported(): Promise<boolean> {
-    return _checkGpuSupport()
   }
 
   // ── Resize ────────────────────────────────────────────────────────────────
@@ -521,22 +418,13 @@ export class CandleWebGPURenderer implements CandleRenderer {
 
     const commandEncoder = this._device.createCommandEncoder()
 
-    // P6-B: add timestamp writes when supported. A frame is not sampled while
-    // the previous sample is still being read back: submitting a copy into a
-    // mapped buffer is an error that drops the whole frame.
-    const sampleTime = this._tsCanQuery && !this._tsReadbackPending
-    const tsWrites = (sampleTime && this._tsQuerySet !== null)
-      ? { querySet: this._tsQuerySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 }
-      : undefined
-
     const renderPass = commandEncoder.beginRenderPass({
       colorAttachments: [{
         view: this._context.getCurrentTexture().createView(),
         loadOp: 'clear',
         clearValue: { r: 0, g: 0, b: 0, a: 0 },
         storeOp: 'store'
-      }],
-      ...(tsWrites !== undefined ? { timestampWrites: tsWrites } : {})
+      }]
     })
 
     // Without bars the pass only clears the canvas.
@@ -545,30 +433,8 @@ export class CandleWebGPURenderer implements CandleRenderer {
     }
     renderPass.end()
 
-    // P6-B: resolve timestamps and schedule async readback
-    if (sampleTime && this._tsQuerySet !== null && this._tsResolveBuffer !== null && this._tsReadbackBuffer !== null) {
-      commandEncoder.resolveQuerySet(this._tsQuerySet, 0, 2, this._tsResolveBuffer, 0)
-      commandEncoder.copyBufferToBuffer(this._tsResolveBuffer, 0, this._tsReadbackBuffer, 0, 16)
-    }
-
     this._device.queue.submit([commandEncoder.finish()])
 
-    // P6-B: async readback — does not block the GPU pipeline
-    if (sampleTime && this._tsReadbackBuffer !== null) {
-      const readBuf = this._tsReadbackBuffer
-      this._tsReadbackPending = true
-      void readBuf.mapAsync(GPUMapMode.READ).then(() => {
-        try {
-          const data = new BigUint64Array(readBuf.getMappedRange())
-          const gpuNs = Number(data[1] - data[0])
-          this._tsTotalNs += gpuNs
-          this._tsSampleCount++
-        } finally {
-          readBuf.unmap()
-        }
-      }).catch(() => { /* ignore — device lost etc. */ })
-        .finally(() => { this._tsReadbackPending = false })
-    }
   }
 
   /**
@@ -581,18 +447,6 @@ export class CandleWebGPURenderer implements CandleRenderer {
     this.draw(...this._lastDraw)
   }
 
-  /** P6-B: Returns average GPU render time in milliseconds (rolling mean). */
-  getAverageGpuMs(): number {
-    if (this._tsSampleCount === 0) return 0
-    return this._tsTotalNs / this._tsSampleCount / 1e6
-  }
-
-  /** P6-B: Reset GPU timing accumulators. */
-  resetGpuMetrics(): void {
-    this._tsTotalNs = 0
-    this._tsSampleCount = 0
-  }
-
   // ── Cleanup ───────────────────────────────────────────────────────────────
 
   destroy(): void {
@@ -600,10 +454,6 @@ export class CandleWebGPURenderer implements CandleRenderer {
     this._instanceBuffer?.destroy()
     this._uniformBuffer.destroy()
     this._indirectBuffer.destroy()
-    // P6-B: destroy timestamp query resources
-    try { this._tsQuerySet?.destroy() } catch { /* ignore */ }
-    try { this._tsResolveBuffer?.destroy() } catch { /* ignore */ }
-    try { this._tsReadbackBuffer?.destroy() } catch { /* ignore */ }
     this._canvas.remove()
   }
 }

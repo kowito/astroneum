@@ -24,6 +24,10 @@ export default class XAxisWidget extends DrawWidget<DrawPane<XAxis>> {
     return WidgetNameConstants.X_AXIS
   }
 
+  protected override getMainContent (): string {
+    return this._xAxisView.getContent()
+  }
+
   override updateMain (ctx: CanvasRenderingContext2D): void {
     this._xAxisView.draw(ctx)
   }

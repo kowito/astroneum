@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import { isNumber, isValid } from './typeChecks'
 
 export interface DateTime {
@@ -38,7 +36,7 @@ export function formatValue (data: unknown, key: string, defaultValue?: unknown)
     let index = 0
     const length = path.length
     while (isValid(value) && index < length) {
-      value = value?.[path[index++]]
+      value = (value as Record<string, unknown>)[path[index++]]
     }
     return isValid(value) ? value : (defaultValue ?? '--')
   }
@@ -82,7 +80,7 @@ export function formatTimestampToDateTime (dateTimeFormat: Intl.DateTimeFormat, 
 export function formatTimestampByTemplate (dateTimeFormat: Intl.DateTimeFormat, timestamp: number, template: string): string {
   const date = formatTimestampToDateTime(dateTimeFormat, timestamp)
   // eslint-disable-next-line @typescript-eslint/no-unsafe-return -- ignore
-  return template.replace(/YYYY|MM|DD|HH|mm|ss/g, key => date[key])
+  return template.replace(/YYYY|MM|DD|HH|mm|ss/g, key => date[key as keyof DateTime])
 }
 
 export function formatPrecision (value: string | number, precision?: number): string {

@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Mfi {
   mfi?: number
@@ -22,20 +23,20 @@ const moneyFlowIndex: IndicatorTemplate<Mfi, number> = {
   figures: [
     { key: 'mfi', title: 'MFI: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
+  calc: stepByStep(({ dataList, params }) => {
     const n = params[0]
-    const typicalPrice = (i: number): number => (dataList[i].high + dataList[i].low + dataList[i].close) / 3
-    const result: Mfi[] = []
-    dataList.forEach((_, i) => {
-      const mfiResult: Mfi = {}
-      if (i >= n - 1) {
+    const typicalPrices: number[] = []
+    return {
+      state: {},
+      step: ({ high, low, close }, i, row) => {
+        typicalPrices[i] = (high + low + close) / 3
+        if (i < n - 1) return
         // Summed per bar, not rolled: float residue left by a rolling sum is not zero when the window is.
         let pmfSum = 0
         let nmfSum = 0
         for (let j = Math.max(1, i - (n - 1)); j <= i; j++) {
-          const tp = typicalPrice(j)
-          const prevTp = typicalPrice(j - 1)
+          const tp = typicalPrices[j]
+          const prevTp = typicalPrices[j - 1]
           const mf = tp * (dataList[j].volume ?? 0)
           if (tp > prevTp) {
             pmfSum += mf
@@ -43,22 +44,19 @@ const moneyFlowIndex: IndicatorTemplate<Mfi, number> = {
             nmfSum += mf
           }
         }
-
         if (nmfSum !== 0 && pmfSum + nmfSum !== 0) {
           const mfr = pmfSum / nmfSum
-          mfiResult.mfi = 100 - 100 / (1 + mfr)
+          row.mfi = 100 - 100 / (1 + mfr)
         } else if (pmfSum === 0 && nmfSum === 0) {
-          mfiResult.mfi = 50
+          row.mfi = 50
         } else if (pmfSum === 0) {
-          mfiResult.mfi = 0
+          row.mfi = 0
         } else {
-          mfiResult.mfi = 100
+          row.mfi = 100
         }
       }
-      result.push(mfiResult)
-    })
-    return result
-  }
+    }
+  })
 }
 
 export default moneyFlowIndex

@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Pvt {
   pvt?: number
@@ -17,22 +18,23 @@ const priceAndVolumeTrend: IndicatorTemplate<Pvt> = {
   figures: [
     { key: 'pvt', title: 'PVT: ', type: 'line' }
   ],
-  calc: (dataList) => {
-    let sum = 0
-    return dataList.map((candleData, i) => {
-      const pvt: Pvt = {}
-      const close = candleData.close
-      const volume = candleData.volume ?? 1
-      const prevClose = (dataList[i - 1] ?? candleData).close
-      let x = 0
-      if (prevClose !== 0) {
-        x = (close - prevClose) / prevClose * volume
+  calc: stepByStep(({ dataList }) => {
+    const state = { sum: 0 }
+    return {
+      state,
+      step: (bar, i, row) => {
+        const { close } = bar
+        const volume = bar.volume ?? 1
+        const prevClose = (dataList[i - 1] ?? bar).close
+        let x = 0
+        if (prevClose !== 0) {
+          x = (close - prevClose) / prevClose * volume
+        }
+        state.sum += x
+        row.pvt = state.sum
       }
-      sum += x
-      pvt.pvt = sum
-      return pvt
-    })
-  }
+    }
+  })
 }
 
 export default priceAndVolumeTrend

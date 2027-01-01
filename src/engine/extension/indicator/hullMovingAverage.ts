@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Hma {
   hma?: number
@@ -34,27 +35,24 @@ const hullMovingAverage: IndicatorTemplate<Hma, number> = {
   figures: [
     { key: 'hma', title: 'HMA: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
+  calc: stepByStep(({ dataList, params }) => {
     const n = params[0]
     const halfN = Math.max(Math.floor(n / 2), 1)
     const sqrtN = Math.max(Math.round(Math.sqrt(n)), 1)
-    const result: Hma[] = []
-
-    // Precompute all raw = 2*WMA(close, n/2) - WMA(close, n) values first
-    const closes = dataList.map(d => d.close)
-    const rawValues = closes.map((_, i) => i >= n - 1 ? 2 * wma(closes, i, halfN) - wma(closes, i, n) : NaN)
-
-    // Now compute WMA of raw values over sqrtN periods
-    for (let i = 0; i < dataList.length; i++) {
-      const resultItem: Hma = {}
-      if (i >= n + sqrtN - 2) {
-        resultItem.hma = wma(rawValues, i, sqrtN)
+    const closes: number[] = []
+    // raw = 2*WMA(close, n/2) - WMA(close, n)
+    const rawValues: number[] = []
+    return {
+      state: {},
+      step: (_, i, row) => {
+        closes[i] = dataList[i].close
+        rawValues[i] = i >= n - 1 ? 2 * wma(closes, i, halfN) - wma(closes, i, n) : NaN
+        if (i >= n + sqrtN - 2) {
+          row.hma = wma(rawValues, i, sqrtN)
+        }
       }
-      result.push(resultItem)
     }
-    return result
-  }
+  })
 }
 
 export default hullMovingAverage

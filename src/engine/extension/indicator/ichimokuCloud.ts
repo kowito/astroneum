@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 /**
  * Ichimoku Cloud (一目均衡表)
@@ -34,68 +35,43 @@ const ichimokuCloud: IndicatorTemplate<Ichimoku, number> = {
     { key: 'senkouB', title: 'SenkouB: ', type: 'line' },
     { key: 'chikou', title: 'Chikou: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
+  calc: stepByStep(({ dataList, rows, params }) => {
     const [tenkanPeriod, kijunPeriod, senkouBPeriod] = params
-    const result: Ichimoku[] = []
-    const spanB: number[] = []
-    dataList.forEach((candleData, i) => {
-      const ichi: Ichimoku = {}
+    const spanB: Array<number | undefined> = []
 
-      // Tenkan-sen: (highest high + lowest low) / 2 over tenkanPeriod
-      if (i >= tenkanPeriod - 1) {
-        let highMax = -Infinity
-        let lowMin = Infinity
-        for (let j = i - (tenkanPeriod - 1); j <= i; j++) {
-          highMax = Math.max(highMax, dataList[j].high)
-          lowMin = Math.min(lowMin, dataList[j].low)
+    /** (highest high + lowest low) / 2 over `period`, or undefined while there are fewer bars. */
+    const middle = (i: number, period: number): number | undefined => {
+      if (i < period - 1) return undefined
+      let highMax = -Infinity
+      let lowMin = Infinity
+      for (let j = i - (period - 1); j <= i; j++) {
+        highMax = Math.max(highMax, dataList[j].high)
+        lowMin = Math.min(lowMin, dataList[j].low)
+      }
+      return (highMax + lowMin) / 2
+    }
+    return {
+      state: {},
+      step: ({ close }, i, row) => {
+        const tenkan = middle(i, tenkanPeriod)
+        if (tenkan !== undefined) row.tenkan = tenkan
+        const kijun = middle(i, kijunPeriod)
+        if (kijun !== undefined) row.kijun = kijun
+        spanB[i] = middle(i, senkouBPeriod)
+
+        if (i < kijunPeriod) return
+        // Chikou Span: current close plotted kijunPeriod bars in the past
+        const source = rows[i - kijunPeriod]
+        source.chikou = close
+        // Both Senkou spans are plotted kijunPeriod bars ahead of the bar they are computed on
+        if (source.tenkan !== undefined && source.kijun !== undefined) {
+          row.senkouA = (source.tenkan + source.kijun) / 2
         }
-        ichi.tenkan = (highMax + lowMin) / 2
-      }
-
-      // Kijun-sen: (highest high + lowest low) / 2 over kijunPeriod
-      if (i >= kijunPeriod - 1) {
-        let highMax = -Infinity
-        let lowMin = Infinity
-        for (let j = i - (kijunPeriod - 1); j <= i; j++) {
-          highMax = Math.max(highMax, dataList[j].high)
-          lowMin = Math.min(lowMin, dataList[j].low)
-        }
-        ichi.kijun = (highMax + lowMin) / 2
-      }
-
-      // Senkou Span B: (highest high + lowest low) / 2 over senkouBPeriod
-      if (i >= senkouBPeriod - 1) {
-        let highMax = -Infinity
-        let lowMin = Infinity
-        for (let j = i - (senkouBPeriod - 1); j <= i; j++) {
-          highMax = Math.max(highMax, dataList[j].high)
-          lowMin = Math.min(lowMin, dataList[j].low)
-        }
-        spanB[i] = (highMax + lowMin) / 2
-      }
-
-      result.push(ichi)
-
-      // Chikou Span: current close plotted kijunPeriod bars in the past
-      if (i >= kijunPeriod) {
-        result[i - kijunPeriod].chikou = candleData.close
-      }
-    })
-
-    // Both Senkou spans are plotted kijunPeriod bars ahead of the bar they are computed on
-    for (let i = 0; i + kijunPeriod < result.length; i++) {
-      const target = result[i + kijunPeriod]
-      if (result[i].tenkan !== undefined && result[i].kijun !== undefined) {
-        target.senkouA = (result[i].tenkan! + result[i].kijun!) / 2
-      }
-      if (spanB[i] !== undefined) {
-        target.senkouB = spanB[i]
+        const senkouB = spanB[i - kijunPeriod]
+        if (senkouB !== undefined) row.senkouB = senkouB
       }
     }
-
-    return result
-  }
+  })
 }
 
 export default ichimokuCloud

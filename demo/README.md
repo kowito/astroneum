@@ -83,12 +83,17 @@ node scripts/render-bench.mjs --zoomout 40 --profile tick --tree   # dense view,
 | Option | Meaning |
 |---|---|
 | `--path auto\|webgl\|worker\|canvas2d` | which candle renderer the chart may use (`auto` is what a browser picks) |
+| `--charts N` | N charts in a grid; ticks go to all of them, the mouse to the first |
+| `--cpu N`, `--dpr N`, `--size WxH` | slow the main thread down N times, set the pixel ratio and the page size; `--cpu 4 --dpr 3 --size 390x844` is roughly a phone, apart from its GPU |
 | `--ind default\|none` | EMA + BOLL on the candles and VOL, MACD, RSI panes, or candles only |
 | `--zoomout N` | zoom out N wheel notches first, so many more bars are visible |
 | `--scenarios …` | any of `idle,hover,pan,wheelpan,zoom,tick,newbar` |
 | `--trace [scenario]` | list the `requestAnimationFrame` callbacks that run |
 | `--profile <scenario>\|all`, `--tree` | sample the CPU and print the hottest functions, or a call tree |
 | `--json file` | also save the results |
+
+The `late` column counts frames that reached the page late. Waiting for the GPU is not part of
+the drawing times, so compare it too, above all with many charts.
 
 Build the library with `ASTRONEUM_MINIFY=0 pnpm build` first when profiling, so
 function names survive. Do not pass `--disable-gpu` to Chrome: without a GPU, headless

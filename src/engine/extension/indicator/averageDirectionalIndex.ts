@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Adx {
   adx?: number
@@ -28,66 +29,63 @@ const averageDirectionalIndex: IndicatorTemplate<Adx, number> = {
   figures: [
     { key: 'adx', title: 'ADX: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
+  calc: stepByStep(({ dataList, params }) => {
     const n = params[0]
-    let trSum = 0
-    let hSum = 0
-    let lSum = 0
-    let mtr = 0
-    let dmp = 0
-    let dmm = 0
-    let dxSum = 0
-    let adx = 0
-    return dataList.map((candleData, i) => {
-      const adxResult: Adx = {}
-      const prev = dataList[i - 1] ?? candleData
-      const high = candleData.high
-      const low = candleData.low
-      const hl = high - low
-      const hcy = Math.abs(high - prev.close)
-      const lcy = Math.abs(prev.close - low)
-      const hhy = high - prev.high
-      const lyl = prev.low - low
-      const tr = Math.max(hl, hcy, lcy)
-      const h = (hhy > 0 && hhy > lyl) ? hhy : 0
-      const l = (lyl > 0 && lyl > hhy) ? lyl : 0
-      trSum += tr
-      hSum += h
-      lSum += l
-      if (i >= n - 1) {
+    const state = { trSum: 0, hSum: 0, lSum: 0, mtr: 0, dmp: 0, dmm: 0, dxSum: 0, adx: 0 }
+    return {
+      state,
+      step: (bar, i, row) => {
+        const prev = dataList[i - 1] ?? bar
+        const { high, low } = bar
+        const hl = high - low
+        const hcy = Math.abs(high - prev.close)
+        const lcy = Math.abs(prev.close - low)
+        const hhy = high - prev.high
+        const lyl = prev.low - low
+
+        const tr = Math.max(hl, hcy, lcy)
+        const h = (hhy > 0 && hhy > lyl) ? hhy : 0
+        const l = (lyl > 0 && lyl > hhy) ? lyl : 0
+
+        state.trSum += tr
+        state.hSum += h
+        state.lSum += l
+
+        if (i < n - 1) return
         if (i > n - 1) {
-          mtr = mtr - mtr / n + tr
-          dmp = dmp - dmp / n + h
-          dmm = dmm - dmm / n + l
+          state.mtr = state.mtr - state.mtr / n + tr
+          state.dmp = state.dmp - state.dmp / n + h
+          state.dmm = state.dmm - state.dmm / n + l
         } else {
-          mtr = trSum
-          dmp = hSum
-          dmm = lSum
+          state.mtr = state.trSum
+          state.dmp = state.hSum
+          state.dmm = state.lSum
         }
+
         let pdi = 0
         let mdi = 0
-        if (mtr !== 0) {
-          pdi = dmp * 100 / mtr
-          mdi = dmm * 100 / mtr
+        if (state.mtr !== 0) {
+          pdi = state.dmp * 100 / state.mtr
+          mdi = state.dmm * 100 / state.mtr
         }
+
         let dx = 0
         if (mdi + pdi !== 0) {
           dx = Math.abs(mdi - pdi) / (mdi + pdi) * 100
         }
-        dxSum += dx
+        state.dxSum += dx
+
         if (i >= n * 2 - 2) {
           if (i > n * 2 - 2) {
-            adx = (adx * (n - 1) + dx) / n
+            state.adx = (state.adx * (n - 1) + dx) / n
           } else {
-            adx = dxSum / n
+            state.adx = state.dxSum / n
           }
-          adxResult.adx = adx
+          row.adx = state.adx
         }
       }
-      return adxResult
-    })
-  }
+    }
+  })
 }
 
 export default averageDirectionalIndex

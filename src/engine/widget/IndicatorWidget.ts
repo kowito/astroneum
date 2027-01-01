@@ -14,10 +14,8 @@ import IndicatorView from '../view/IndicatorView'
 import CrosshairLineView from '../view/CrosshairLineView'
 import IndicatorTooltipView from '../view/IndicatorTooltipView'
 import OverlayView from '../view/OverlayView'
-import { destroyLineRenderer } from '../common/IndicatorLineWebGLRenderer'
 import { destroyIndicatorPluginRenderer } from '../common/IndicatorPluginWebGLRenderer'
-import { destroyRectRenderer } from '../common/IndicatorRectWebGLRenderer'
-import { destroySharedIndicatorGLCanvas } from '../common/SharedIndicatorGLCanvas'
+import { destroyIndicatorLayer } from '../common/indicatorLayer'
 
 export default class IndicatorWidget extends DrawWidget<DrawPane<YAxis>> {
   private readonly _gridView = new GridView(this)
@@ -38,7 +36,7 @@ export default class IndicatorWidget extends DrawWidget<DrawPane<YAxis>> {
       boxSizing: 'border-box'
     }, () => {
       if (this._isContentVisible()) this._gridView.draw(this._gridCanvas.getContext())
-    })
+    }, () => this._isContentVisible() ? this._gridView.getContent() : '')
     this.getContainer().appendChild(this._gridCanvas.getElement())
     this.addChild(this._tooltipView)
     this.addChild(this._overlayView)
@@ -50,7 +48,7 @@ export default class IndicatorWidget extends DrawWidget<DrawPane<YAxis>> {
 
   override updateImp (container: HTMLElement, bounding: Bounding, level: UpdateLevel): void {
     const { width, height } = bounding
-    const resized = container.clientWidth !== width || container.clientHeight !== height
+    const resized = this.isResized(bounding)
     super.updateImp(container, bounding, level)
     if (resized || level === UpdateLevel.Main || level === UpdateLevel.Drawer || level === UpdateLevel.All) {
       this._gridCanvas.update(width, height)
@@ -73,10 +71,8 @@ export default class IndicatorWidget extends DrawWidget<DrawPane<YAxis>> {
 
   private _destroyGpuLayers (): void {
     destroyCandleRenderers(this)
-    destroyLineRenderer(this)
-    destroyRectRenderer(this)
     destroyIndicatorPluginRenderer(this)
-    destroySharedIndicatorGLCanvas(this)  // must come after the line and rect renderers
+    destroyIndicatorLayer(this)
   }
 
   protected createTooltipView (): IndicatorTooltipView {

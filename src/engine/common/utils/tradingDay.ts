@@ -43,22 +43,14 @@ function endOfDay (time: number, timezone: string): number {
 const knownEnds = new Map<string, number>()
 const MAX_KNOWN_ENDS = 20_000
 
-/**
- * Returns a function that tells whether a bar is the first one of a trading day.
- * It has to be called with every bar in turn, oldest first.
- */
-export function createDayDetector (timezone = 'UTC'): (timestamp: number) => boolean {
-  let end = -Infinity
-  return timestamp => {
-    if (timestamp < end) return false
-    const key = `${timezone}|${timestamp}`
-    let known = knownEnds.get(key)
-    if (known === undefined) {
-      known = endOfDay(timestamp, timezone)
-      if (knownEnds.size >= MAX_KNOWN_ENDS) knownEnds.clear()
-      knownEnds.set(key, known)
-    }
-    end = known
-    return true
+/** The end of the trading day that `timestamp` is in, on the clocks of `timezone`. */
+export function tradingDayEnd (timestamp: number, timezone = 'UTC'): number {
+  const key = `${timezone}|${timestamp}`
+  let known = knownEnds.get(key)
+  if (known === undefined) {
+    known = endOfDay(timestamp, timezone)
+    if (knownEnds.size >= MAX_KNOWN_ENDS) knownEnds.clear()
+    knownEnds.set(key, known)
   }
+  return known
 }

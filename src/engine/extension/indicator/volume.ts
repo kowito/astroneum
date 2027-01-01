@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import { formatValue } from '../../common/utils/format'
 import { isValid } from '../../common/utils/typeChecks'
 
@@ -14,12 +12,17 @@ interface Vol {
   ma3?: number
 }
 
+/** There are three colours, and every visible bar asks for one on every frame. */
+const opaqueColors = new Map<string, string>()
+
 function toOpaqueColor (color: string): string {
-  const rgbaMatch = color.match(/^rgba\(([^)]+)\)$/i)
-  if (rgbaMatch === null) return color
-  const channels = rgbaMatch[1].split(',').map(v => v.trim())
-  if (channels.length < 3) return color
-  return `rgba(${channels[0]}, ${channels[1]}, ${channels[2]}, 1)`
+  let opaque = opaqueColors.get(color)
+  if (opaque === undefined) {
+    const channels = /^rgba\(([^)]+)\)$/i.exec(color)?.[1].split(',').map(v => v.trim()) ?? []
+    opaque = channels.length < 3 ? color : `rgba(${channels[0]}, ${channels[1]}, ${channels[2]}, 1)`
+    opaqueColors.set(color, opaque)
+  }
+  return opaque
 }
 
 function getVolumeFigure (): IndicatorFigure<Vol> {
@@ -84,7 +87,7 @@ const volume: IndicatorTemplate<Vol, number> = {
       params.forEach((p, index) => {
         volSums[index] = (volSums[index] ?? 0) + volume
         if (i >= p - 1) {
-          vol[figures[index].key] = volSums[index] / p
+          vol[figures[index].key as keyof Vol] = volSums[index] / p
           volSums[index] -= (dataList[i - (p - 1)].volume ?? 0)
         }
       })

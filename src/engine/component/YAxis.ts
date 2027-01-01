@@ -1,5 +1,4 @@
-// @ts-nocheck
-
+import type Nullable from '../common/Nullable'
 import type Bounding from '../common/Bounding'
 import { isFunction, isNumber, isString, isValid, merge } from '../common/utils/typeChecks'
 import { requestAnimationFrame } from '../common/utils/compatible'
@@ -48,6 +47,8 @@ export interface YAxis extends Axis, Required<YAxisTemplate> {
   isInCandle: () => boolean
   convertToNicePixel: (value: number) => number
   getDisplayRange: () => { realFrom: number; realTo: number }
+  /** convertToPixel() for the values of one frame: what all of them share is looked up once. */
+  createPixelConverter: () => (value: number) => number
 }
 
 export type YAxisConstructor = new (parent: DrawPane) => YAxis
@@ -154,9 +155,7 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
     const isArea = isCandleLineType(candleStyles.type)
     const areaValueKey = candleStyles.area.value
     const shouldCompareHighLow = (inCandle && !isArea) || (!inCandle && shouldOhlc)
-    visibleRangeDataList.forEach((visibleData) => {
-      const dataIndex = visibleData.dataIndex
-      const data = visibleData.data.current
+    visibleRangeDataList.forEach(({ data: { current: data } }) => {
       if (isValid(data)) {
         if (shouldCompareHighLow) {
           min = Math.min(min, data.low)
@@ -170,18 +169,18 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
           }
         }
       }
-      indicators.forEach(({ result, figures }) => {
-        const data = result[dataIndex] ?? {}
-        figures.forEach(figure => {
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- ignore
-          const value = data[figure.key]
-          if (isNumber(value)) {
-            min = Math.min(min, value)
-            max = Math.max(max, value)
-          }
-        })
-      })
     })
+    for (const { result, figures } of indicators) {
+      for (const { key } of figures) {
+        for (const { dataIndex } of visibleRangeDataList) {
+          const value = (result[dataIndex] as Nullable<Record<string, unknown>>)?.[key]
+          if (isNumber(value)) {
+            if (value < min) min = value
+            if (value > max) max = value
+          }
+        }
+      }
+    }
 
     if (min !== Number.MAX_SAFE_INTEGER && max !== Number.MIN_SAFE_INTEGER) {
       min = Math.min(specifyMin, min)
@@ -683,14 +682,21 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
   }
 
   convertToPixel (value: number): number {
-    const range = this.getRange()
-    const realValue = this.valueToRealValue(value, { range })
+    return this.createPixelConverter()(value)
+  }
+
+  /** convertToPixel() for the values of one frame: what all of them share is looked up once. */
+  createPixelConverter (): (value: number) => number {
+    const { reverse } = this
+    const params = { range: this.getRange() }
     const height = this.getParent().getYAxisWidget()?.getBounding().height ?? 0
     const { realFrom, realTo } = this.getDisplayRange()
     const realRange = realTo - realFrom
-    if (realRange === 0) return 0
-    const rate = (realValue - realFrom) / realRange
-    return this.reverse ? rate * height : (1 - rate) * height
+    if (realRange === 0) return () => 0
+    return value => {
+      const rate = (this.valueToRealValue(value, params) - realFrom) / realRange
+      return reverse ? rate * height : (1 - rate) * height
+    }
   }
 
   convertToNicePixel (value: number): number {

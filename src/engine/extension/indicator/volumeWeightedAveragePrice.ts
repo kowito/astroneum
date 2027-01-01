@@ -1,6 +1,7 @@
 import type { CandleData } from '../../common/Data'
-import { createDayDetector } from '../../common/utils/tradingDay'
+import { tradingDayEnd } from '../../common/utils/tradingDay'
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Vwap {
   vwap?: number
@@ -19,8 +20,11 @@ interface Vwap {
 /** A little under a day, as daily bars are an hour closer when the clocks go forward. */
 const DAILY_SPACING = 20 * 3_600_000
 
-function isIntraday (dataList: CandleData[]): boolean {
-  return dataList.some((bar, i) => i > 0 && bar.timestamp - dataList[i - 1].timestamp < DAILY_SPACING)
+function isIntraday (dataList: CandleData[], first: number): boolean {
+  for (let i = first; i < dataList.length; i++) {
+    if (dataList[i].timestamp - dataList[i - 1].timestamp < DAILY_SPACING) return true
+  }
+  return false
 }
 
 const volumeWeightedAveragePrice: IndicatorTemplate<Vwap, number> = {
@@ -32,26 +36,29 @@ const volumeWeightedAveragePrice: IndicatorTemplate<Vwap, number> = {
   figures: [
     { key: 'vwap', title: 'VWAP: ', type: 'line' }
   ],
-  calc: (dataList, _indicator, chart) => {
-    const startsDay = isIntraday(dataList) ? createDayDetector(chart?.symbol?.timezone) : () => false
-    let cumTypicalVolume = 0
-    let cumVolume = 0
-    return dataList.map((candleData) => {
-      const vwapResult: Vwap = {}
-      if (startsDay(candleData.timestamp)) {
-        cumTypicalVolume = 0
-        cumVolume = 0
+  calc: stepByStep(({ dataList, context }) => {
+    const intraday = isIntraday(dataList, 1)
+    const state = { cumTypicalVolume: 0, cumVolume: 0, dayEnd: -Infinity }
+    return {
+      state,
+      // Daily bars so far, and now they turn out to be intraday ones
+      restart: first => !intraday && isIntraday(dataList, first),
+      step: (bar, _, row) => {
+        if (intraday && bar.timestamp >= state.dayEnd) {
+          state.dayEnd = tradingDayEnd(bar.timestamp, context?.symbol?.timezone)
+          state.cumTypicalVolume = 0
+          state.cumVolume = 0
+        }
+        const volume = bar.volume ?? 0
+        const typicalPrice = (bar.high + bar.low + bar.close) / 3
+        state.cumTypicalVolume += typicalPrice * volume
+        state.cumVolume += volume
+        if (state.cumVolume !== 0) {
+          row.vwap = state.cumTypicalVolume / state.cumVolume
+        }
       }
-      const volume = candleData.volume ?? 0
-      const typicalPrice = (candleData.high + candleData.low + candleData.close) / 3
-      cumTypicalVolume += typicalPrice * volume
-      cumVolume += volume
-      if (cumVolume !== 0) {
-        vwapResult.vwap = cumTypicalVolume / cumVolume
-      }
-      return vwapResult
-    })
-  }
+    }
+  })
 }
 
 export default volumeWeightedAveragePrice

@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import type Bounding from '../common/Bounding'
 import { UpdateLevel } from '../common/Updater'
 import type { MouseTouchEvent } from '../common/EventHandler'
@@ -26,21 +24,17 @@ export default class SeparatorWidget extends Widget<SeparatorPane> {
 
   constructor (rootContainer: HTMLElement, pane: SeparatorPane) {
     super(rootContainer, pane)
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument -- ignore
+    const pressedMouseMove = (event: MouseTouchEvent): boolean => {
+      this._pressedMouseMoveEvent(event)
+      return false
+    }
     this.registerEvent('touchStartEvent', this._mouseDownEvent.bind(this))
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-argument -- ignore
-      .registerEvent('touchMoveEvent', this._pressedMouseMoveEvent.bind(this))
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-argument -- ignore
+      .registerEvent('touchMoveEvent', pressedMouseMove)
       .registerEvent('touchEndEvent', this._mouseUpEvent.bind(this))
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-argument -- ignore
       .registerEvent('mouseDownEvent', this._mouseDownEvent.bind(this))
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-argument -- ignore
       .registerEvent('mouseUpEvent', this._mouseUpEvent.bind(this))
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-argument -- ignore
-      .registerEvent('pressedMouseMoveEvent', this._pressedMouseMoveEvent.bind(this))
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-argument -- ignore
+      .registerEvent('pressedMouseMoveEvent', pressedMouseMove)
       .registerEvent('mouseEnterEvent', this._mouseEnterEvent.bind(this))
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-argument -- ignore
       .registerEvent('mouseLeaveEvent', this._mouseLeaveEvent.bind(this))
   }
 

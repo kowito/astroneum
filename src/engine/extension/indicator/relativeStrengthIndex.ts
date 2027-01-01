@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import type { IndicatorTemplate } from '../../component/Indicator'
 
 interface Rsi {
@@ -34,7 +32,7 @@ const relativeStrengthIndex: IndicatorTemplate<Rsi, number> = {
     const avgGains: number[] = params.map(() => 0)
     const avgLosses: number[] = params.map(() => 0)
     return dataList.map((candleData, dataIndex) => {
-      const rsi = {}
+      const rsi: Rsi = {}
       const change = candleData.close - (dataList[dataIndex - 1] ?? candleData).close
       const gain = Math.max(change, 0)
       const loss = Math.max(-change, 0)
@@ -47,7 +45,7 @@ const relativeStrengthIndex: IndicatorTemplate<Rsi, number> = {
           avgLosses[index] = (avgLosses[index] * (period - 1) + loss) / period
         }
         if (dataIndex >= period) {
-          rsi[figures[index].key] = avgLosses[index] === 0
+          rsi[figures[index].key as keyof Rsi] = avgLosses[index] === 0
             ? 100
             : 100 - 100 / (1 + avgGains[index] / avgLosses[index])
         }

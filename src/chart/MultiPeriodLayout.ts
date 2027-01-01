@@ -83,6 +83,9 @@ export class MultiPeriodLayout {
       boxSizing: 'border-box',
     })
     this._wrapperEl = wrapper
+    // In the page first, so that the charts are created at their real size
+    this._container.innerHTML = ''
+    this._container.appendChild(wrapper)
 
     for (let i = 0; i < this._periods.length; i++) {
       const period = this._periods[i]
@@ -114,6 +117,7 @@ export class MultiPeriodLayout {
         root.render(
           React.createElement(AstroneumChart, {
             ...slotOptions,
+            style: { width: '100%', height: '100%', ...slotOptions.style }, // of the cell
             ref: (chart: AstroneumHandle | null) => { if (chart) chartHandle = chart },
           })
         )
@@ -132,8 +136,6 @@ export class MultiPeriodLayout {
       })
     }
 
-    this._container.innerHTML = ''
-    this._container.appendChild(wrapper)
   }
 
   private _destroy(): void {

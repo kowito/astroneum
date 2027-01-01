@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import type Nullable from '../common/Nullable'
 import type DeepPartial from '../common/DeepPartial'
 import type ExcludePickPartial from '../common/ExcludePickPartial'
@@ -7,7 +5,7 @@ import type { CandleData, NeighborData } from '../common/Data'
 import type Bounding from '../common/Bounding'
 import type BarSpace from '../common/BarSpace'
 import type Crosshair from '../common/Crosshair'
-import type { IndicatorStyle, IndicatorPolygonStyle, SmoothLineStyle, RectStyle, TextStyle, TooltipFeatureStyle, LineStyle, LineType, TooltipLegend } from '../common/Styles'
+import type { IndicatorStyle, IndicatorPolygonStyle, SmoothLineStyle, RectStyle, TextStyle, TooltipFeatureStyle, LineStyle, LineType, PolygonType, TooltipLegend } from '../common/Styles'
 import { isNumber, isValid, merge, isBoolean, isString, clone, isFunction } from '../common/utils/typeChecks'
 import type { DataLoader, DataLoadType } from '../common/DataLoader'
 import type { SymbolInfo } from '../common/SymbolInfo'
@@ -25,7 +23,7 @@ import type { Chart } from '../Chart'
 
 export type IndicatorSeries = 'normal' | 'price' | 'volume'
 
-export type IndicatorFigureStyle = Partial<Omit<SmoothLineStyle, 'style'>> & Partial<Omit<RectStyle, 'style'>> & Partial<TextStyle> & Partial<{ style: LineType[keyof LineType] }> & Record<string, unknown>
+export type IndicatorFigureStyle = Partial<Omit<SmoothLineStyle, 'style'>> & Partial<Omit<RectStyle, 'style'>> & Partial<Omit<TextStyle, 'style'>> & { style?: LineType | PolygonType } & Record<string, unknown>
 
 export type IndicatorFigureAttrs = Partial<ArcAttrs> & Partial<LineStyle> & Partial<RectAttrs> & Partial<TextAttrs> & Record<string, unknown>
 
@@ -44,7 +42,8 @@ export interface IndicatorFigureStylesCallbackParams<D> {
   defaultStyles?: IndicatorStyle
 }
 
-export type IndicatorFigureAttrsCallback<D> = (params: IndicatorFigureAttrsCallbackParams<D>) => IndicatorFigureAttrs
+/** `null` leaves the shape to the chart. */
+export type IndicatorFigureAttrsCallback<D> = (params: IndicatorFigureAttrsCallbackParams<D>) => Nullable<IndicatorFigureAttrs>
 export type IndicatorFigureStylesCallback<D> = (params: IndicatorFigureStylesCallbackParams<D>) => IndicatorFigureStyle
 
 export interface IndicatorFigure<D = unknown> {
@@ -247,15 +246,18 @@ export type IndicatorConstructor<D = unknown, C = unknown, E = unknown> = new ()
 
 export type EachFigureCallback<D> = (figure: IndicatorFigure<D>, figureStyles: IndicatorFigureStyle, index: number) => void
 
-export function eachFigures<D = unknown> (
-  indicator: Indicator,
-  dataIndex: number,
-  defaultStyles: IndicatorStyle,
-  eachFigureCallback: EachFigureCallback<D>
-): void {
-  const result = indicator.result
-  const figures = indicator.figures
-  const styles = indicator.styles
+export interface FigureDefaults<D = unknown> {
+  figure: IndicatorFigure<D>
+  /** The styles of the figure, before its own `styles` callback. */
+  styles: IndicatorFigureStyle
+  /** Position among the figures of the same type. */
+  index: number
+}
+
+/** The figures of an indicator that have a type, with their styles that are the same for every bar. */
+export function getFigureDefaults<D = unknown> (indicator: Indicator<D>, defaultStyles: IndicatorStyle): Array<FigureDefaults<D>> {
+  const list: Array<FigureDefaults<D>> = []
+  const { figures, styles } = indicator
 
   const circleStyles = formatValue(styles, 'circles', defaultStyles.circles) as IndicatorPolygonStyle[]
   const circleStyleCount = circleStyles.length
@@ -270,8 +272,7 @@ export function eachFigures<D = unknown> (
   let barCount = 0
   let lineCount = 0
 
-  // eslint-disable-next-line @typescript-eslint/init-declarations  -- ignore
-  let defaultFigureStyles
+  let defaultFigureStyles: IndicatorFigureStyle = {}
   let figureIndex = 0
   figures.forEach(figure => {
     switch (figure.type) {
@@ -291,42 +292,63 @@ export function eachFigures<D = unknown> (
       }
       case 'line': {
         figureIndex = lineCount
-        defaultFigureStyles = lineStyles[lineCount % lineStyleCount]
+        defaultFigureStyles = lineStyles[lineCount % lineStyleCount] as IndicatorFigureStyle
         lineCount++
         break
       }
       default: { break }
     }
     if (isValid(figure.type)) {
-      const ss = figure.styles?.({
-        data: {
-          prev: result[dataIndex - 1],
-          current: result[dataIndex],
-          next: result[dataIndex + 1]
-        },
-        indicator,
-        defaultStyles
-      })
-      // This runs once per figure per visible bar, so merge only when the
-      // figure actually customises its styles.
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-argument -- ignore
-      eachFigureCallback(figure, isValid(ss) ? { ...defaultFigureStyles, ...ss } : defaultFigureStyles, figureIndex)
+      list.push({ figure, styles: defaultFigureStyles, index: figureIndex })
     }
   })
+  return list
+}
+
+/** The styles of a figure at one bar. */
+export function getFigureStyles<D = unknown> (
+  { figure, styles }: FigureDefaults<D>,
+  indicator: Indicator<D>,
+  dataIndex: number,
+  defaultStyles: IndicatorStyle
+): IndicatorFigureStyle {
+  const { result } = indicator
+  const own = figure.styles?.({
+    data: {
+      prev: result[dataIndex - 1],
+      current: result[dataIndex],
+      next: result[dataIndex + 1]
+    },
+    indicator,
+    defaultStyles
+  })
+  // This runs for every visible bar, so merge only when the figure has styles of its own.
+  return isValid(own) ? { ...styles, ...own } : styles
+}
+
+export function eachFigures<D = unknown> (
+  indicator: Indicator<D>,
+  dataIndex: number,
+  defaultStyles: IndicatorStyle,
+  eachFigureCallback: EachFigureCallback<D>
+): void {
+  for (const defaults of getFigureDefaults(indicator, defaultStyles)) {
+    eachFigureCallback(defaults.figure, getFigureStyles(defaults, indicator, dataIndex, defaultStyles), defaults.index)
+  }
 }
 
 export default class IndicatorImp<D = unknown, C = unknown, E = unknown> implements Indicator<D, C, E> {
-  id: string
-  paneId: string
-  name: string
-  shortName: string
+  id!: string
+  paneId!: string
+  name!: string
+  shortName!: string
   precision = 4
   calcParams: C[] = []
   shouldOhlc = false
   shouldFormatBigNumber = false
   visible = true
   zLevel = 0
-  extendData: E
+  extendData!: E
   series: IndicatorSeries = 'normal'
   figures: Array<IndicatorFigure<D>> = []
   minValue: Nullable<number> = null
@@ -363,7 +385,7 @@ export default class IndicatorImp<D = unknown, C = unknown, E = unknown> impleme
 
   result: D[] = []
 
-  private _prevIndicator: Indicator<D, C, E>
+  private _prevIndicator!: Indicator<D, C, E>
   private _lockSeriesPrecision = false
   private _calcCount = 0
   /** Number of the `calc` call whose result is shown. */
@@ -431,13 +453,9 @@ export default class IndicatorImp<D = unknown, C = unknown, E = unknown> impleme
   }
 
   async calcImp (dataList: CandleData[], _updateMode: 'full' | 'tail' = 'full', context?: IndicatorCalcContext): Promise<boolean> {
-    // EMA and other IIR (infinite-impulse-response) indicators cannot be
-    // seeded correctly from a partial window slice — the SMA initialisation
-    // at bar (p-1) of a slice diverges from the true EMA that was built up
-    // from the full history, producing a visible kink/zigzag at the splice
-    // point.  For a tick update only the last bar's value changes, so a full
-    // recompute is also the cheapest correct strategy: on a 500-bar dataset
-    // the entire EMA pass takes < 1 ms and runs at background priority.
+    // Always with all the bars: an EMA that starts inside the series differs from
+    // one that starts at its beginning. The built-in indicators remember where they
+    // were and calculate only the bars that are new, see stepByStep.ts.
     const call = ++this._calcCount
     try {
       const result = await this.calc(dataList, this, context)
@@ -451,8 +469,8 @@ export default class IndicatorImp<D = unknown, C = unknown, E = unknown> impleme
     }
   }
 
-  static extend<D = unknown> (template: IndicatorTemplate<D>): IndicatorConstructor<D> {
-    class Custom extends IndicatorImp<D> {
+  static extend<D = unknown, C = unknown, E = unknown> (template: IndicatorTemplate<D, C, E>): IndicatorConstructor<D, C, E> {
+    class Custom extends IndicatorImp<D, C, E> {
       constructor () {
         super(template)
       }

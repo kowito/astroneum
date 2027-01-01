@@ -19,7 +19,7 @@ TradingView-class features, zero licensing fees, and MIT license.
 ## Features
 
 ### Chart Types
-- **Candlestick, OHLC, bar, area, line, Heikin-Ashi** — rendered via Canvas2D / WebGL2 with GPU acceleration
+- **Candlestick, OHLC, bar, area, line, Heikin-Ashi** — drawn on the GPU with WebGPU or WebGL2, or with Canvas2D
 - **Real-time line chart** — `styles={{ candle: { type: 'line' } }}` (or `'area'` for a filled line); the last point follows every datafeed tick
 - **Live Heikin-Ashi, Renko and Range bars** — wrap any datafeed with `createTransformedDatafeed(datafeed, …)`: history and live ticks are re-derived and streamed to the chart
 - **Non-time-based bars** — Renko, Kagi, Tick, Range, and Point & Figure generators
@@ -55,8 +55,9 @@ TradingView-class features, zero licensing fees, and MIT license.
 
 ### Data & Performance
 - **History cache** — opt-in `historyCache` prop keeps loaded history per symbol in the Origin Private File System: reloads fetch only the newest bars, and the chart still opens with cached bars when the datafeed is down. Stored as compact `BarsCodec` frames (56 bytes per bar, volume included)
-- **Indicator acceleration** — MA, EMA, RSI, BOLL, VOL and MACD update only the changed bar on each live tick, always. Opt-in `configureIndicatorWorkers({ enabled: true })` also runs their full recomputes in Web Workers on series of 20 000+ bars, with results identical to the main-thread calculation
-- **GPU indicator rendering** — with WebGL2, solid indicator lines, histogram bars and the grid are drawn in one instanced draw call per layer, like the candles. Dashed, smooth and gradient figures use Canvas2D
+- **Indicator acceleration** — built-in indicators update only the changed bar on each live tick. Opt-in `configureIndicatorWorkers({ enabled: true })` also runs the full recomputes of MA, EMA, RSI, BOLL, VOL and MACD in Web Workers on series of 20 000+ bars, with results identical to the main-thread calculation
+- **GPU indicator rendering** — solid indicator lines and histogram bars are drawn with WebGPU (or WebGL2), in one instanced draw call per pane for each, like the candles. Dashed, smooth and gradient figures use Canvas2D
+- **Many charts on one page** — all charts share one WebGPU device, and a tick redraws only the layers that look different
 - **TickAnimator** — smooth close/high/low interpolation at 60fps
 - **TaskScheduler** with priority queue (data > indicator > overlay)
 
@@ -209,12 +210,12 @@ import { createCompareIndicator }         from 'astroneum'  // compare symbols o
 
 | Browser | Minimum | Notes |
 |---------|---------|-------|
-| Chrome / Edge | 110+ | Full WebGL2, history cache, WebTransport |
-| Firefox | 115+ | Full WebGL2, history cache, WebTransport |
-| Safari | 16.4+ | Full WebGL2; history cache on 26+ |
+| Chrome / Edge | 110+ | WebGPU (113+), WebGL2, history cache, WebTransport |
+| Firefox | 115+ | WebGPU where the browser has it, WebGL2, history cache, WebTransport |
+| Safari | 16.4+ | WebGPU (26+), WebGL2; history cache on 26+ |
 | iOS Safari | 16.4+ | Touch + pinch |
 
-Graceful fallback: no WebGL2 → Canvas2D; no writable OPFS (older Safari, private browsing) → history loads from the datafeed as usual; no Web Workers → indicators stay on the main thread; no OffscreenCanvas → main-thread rendering.
+Graceful fallback: no WebGPU → WebGL2; no WebGL2 → Canvas2D; no writable OPFS (older Safari, private browsing) → history loads from the datafeed as usual; no Web Workers → indicators stay on the main thread; no OffscreenCanvas → main-thread rendering.
 
 ## Next.js Usage
 

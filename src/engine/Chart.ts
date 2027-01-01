@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import type Nullable from './common/Nullable'
 import type DeepPartial from './common/DeepPartial'
 import type PickPartial from './common/PickPartial'
@@ -18,7 +16,7 @@ import Animation from './common/Animation'
 import { createId } from './common/utils/id'
 import { createDom } from './common/utils/dom'
 import { getPixelRatio } from './common/utils/canvas'
-import { isString, isArray, isValid, merge, isNumber } from './common/utils/typeChecks'
+import { isString, isArray, isValid, isNumber } from './common/utils/typeChecks'
 import { logWarn } from './common/utils/logger'
 import { binarySearchNearest } from './common/utils/number'
 import type { Styles } from './common/Styles'
@@ -35,6 +33,7 @@ import XAxisPane from './pane/XAxisPane'
 import type DrawPane from './pane/DrawPane'
 import type Pane from './pane/Pane'
 import SeparatorPane from './pane/SeparatorPane'
+import { fitPaneHeights } from './pane/paneHeights'
 
 import { type PaneOptions, PANE_DEFAULT_HEIGHT, PaneIdConstants, PANE_MIN_HEIGHT } from './pane/types'
 
@@ -90,17 +89,19 @@ export interface Chart extends Store {
 }
 
 export default class ChartImp implements Chart {
-  id: string
+  id!: string
 
-  private _container: HTMLElement
-  private _chartContainer: HTMLElement
+  private _container!: HTMLElement
+  private _chartContainer!: HTMLElement
   private readonly _chartBounding = createDefaultBounding()
   private readonly _chartEvent: Event
   private readonly _chartStore: ChartStore
   private _drawPanes: DrawPane[] = []
-  private _candlePane: CandlePane
-  private _xAxisPane: XAxisPane
+  private _candlePane!: CandlePane
+  private _xAxisPane!: XAxisPane
   private readonly _separatorPanes = new Map<DrawPane, SeparatorPane>()
+  /** Panes that got less height than they want, and what they got. */
+  private _shrunkPanes = new Map<DrawPane, { wanted: number, height: number }>()
 
   private _layoutOptions = {
     sort: true,
@@ -320,7 +321,7 @@ export default class ChartImp implements Chart {
   }
 
   private _createPane<P extends DrawPane> (
-    DrawPaneClass: new (chart: Chart, id: string, options: Omit<PaneOptions, 'id' | 'height'>) => P,
+    DrawPaneClass: new (chart: ChartImp, id: string, options: Omit<PaneOptions, 'id' | 'height'>) => P,
     id: string,
     options?: PaneOptions
   ): P {
@@ -353,13 +354,8 @@ export default class ChartImp implements Chart {
     ) {
       const height = this._candlePane.getBounding().height
       if (height > 0) {
-        const minHeight = this._candlePane.getOptions().minHeight
-        let newHeight = height + changeHeight
-        if (newHeight < minHeight) {
-          newHeight = minHeight
-          currentHeight -= (height + changeHeight - newHeight)
-        }
-        this._candlePane.setBounding({ height: newHeight })
+        // When the candles cannot give that much, the next layout shrinks the other panes.
+        this._candlePane.setBounding({ height: Math.max(height + changeHeight, this._candlePane.getOptions().minHeight) })
       }
     } else {
       let remainingHeight = changeHeight
@@ -448,6 +444,34 @@ export default class ChartImp implements Chart {
     }
   }
 
+  /**
+   * The heights of the visible panes under the candles. Panes that had to shrink
+   * in a small container (or one that is not in the page yet) grow back with it,
+   * unless somebody has changed a height in the meantime.
+   */
+  private _fitIndicatorPanes (available: number): Map<DrawPane, number> {
+    const panes = this._drawPanes.filter(pane => {
+      const paneId = pane.getId()
+      return paneId !== PaneIdConstants.X_AXIS && paneId !== PaneIdConstants.CANDLE && pane.getVisible()
+    })
+    const shrunk = this._shrunkPanes
+    const untouched = panes.every(pane => {
+      const entry = shrunk.get(pane)
+      return !isValid(entry) || entry.height === pane.getBounding().height
+    })
+    const wanted = panes.map(pane => (untouched ? shrunk.get(pane)?.wanted : null) ?? pane.getBounding().height)
+    const minCandleHeight = this._candlePane.getVisible()
+      ? Math.min(this._candlePane.getOptions().minHeight, PANE_MIN_HEIGHT)
+      : 0
+    const heights = fitPaneHeights(wanted, available, minCandleHeight)
+    this._shrunkPanes = new Map(
+      panes
+        .map((pane, i) => [pane, { wanted: wanted[i], height: heights[i] }] as const)
+        .filter(([, entry]) => entry.height !== entry.wanted)
+    )
+    return new Map(panes.map((pane, i) => [pane, heights[i]]))
+  }
+
   private _layoutAll (): void {
     this.layout({
       measureHeight: true,
@@ -505,27 +529,18 @@ export default class ChartImp implements Chart {
       const separatorSize = this.getStyles().separator.size
       const xAxisHeight = this._xAxisPane.getAxisComponent().getAutoSize()
       let remainingHeight = totalHeight - xAxisHeight
-      if (remainingHeight < 0) {
-        remainingHeight = 0
-      }
-      this._drawPanes.forEach(pane => {
-        const paneId = pane.getId()
-        if (this._separatorPanes.get(pane)?.getVisible() ?? false) {
+      this._separatorPanes.forEach(separatorPane => {
+        if (separatorPane.getVisible()) {
           remainingHeight -= separatorSize
         }
-        if (paneId !== PaneIdConstants.X_AXIS && paneId !== PaneIdConstants.CANDLE && pane.getVisible()) {
-          let paneHeight = pane.getBounding().height
-          if (paneHeight > remainingHeight) {
-            paneHeight = remainingHeight
-            remainingHeight = 0
-          } else {
-            remainingHeight -= paneHeight
-          }
-          pane.setBounding({ height: paneHeight })
-        }
+      })
+      remainingHeight = Math.max(remainingHeight, 0)
+      this._fitIndicatorPanes(remainingHeight).forEach((height, pane) => {
+        pane.setBounding({ height })
+        remainingHeight -= height
       })
 
-      this._candlePane.setBounding({ height: Math.max(remainingHeight, 0) })
+      this._candlePane.setBounding({ height: remainingHeight })
       this._xAxisPane.setBounding({ height: xAxisHeight })
 
       let top = 0
@@ -1072,7 +1087,11 @@ export default class ChartImp implements Chart {
               }
               default: {
                 const height = currentPane.getOriginalBounding().height
-                if (
+                if (currentPane.getOptions().state === 'maximize') {
+                  // The others were only hidden and still have their heights.
+                  currentPane.setBounding({ height })
+                  currentPane.setOptions({ state })
+                } else if (
                   this._recalculatePaneHeight(
                     currentPane,
                     height,

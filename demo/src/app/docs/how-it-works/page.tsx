@@ -75,13 +75,13 @@ export default function HowItWorksPage() {
       <h2 id="indicators">How indicators are calculated</h2>
       <p>
         An indicator is a function from bars to numbers, plus a description of how to draw them. New data marks indicators stale; after a
-        brief wait (so a burst of ticks costs one calculation) the work is queued at background priority and the panes redraw when it
-        finishes.
+        brief wait (so a burst of ticks costs one calculation) they are calculated, and the panes redraw in the next frame. For the
+        built-in ones, a live tick calculates only the newest bar.
       </p>
       <Diagram
         doc="architecture.md"
         id="indicator-pipeline"
-        label="Flow: new bars mark indicators as stale, wait one moment to batch, queue the work at background priority; the calculation returns values or a promise; results are stored and the panes redraw."
+        label="Flow: new bars mark indicators as stale, wait one moment to batch, then calculate, which for a live tick means one bar; the calculation returns values or a promise; results are stored and the panes redraw in the next frame."
       />
       <p>
         The calculation may return a promise, which is how the optional <Link href="/docs/performance/">indicator workers</Link> plug in

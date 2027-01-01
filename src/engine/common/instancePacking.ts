@@ -7,6 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import { packColor } from './candleShaders'
+import type { SmoothLineStyle } from './Styles'
 
 /** One line segment: x0 y0 x1 y1 halfWidth as float32, then RGBA as 4 bytes. */
 export const SEGMENT_BYTES = 24
@@ -132,4 +133,31 @@ export function packRect (
 
 function colorWord (u8: Uint8Array, offset: number): number {
   return (u8[offset] << 24 | u8[offset + 1] << 16 | u8[offset + 2] << 8 | u8[offset + 3]) | 0
+}
+
+/** Solid, straight lines with a plain colour go to the GPU; dashed, smooth and gradient lines stay on Canvas2D. */
+export function isGpuLineEligible (styles: SmoothLineStyle): styles is SmoothLineStyle & { color: string } {
+  return styles.style !== 'dashed' &&
+    (styles.smooth === false || styles.smooth === undefined || styles.smooth === 0) && // a number is the amount
+    typeof styles.color === 'string' &&
+    styles.color !== 'transparent' &&
+    styles.color !== ''
+}
+
+/**
+ * Can this rect be drawn on the GPU? Only a plain solid fill: the rect figure
+ * strokes a border for 'stroke' and 'stroke_fill' styles, never for 'fill',
+ * so a border size on a fill rect is ignored here as the figure ignores it.
+ */
+export function isGpuRectEligible (styles: {
+  style?: string
+  color?: unknown
+  borderRadius?: unknown
+}): styles is { style: 'fill' | undefined, color: string } {
+  const { style, color, borderRadius } = styles
+  if (style !== undefined && style !== 'fill') return false
+  if (typeof color !== 'string') return false       // CanvasGradient
+  if (color === 'transparent' || color === '') return false
+  if (borderRadius !== undefined && borderRadius !== 0) return false
+  return true
 }

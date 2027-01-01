@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import type Nullable from './common/Nullable'
 import EventHandlerImp, { type EventHandler, type MouseTouchEvent, TOUCH_MIN_RADIUS } from './common/EventHandler'
 import type Coordinate from './common/Coordinate'
@@ -121,7 +119,7 @@ export default class Event implements EventHandler {
     return true
   }
 
-  pinchEvent (sourceEvent: MouseTouchEvent, scale: number): boolean {
+  pinchEvent (sourceEvent: MouseTouchEvent, scale = 1): boolean {
     const { pane, widget } = this._findWidgetByEvent(sourceEvent)
     if (pane?.getId() !== PaneIdConstants.X_AXIS && widget?.getName() === WidgetNameConstants.MAIN) {
       const event = this._makeWidgetEvent(sourceEvent, widget)
@@ -139,14 +137,14 @@ export default class Event implements EventHandler {
     return true
   }
 
-  mouseWheelHortEvent (_: MouseTouchEvent, distance: number): boolean {
+  mouseWheelHortEvent (_: MouseTouchEvent, distance = 0): boolean {
     const store = this._chart.getChartStore()
     store.startScroll()
     store.scroll(distance)
     return true
   }
 
-  mouseWheelVertEvent (sourceEvent: MouseTouchEvent, scale: number): boolean {
+  mouseWheelVertEvent (sourceEvent: MouseTouchEvent, scale = 0): boolean {
     const { widget } = this._findWidgetByEvent(sourceEvent)
     const event = this._makeWidgetEvent(sourceEvent, widget)
     const name = widget?.getName()
@@ -568,7 +566,7 @@ export default class Event implements EventHandler {
         const bounding = widget.getBounding()
         const scale = distance / bounding.height
         const difRange = realRange * scale
-        this._setYAxisRealRange(yAxis, realFrom + difRange, realTo + difRange)
+        this._setYAxisRealRange(yAxis, this._prevYAxisRange, realFrom + difRange, realTo + difRange)
       }
       const distance = event.x - this._startScrollCoordinate.x
       this._chart.getChartStore().scroll(distance)
@@ -579,8 +577,8 @@ export default class Event implements EventHandler {
    * Set the range from real values, the ones the axis draws evenly. Moving the prices
    * themselves would stretch a logarithmic axis, and could take it below zero.
    */
-  private _setYAxisRealRange (yAxis: YAxis, realFrom: number, realTo: number): void {
-    const context = { range: this._prevYAxisRange }
+  private _setYAxisRealRange (yAxis: YAxis, range: AxisRange, realFrom: number, realTo: number): void {
+    const context = { range }
     const from = yAxis.realValueToValue(realFrom, context)
     const to = yAxis.realValueToValue(realTo, context)
     const displayFrom = yAxis.realValueToDisplayValue(realFrom, context)
@@ -646,7 +644,7 @@ export default class Event implements EventHandler {
         const { realFrom, realTo, realRange } = this._prevYAxisRange
         const scale = event.pageY / this._yAxisStartScaleDistance
         const difRange = (realRange * scale - realRange) / 2
-        this._setYAxisRealRange(yAxis, realFrom - difRange, realTo + difRange)
+        this._setYAxisRealRange(yAxis, this._prevYAxisRange, realFrom - difRange, realTo + difRange)
         this._chart.layout({
           measureWidth: true,
           update: true,

@@ -1,5 +1,5 @@
 import { getPixelRatio } from './utils/canvas'
-import { WebGLCanvas } from './WebGLCanvas'
+import { createWebGLContext, hasFreeWebGLContext, isWebGLSupported, releaseWebGLContext } from './webglContexts'
 import { setupBlending } from './candleShaders'
 
 export class IndicatorPluginWebGLRenderer {
@@ -17,13 +17,7 @@ export class IndicatorPluginWebGLRenderer {
     canvas.style.pointerEvents = 'none'
     this._canvas = canvas
 
-    const gl = canvas.getContext('webgl2', {
-      antialias: false,
-      premultipliedAlpha: true,
-      preserveDrawingBuffer: true, // read back by getConvertPictureUrl
-      powerPreference: 'high-performance',
-      alpha: true
-    })
+    const gl = createWebGLContext(canvas)
     if (gl === null) throw new Error('[IndicatorPluginWebGLRenderer] WebGL2 unavailable')
     this._gl = gl
 
@@ -90,7 +84,7 @@ export class IndicatorPluginWebGLRenderer {
     })
     this._vboCache.clear()
 
-    this._gl.getExtension('WEBGL_lose_context')?.loseContext()
+    releaseWebGLContext(this._gl)
     this._canvas.remove()
   }
 }
@@ -109,9 +103,10 @@ export function getOrCreateIndicatorPluginRenderer (
   container: HTMLElement,
   onLost: () => void
 ): IndicatorPluginWebGLRenderer | null {
-  if (!WebGLCanvas.isSupported() || _failedWidgets.has(widgetKey)) return null
+  if (!isWebGLSupported() || _failedWidgets.has(widgetKey)) return null
   let renderer = _pluginRendererCache.get(widgetKey)
   if (renderer === undefined) {
+    if (!hasFreeWebGLContext()) return null
     try {
       renderer = new IndicatorPluginWebGLRenderer(container, () => {
         _failedWidgets.add(widgetKey)

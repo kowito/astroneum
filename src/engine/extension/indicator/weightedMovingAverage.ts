@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Wma {
   wma?: number
@@ -20,23 +21,22 @@ const weightedMovingAverage: IndicatorTemplate<Wma, number> = {
   figures: [
     { key: 'wma', title: 'WMA: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
+  calc: stepByStep(({ dataList, params }) => {
     const n = params[0]
     const weightSum = n * (n + 1) / 2
-    return dataList.map((candleData, i) => {
-      const wmaResult: Wma = {}
-      if (i >= n - 1) {
+    return {
+      state: {},
+      step: (_, i, row) => {
+        if (i < n - 1) return
         let weightedSum = 0
         for (let j = 0; j < n; j++) {
           const weight = j + 1
           weightedSum += dataList[i - (n - 1) + j].close * weight
         }
-        wmaResult.wma = weightedSum / weightSum
+        row.wma = weightedSum / weightSum
       }
-      return wmaResult
-    })
-  }
+    }
+  })
 }
 
 export default weightedMovingAverage

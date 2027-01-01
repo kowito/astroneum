@@ -1,8 +1,6 @@
-// @ts-nocheck
+import { isNumber } from '../common/utils/typeChecks'
 
-import { isNumber, isValid } from '../common/utils/typeChecks'
-
-import { eachFigures, type IndicatorFigure, type IndicatorFigureStyle } from '../component/Indicator'
+import { eachFigures } from '../component/Indicator'
 
 import View from './View'
 
@@ -28,11 +26,10 @@ export default class IndicatorLastValueView extends View<YAxis> {
       const thousandsSeparator = chartStore.getThousandsSeparator()
       indicators.forEach(indicator => {
         const result = indicator.result
-        const data = result[dataIndex] ?? {}
-        if (isValid(data) && indicator.visible) {
+        const data = (result[dataIndex] ?? {}) as Record<string, unknown>
+        if (indicator.visible) {
           const precision = indicator.precision
-          eachFigures(indicator, dataIndex, defaultStyles, (figure: IndicatorFigure, figureStyles: Required<IndicatorFigureStyle>) => {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- ignore
+          eachFigures(indicator, dataIndex, defaultStyles, (figure, figureStyles) => {
             const value = data[figure.key]
             if (isNumber(value)) {
               const y = yAxis.convertToNicePixel(value)

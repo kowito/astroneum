@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Cmf {
   cmf?: number
@@ -18,13 +19,12 @@ const chaikinMoneyFlow: IndicatorTemplate<Cmf, number> = {
   figures: [
     { key: 'cmf', title: 'CMF: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
+  calc: stepByStep(({ dataList, params }) => {
     const n = params[0]
-    const result: Cmf[] = []
-    dataList.forEach((_, i) => {
-      const cmfResult: Cmf = {}
-      if (i >= n - 1) {
+    return {
+      state: {},
+      step: (_, i, row) => {
+        if (i < n - 1) return
         // Summed per bar, not rolled: float residue left by a rolling sum is not zero when the window is.
         let adVolumeSum = 0
         let volumeSum = 0
@@ -37,13 +37,11 @@ const chaikinMoneyFlow: IndicatorTemplate<Cmf, number> = {
           volumeSum += volume
         }
         if (volumeSum !== 0) {
-          cmfResult.cmf = adVolumeSum / volumeSum
+          row.cmf = adVolumeSum / volumeSum
         }
       }
-      result.push(cmfResult)
-    })
-    return result
-  }
+    }
+  })
 }
 
 export default chaikinMoneyFlow

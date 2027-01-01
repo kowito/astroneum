@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import type VisibleRange from '../common/VisibleRange'
 
 import type DrawPane from '../pane/DrawPane'
@@ -95,9 +93,9 @@ function getDefaultAxisRange (): AxisRange {
 }
 
 export default abstract class AxisImp implements Axis {
-  name: string
+  name!: string
   scrollZoomEnabled = true
-  createTicks: AxisCreateTicksCallback
+  createTicks!: AxisCreateTicksCallback
 
   private readonly _parent: DrawPane
 

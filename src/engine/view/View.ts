@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import type Nullable from '../common/Nullable'
 import type { EventHandler, EventName, MouseTouchEvent } from '../common/EventHandler'
 import Eventful from '../common/Eventful'
@@ -35,8 +33,10 @@ export default abstract class View<C extends Axis = Axis> extends Eventful {
         for (const key in eventHandler) {
           // eslint-disable-next-line no-prototype-builtins -- ignore
           if (eventHandler.hasOwnProperty(key)) {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument -- ignore
-            figure.registerEvent(key as EventName, eventHandler[key])
+            const callback = eventHandler[key as EventName]
+            if (isValid(callback)) {
+              figure.registerEvent(key as EventName, callback)
+            }
           }
         }
         this.addChild(figure)

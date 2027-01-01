@@ -239,8 +239,8 @@ configureIndicatorWorkers({ enabled: true, minBars?: number, maxWorkers?: number
 Runs full recomputes of the built-in `MA`, `EMA`, `RSI`, `BOLL`, `VOL` and
 `MACD` indicators in Web Workers (default `min(hardwareConcurrency, 4)`) on
 series of at least `minBars` bars (default 20 000). Ticks and new bars always
-recompute only the changed bars for these six, on the main thread, whether or
-not this is enabled. Results are identical to the main-thread calculation. Off
+recompute only the changed bars of a built-in indicator, on the main thread,
+whether or not this is enabled. Results are identical to the main-thread calculation. Off
 by default; applies to every chart on the page. Workers are started from a
 `blob:` URL — if your CSP has a `worker-src` that excludes `blob:`, full
 recomputes stay on the main thread.

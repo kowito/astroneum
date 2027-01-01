@@ -1,5 +1,3 @@
-// @ts-nocheck
-
 import type Nullable from '../../common/Nullable'
 
 import OverlayImp, { type OverlayTemplate, type OverlayConstructor, type OverlayInnerConstructor } from '../../component/Overlay'
@@ -30,12 +28,12 @@ const extensions = [
   simpleAnnotation, simpleTag
 ]
 
-extensions.forEach((template: OverlayTemplate) => {
-  overlays[template.name] = OverlayImp.extend(template)
+extensions.forEach(template => {
+  registerOverlay(template)
 })
 
 function registerOverlay<E = unknown> (template: OverlayTemplate<E>): void {
-  overlays[template.name] = OverlayImp.extend(template)
+  overlays[template.name] = OverlayImp.extend(template) as OverlayInnerConstructor
 }
 
 function getOverlayInnerClass (name: string): Nullable<OverlayInnerConstructor> {

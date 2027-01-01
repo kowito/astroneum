@@ -18,6 +18,9 @@ export default abstract class Pane implements Updater {
 
   private _visible = true
 
+  /** The height the container has. Reading it from the page would force a layout. */
+  private _containerHeight = -1
+
   constructor (chart: Chart, id: string) {
     this._chart = chart
     this._id = id
@@ -68,8 +71,9 @@ export default abstract class Pane implements Updater {
   }
 
   update (level?: UpdateLevel): void {
-    if (this._bounding.height !== this._container.clientHeight) {
-      this._container.style.height = `${this._bounding.height}px`
+    if (this._bounding.height !== this._containerHeight) {
+      this._containerHeight = this._bounding.height
+      this._container.style.height = `${this._containerHeight}px`
     }
     this.updateImp(level ?? UpdateLevel.Drawer, this._container, this._bounding)
   }

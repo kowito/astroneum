@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Obv {
   obv?: number
@@ -17,28 +18,27 @@ const onBalanceVolume: IndicatorTemplate<Obv, number> = {
     { key: 'obv', title: 'OBV: ', type: 'line' },
     { key: 'maObv', title: 'MAOBV: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
-    let obvSum = 0
-    let oldObv = 0
-    const result: Obv[] = []
-    dataList.forEach((candleData, i) => {
-      const prevCandleData = dataList[i - 1] ?? candleData
-      if (candleData.close < prevCandleData.close) {
-        oldObv -= (candleData.volume ?? 0)
-      } else if (candleData.close > prevCandleData.close) {
-        oldObv += (candleData.volume ?? 0)
+  calc: stepByStep(({ dataList, rows, params }) => {
+    const n = params[0]
+    const state = { obvSum: 0, obv: 0 }
+    return {
+      state,
+      step: (bar, i, row) => {
+        const prevClose = (dataList[i - 1] ?? bar).close
+        if (bar.close < prevClose) {
+          state.obv -= (bar.volume ?? 0)
+        } else if (bar.close > prevClose) {
+          state.obv += (bar.volume ?? 0)
+        }
+        row.obv = state.obv
+        state.obvSum += state.obv
+        if (i >= n - 1) {
+          row.maObv = state.obvSum / n
+          state.obvSum -= (rows[i - (n - 1)].obv ?? 0)
+        }
       }
-      const obv: Obv = { obv: oldObv }
-      result.push(obv) // first, as an average over one value reads this row
-      obvSum += oldObv
-      if (i >= params[0] - 1) {
-        obv.maObv = obvSum / params[0]
-        obvSum -= (result[i - (params[0] - 1)].obv ?? 0)
-      }
-    })
-    return result
-  }
+    }
+  })
 }
 
 export default onBalanceVolume

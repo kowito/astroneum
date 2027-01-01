@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Roc {
   roc?: number
@@ -17,30 +18,23 @@ const rateOfChange: IndicatorTemplate<Roc, number> = {
     { key: 'roc', title: 'ROC: ', type: 'line' },
     { key: 'maRoc', title: 'MAROC: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
-    const result: Roc[] = []
-    let rocSum = 0
-    dataList.forEach((candleData, i) => {
-      const roc: Roc = {}
-      result.push(roc) // first, as an average over one value reads this row
-      if (i >= params[0]) {
-        const close = candleData.close
-        const agoClose = dataList[i - params[0]].close
-        if (agoClose !== 0) {
-          roc.roc = (close - agoClose) / agoClose * 100
-        } else {
-          roc.roc = 0
-        }
-        rocSum += roc.roc
-        if (i >= params[0] + params[1] - 1) {
-          roc.maRoc = rocSum / params[1]
-          rocSum -= (result[i - (params[1] - 1)].roc ?? 0)
+  calc: stepByStep(({ dataList, rows, params }) => {
+    const [n, average] = params
+    const state = { rocSum: 0 }
+    return {
+      state,
+      step: ({ close }, i, row) => {
+        if (i < n) return
+        const agoClose = dataList[i - n].close
+        row.roc = agoClose !== 0 ? (close - agoClose) / agoClose * 100 : 0
+        state.rocSum += row.roc
+        if (i >= n + average - 1) {
+          row.maRoc = state.rocSum / average
+          state.rocSum -= (rows[i - (average - 1)].roc ?? 0)
         }
       }
-    })
-    return result
-  }
+    }
+  })
 }
 
 export default rateOfChange

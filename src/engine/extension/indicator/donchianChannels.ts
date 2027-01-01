@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Dc {
   up?: number
@@ -27,25 +28,24 @@ const donchianChannels: IndicatorTemplate<Dc, number> = {
     { key: 'mid', title: 'MID: ', type: 'line' },
     { key: 'dn', title: 'DN: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
+  calc: stepByStep(({ dataList, params }) => {
     const n = params[0]
-    return dataList.map((candleData, i) => {
-      const dcResult: Dc = {}
-      if (i >= n - 1) {
+    return {
+      state: {},
+      step: (_, i, row) => {
+        if (i < n - 1) return
         let highMax = -Infinity
         let lowMin = Infinity
         for (let j = i - (n - 1); j <= i; j++) {
           highMax = Math.max(highMax, dataList[j].high)
           lowMin = Math.min(lowMin, dataList[j].low)
         }
-        dcResult.up = highMax
-        dcResult.dn = lowMin
-        dcResult.mid = (highMax + lowMin) / 2
+        row.up = highMax
+        row.dn = lowMin
+        row.mid = (highMax + lowMin) / 2
       }
-      return dcResult
-    })
-  }
+    }
+  })
 }
 
 export default donchianChannels

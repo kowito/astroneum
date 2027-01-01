@@ -31,7 +31,7 @@ stop everything.
 | Path | What lives here |
 | --- | --- |
 | [src/chart](src/chart) | React `AstroneumChart` + all chart features (Heikin-Ashi, Volume Profile, Session Visualizer, ZigZag, multi-TF, templates, position viz, compare overlay, undo manager, P&F, non-time bars, DOM). |
-| [src/engine](src/engine) | Core engine: panes, views, widgets, WebGL2/GPU renderers, worker pool, ring buffers, task scheduler. |
+| [src/engine](src/engine) | Core engine: panes, views, widgets, WebGPU/WebGL2 renderers, worker pool, ring buffers, task scheduler. |
 | [src/datafeed](src/datafeed) | Reference datafeeds (Polygon, WebSocket, WebTransport, StandardCrypto). |
 | [src/extension](src/extension) | Built-in drawing tool overlays (18 tools). |
 | [src/plugin](src/plugin) | Public indicator plugin system. |
@@ -67,7 +67,7 @@ stop everything.
 - **No side-effect imports** in public entries. The library must be safe to
   evaluate on a Next.js server (SSR smoke test enforces this).
 - **2-space indentation, single quotes, no semicolons.** ESLint enforces.
-- **Engine core** (`src/engine/**`) is `@ts-nocheck` and excluded from lint.
+- **Engine core** (`src/engine/**`) is type-checked but excluded from lint.
   Prefer changes in `src/chart/**`, `src/plugin/**`, and `src/datafeed/**`.
 - **New chart features** go under `src/chart/` and are imported by the
   consumer via the main `astroneum` entry. Only subpath-specific features go

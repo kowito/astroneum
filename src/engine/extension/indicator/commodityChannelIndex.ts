@@ -1,4 +1,5 @@
 import type { IndicatorTemplate } from '../../component/Indicator'
+import { stepByStep } from '../../component/stepByStep'
 
 interface Cci {
   cci?: number
@@ -19,15 +20,15 @@ const commodityChannelIndex: IndicatorTemplate<Cci, number> = {
   figures: [
     { key: 'cci', title: 'CCI: ', type: 'line' }
   ],
-  calc: (dataList, indicator) => {
-    const params = indicator.calcParams
+  calc: stepByStep(({ params }) => {
     const p = params[0] - 1
     const tpList: number[] = []
-    return dataList.map((candleData, i) => {
-      const cci: Cci = {}
-      const tp = (candleData.high + candleData.low + candleData.close) / 3
-      tpList.push(tp)
-      if (i >= p) {
+    return {
+      state: {},
+      step: ({ high, low, close }, i, row) => {
+        const tp = (high + low + close) / 3
+        tpList[i] = tp
+        if (i < p) return
         // Measured from the current price, so that a flat window is exactly zero.
         let offsetSum = 0
         for (let j = i - p; j <= i; j++) {
@@ -39,11 +40,10 @@ const commodityChannelIndex: IndicatorTemplate<Cci, number> = {
           sum += Math.abs(tpList[j] - tp - maOffset)
         }
         const md = sum / params[0]
-        cci.cci = md !== 0 ? -maOffset / md / 0.015 : 0
+        row.cci = md !== 0 ? -maOffset / md / 0.015 : 0
       }
-      return cci
-    })
-  }
+    }
+  })
 }
 
 export default commodityChannelIndex
