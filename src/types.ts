@@ -36,7 +36,8 @@ export type Timestamp = number & { readonly _brand: 'Timestamp' }
 // ---------------------------------------------------------------------------
 export interface IndicatorDef {
   name: string
-  calcParams?: number[]
+  /** Numbers for the built-in indicators; the inputs of a Pine script can be of any type. */
+  calcParams?: Array<number | string | boolean>
 }
 
 // ---------------------------------------------------------------------------
@@ -177,6 +178,8 @@ export interface AstroneumHandle {
   getPeriod(): Period
   getDataListLength(): number
   getLastDataTimestamp(): number | null
+  /** The indicators on the chart with their calculated values, e.g. for `ScriptEngine.getReport()`. */
+  getIndicators(filter?: { name?: string; paneId?: string }): Indicator[]
   /**
    * Capture the chart's current user-visible state as a JSON-safe object.
    * Includes theme, locale, timezone, symbol, period, styles, indicators,

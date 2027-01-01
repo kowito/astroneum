@@ -11,6 +11,19 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
 
 ### Added
 
+- **Pine Script.** `ScriptEngine.compile()` and the script editor run TradingView indicators and strategies as they
+  are, versions 1 to 6, with inputs, user-defined types, drawings, tables and `request.security`. Live ticks
+  recalculate the last bar only. See `docs/pine-script.md` for the differences from TradingView.
+  - Strategies mark their orders on the candles. An icon in the legend opens a report with the equity curve and the
+    list of trades; `ScriptEngine.getReport()` returns the same figures.
+  - `ScriptEngine.onAlert()` passes on `alert()`, `alertcondition()` and filled orders, `addLibrary()` supplies the
+    libraries that scripts import, and `getTiles()` returns `tile.*` tables and charts.
+  - `getIndicators()` on the chart's `ref` returns the indicators with their values.
+  - Indicators can draw on the candles from a pane of their own (`drawOnCandles`), and run again when other bars come
+    into view (`followsVisibleRange`).
+- A **Script Editor** button in the toolbar. The editor existed, but nothing opened it.
+- `DataLoader.requestBars`, an optional way for indicators to load other symbols and timeframes. `calc` now gets the
+  symbol, the period and `requestBars` as its third argument.
 - **Documentation site** at `/docs/` on the website: eight pages (overview, getting started, chart types,
   datafeeds, indicators, speed and offline, how it works, reference) with live charts next to the code, rendered
   diagrams, a chart type playground, an indicator playground with generated props, a datafeed call inspector, a
@@ -26,6 +39,9 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
 
 ### Changed
 
+- `IndicatorDef.calcParams` can hold strings and booleans, because the inputs of a Pine script can be of any type.
+- Scripts that ask for `overlay: true` in the script editor are placed on the price pane, and scripts show up in
+  `serializeState()`.
 - **Live ticks no longer recompute indicators from scratch.** MA, EMA, RSI, BOLL, VOL and
   MACD step the changed bar from the state kept since the last full run, whether or not
   `configureIndicatorWorkers` is enabled. On 20 000 bars with those five, a tick went from
@@ -42,6 +58,10 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
 
 ### Fixed
 
+- **Dialogs look as intended.** Their styles built on Bulma, which the package never contained: they sat
+  in the top left corner without a backdrop, a close icon or styled buttons and inputs. They are now
+  centred, fit into narrow charts, and close with a click next to them. The list of time zones is no longer
+  cut off.
 - The GPU line and rect renderers packed instances 4 bytes short of the stride the shaders
   read, so every instance after the first was drawn from garbage. This is why GPU indicator
   lines were switched off in 0.4.0 ("sporadic diagonal artifacts"); they are back on.

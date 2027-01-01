@@ -1,8 +1,33 @@
 @use '../../styles/base' as *;
 
 .#{$prefix-cls}-input {
+  position: relative;
+  box-sizing: border-box;
   cursor: pointer;
-  // Focus glow using astroneum primary (Bulma handles border-color change)
+  .input {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    margin: 0;
+    padding: 0 8px;
+    border: 1px solid;
+    border-radius: 4px;
+  }
+  .icon {
+    position: absolute;
+    top: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 30px;
+    color: var(--astroneum-text-second-color);
+    pointer-events: none;
+    &.is-left { left: 0; }
+    &.is-right { right: 0; }
+  }
+  &.has-icons-left .input { padding-left: 2rem; }
+  &.has-icons-right .input { padding-right: 2rem; }
   &[data-status="focus"] .input {
     border-color: var(--astroneum-primary-color);
     box-shadow: 0 0 0 2px rgba(#2962ff, 0.2);

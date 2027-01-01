@@ -24,10 +24,21 @@ export interface DataLoaderSubscribeBarParams {
   callback: (data: CandleData) => void
 }
 
+export interface DataLoaderRequestBarsParams {
+  /** Ticker, with or without the exchange: `BTCUSDT` or `BINANCE:BTCUSDT`. */
+  ticker: string
+  period: Period
+  /** First and last time wanted, in ms. */
+  from: number
+  to: number
+}
+
 export type DataLoaderUnsubscribeBarParams = Omit<DataLoaderSubscribeBarParams, 'callback'>
 
 export interface DataLoader {
   getBars: (params: DataLoaderGetBarsParams) => void | Promise<void>
   subscribeBar?: (params: DataLoaderSubscribeBarParams) => void
   unsubscribeBar?: (params: DataLoaderUnsubscribeBarParams) => void
+  /** Load bars of any symbol and period without showing them, for indicators that compare several. */
+  requestBars?: (params: DataLoaderRequestBarsParams) => Promise<CandleData[]>
 }

@@ -33,7 +33,8 @@ TradingView-class features, zero licensing fees, and MIT license.
 - **Compare/Overlay** — second symbol normalized to percentage on same pane
 - **Multi-timeframe indicators** — resample any TF, forward-fill to lower TF bars
 - **Custom indicator plugins** via `registerIndicatorPlugin()` with Canvas2D or WebGL2 render path
-- **Script editor** — sandboxed Pine-Script–inspired JS environment for custom indicators
+- **Pine Script v1–v6** — paste a TradingView indicator or strategy into the script editor and it runs on the chart: inputs, drawings, `request.security`, alerts and a strategy report included ([differences from TradingView](https://github.com/kowito/astroneum/blob/main/docs/pine-script.md#differences-from-tradingview))
+- **JavaScript indicators** — the script editor also takes plain JS with `ta.*` helpers
 
 ### Drawing Tools
 - **18 drawing tools** — trend lines, Fibonacci (circle, spiral, extension, segment, fan), Gann boxes, pitchforks, Elliott waves, harmonic patterns (ABCD, XABCD), and **measure/ruler tool**
@@ -145,6 +146,7 @@ The pages below are the plain-Markdown versions, for reading on GitHub:
 | [Datafeed guide](https://github.com/kowito/astroneum/blob/main/docs/datafeed-guide.md) | Connect a REST API or WebSocket |
 | [API reference](https://github.com/kowito/astroneum/blob/main/docs/api.md) | Every prop, method and export |
 | [Plugin guide](https://github.com/kowito/astroneum/blob/main/docs/plugin-development.md) | Write your own indicator |
+| [Pine Script](https://github.com/kowito/astroneum/blob/main/docs/pine-script.md) | Run TradingView Pine Script indicators and strategies |
 
 ## Key Props
 

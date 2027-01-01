@@ -1,0 +1,194 @@
+@use '../../styles/base' as *;
+
+.astroneum-script-report {
+  max-height: 60vh;
+  overflow-y: auto;
+  font-size: 13px;
+  color: var(--astroneum-text-color);
+  @include scrollbar();
+
+  h4 {
+    margin: 16px 0 6px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  > .script-tile:first-child h4 {
+    margin-top: 0;
+  }
+
+  p {
+    margin: 0 0 8px;
+    color: var(--astroneum-text-second-color);
+  }
+
+  small {
+    margin-left: 6px;
+    font-size: 11px;
+    color: var(--astroneum-text-second-color);
+  }
+
+  .script-report-tabs {
+    display: flex;
+    gap: 16px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--astroneum-border-color);
+
+    button {
+      padding: 6px 0;
+      font: inherit;
+      color: var(--astroneum-text-second-color);
+      background: none;
+      border: none;
+      border-bottom: 2px solid transparent;
+      cursor: pointer;
+
+      &[aria-selected='true'] {
+        color: var(--astroneum-text-color);
+        border-bottom-color: var(--astroneum-primary-color);
+      }
+    }
+  }
+
+  .script-report-figures {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 12px 16px;
+    margin: 0;
+
+    dt {
+      font-size: 11px;
+      color: var(--astroneum-text-second-color);
+    }
+
+    dd {
+      margin: 2px 0 0;
+      font-size: 16px;
+      font-weight: 600;
+    }
+  }
+
+  .script-chart {
+    position: relative;
+
+    svg {
+      display: block;
+      width: 100%;
+      height: auto;
+      outline-offset: -1px;
+    }
+
+    text {
+      font-size: 11px;
+      fill: var(--astroneum-text-second-color);
+    }
+
+    i {
+      display: inline-block;
+      width: 12px;
+      height: 2px;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+  }
+
+  .script-chart-grid {
+    stroke: var(--astroneum-border-color);
+  }
+
+  .script-chart-cursor {
+    stroke: var(--astroneum-text-second-color);
+  }
+
+  .script-chart-dot {
+    stroke: var(--astroneum-popover-background-color);
+    stroke-width: 2;
+  }
+
+  .script-chart-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    margin-bottom: 4px;
+  }
+
+  .script-chart-readout {
+    position: absolute;
+    top: 8px;
+    padding: 6px 8px;
+    font-size: 12px;
+    pointer-events: none;
+    background: var(--astroneum-popover-background-color);
+    border: 1px solid var(--astroneum-border-color);
+    border-radius: 4px;
+
+    strong {
+      margin-right: 6px;
+    }
+
+    span {
+      color: var(--astroneum-text-second-color);
+    }
+  }
+
+  .script-table {
+    margin-top: 12px;
+    overflow-x: auto;
+    @include scrollbar();
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-variant-numeric: tabular-nums;
+    }
+
+    th,
+    td {
+      padding: 5px 8px;
+      text-align: left;
+      white-space: nowrap;
+    }
+
+    thead th {
+      font-size: 11px;
+      font-weight: 400;
+      color: var(--astroneum-text-second-color);
+
+      button {
+        padding: 0;
+        font: inherit;
+        color: inherit;
+        background: none;
+        border: none;
+        cursor: pointer;
+      }
+    }
+
+    tbody th {
+      font-weight: 400;
+    }
+
+    tbody tr {
+      border-top: 1px solid var(--astroneum-border-color);
+    }
+
+    table[data-grid='true'] :is(th, td) {
+      border: 1px solid var(--astroneum-border-color);
+    }
+  }
+}
+
+// The tooltip of a label or table cell that a script drew.
+.astroneum-script-hint {
+  position: absolute;
+  z-index: 10;
+  max-width: 260px;
+  padding: 6px 8px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  pointer-events: none;
+  color: var(--astroneum-text-color);
+  background: var(--astroneum-popover-background-color);
+  border: 1px solid var(--astroneum-border-color);
+  border-radius: 4px;
+}

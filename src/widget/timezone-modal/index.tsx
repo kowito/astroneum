@@ -35,6 +35,7 @@ const TimezoneModal: Component<TimezoneModalProps> = props => {
       ]}
       onClose={props.onClose}>
       <Select
+        className="astroneum-select-inline"
         style={{ width: '100%' }}
         value={innerTimezone.text}
         onSelected={(tz) => { setInnerTimezone(tz as SelectDataSourceItem) }}

@@ -9,7 +9,9 @@ import type BarSpace from '../common/BarSpace'
 import type Crosshair from '../common/Crosshair'
 import type { IndicatorStyle, IndicatorPolygonStyle, SmoothLineStyle, RectStyle, TextStyle, TooltipFeatureStyle, LineStyle, LineType, TooltipLegend } from '../common/Styles'
 import { isNumber, isValid, merge, isBoolean, isString, clone, isFunction } from '../common/utils/typeChecks'
-import type { DataLoadType } from '../common/DataLoader'
+import type { DataLoader, DataLoadType } from '../common/DataLoader'
+import type { SymbolInfo } from '../common/SymbolInfo'
+import type { Period } from '../common/Period'
 
 import type { XAxis } from './XAxis'
 import type { YAxis } from './YAxis'
@@ -87,7 +89,18 @@ export interface IndicatorDrawParams<D, C, E> {
 
 export type IndicatorDrawCallback<D, C, E> = (params: IndicatorDrawParams<D, C, E>) => boolean
 
-export type IndicatorCalcCallback<D, C, E> = (dataList: CandleData[], indicator: Indicator<D, C, E>) => Promise<D[]> | D[]
+/** The chart an indicator is calculated for. */
+export interface IndicatorCalcContext {
+  symbol: Nullable<SymbolInfo>
+  period: Nullable<Period>
+  requestBars?: DataLoader['requestBars']
+  /** First and last bar in view. */
+  visibleBars?: () => Nullable<{ from: number, to: number }>
+  /** Colors of the chart, as CSS gives them. */
+  colors?: () => { background: string, text: string }
+}
+
+export type IndicatorCalcCallback<D, C, E> = (dataList: CandleData[], indicator: Indicator<D, C, E>, context?: IndicatorCalcContext) => Promise<D[]> | D[]
 
 export type IndicatorShouldUpdateCallback<D, C, E> = (prev: Indicator<D, C, E>, current: Indicator<D, C, E>) => (boolean | { calc: boolean, draw: boolean })
 
@@ -205,6 +218,16 @@ export interface Indicator<D = unknown, C = unknown, E = unknown> {
    * Custom draw
    */
   draw: Nullable<IndicatorDrawCallback<D, C, E>>
+
+  /**
+   * Draw on the candles too, for an indicator in another pane
+   */
+  drawOnCandles: Nullable<IndicatorDrawCallback<D, C, E>>
+
+  /**
+   * Whether it has to be calculated again when other bars come into view
+   */
+  followsVisibleRange: boolean
 
   /**
    * Calculation result
@@ -346,6 +369,8 @@ export default class IndicatorImp<D = unknown, C = unknown, E = unknown> impleme
   regenerateFigures: Nullable<IndicatorRegenerateFiguresCallback<D, C>> = null
   createTooltipDataSource: Nullable<IndicatorCreateTooltipDataSourceCallback<D>> = null
   draw: Nullable<IndicatorDrawCallback<D, C, E>> = null
+  drawOnCandles: Nullable<IndicatorDrawCallback<D, C, E>> = null
+  followsVisibleRange = false
 
   result: D[] = []
 
@@ -412,7 +437,7 @@ export default class IndicatorImp<D = unknown, C = unknown, E = unknown> impleme
     return { ...result, sort }
   }
 
-  async calcImp (dataList: CandleData[], _updateMode: 'full' | 'tail' = 'full'): Promise<boolean> {
+  async calcImp (dataList: CandleData[], _updateMode: 'full' | 'tail' = 'full', context?: IndicatorCalcContext): Promise<boolean> {
     // EMA and other IIR (infinite-impulse-response) indicators cannot be
     // seeded correctly from a partial window slice — the SMA initialisation
     // at bar (p-1) of a slice diverges from the true EMA that was built up
@@ -421,7 +446,7 @@ export default class IndicatorImp<D = unknown, C = unknown, E = unknown> impleme
     // recompute is also the cheapest correct strategy: on a 500-bar dataset
     // the entire EMA pass takes < 1 ms and runs at background priority.
     try {
-      const result = await this.calc(dataList, this)
+      const result = await this.calc(dataList, this, context)
       this.result = result
       return true
     } catch (e) {

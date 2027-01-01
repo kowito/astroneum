@@ -26,6 +26,7 @@ flowchart TD
 | [Datafeed guide](./datafeed-guide.md) | you want to connect a REST API or WebSocket | 15 min |
 | [API reference](./api.md) | you need the exact name or type of something | lookup |
 | [Plugin guide](./plugin-development.md) | the built-in indicators are not enough | 30 min |
+| [Pine Script](./pine-script.md) | you have a TradingView indicator and want it on the chart | 5 min |
 
 ## Learning path
 

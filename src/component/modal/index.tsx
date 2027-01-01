@@ -57,7 +57,11 @@ const Modal: ParentComponent<ModalProps> = (props) => {
       <div
         ref={el => { cardRef = el }}
         style={{ width: `${props.width ?? 400}px` }}
-        className="modal-card">
+        className="modal-card"
+        // Buttons take the focus when they are clicked, not when they are pressed.
+        // A list that loses the focus closes, which can move the button away first.
+        onMouseDown={(e: React.MouseEvent) => { if ((e.target as HTMLElement).closest('button') !== null) e.preventDefault() }}
+        onClick={(e: React.MouseEvent) => { (e.target as HTMLElement).closest('button')?.focus() }}>
         <header
           className="modal-card-head">
           <p id={titleId} className="modal-card-title">{props.title}</p>

@@ -21,13 +21,14 @@ import { getDefaultStyles, type Styles, type TooltipLegend } from './common/Styl
 import { isArray, isString, isValid, isNumber, isBoolean, merge } from './common/utils/typeChecks'
 import { createId } from './common/utils/id'
 import { binarySearchNearest } from './common/utils/number'
+import { isTransparent } from './common/utils/color'
 import { logWarn } from './common/utils/logger'
 import { UpdateLevel } from './common/Updater'
 import type { DataLoader, DataLoaderGetBarsParams, DataLoadMore, DataLoadType } from './common/DataLoader'
 
 import type { Options, Formatter, ThousandsSeparator, DecimalFold, FormatDateType, FormatDateParams, FormatBigNumber, FormatExtendText, FormatExtendTextParams, ZoomAnchor, ZoomAnchorType } from './Options'
 
-import type { IndicatorOverride, IndicatorCreate, IndicatorFilter } from './component/Indicator'
+import type { IndicatorCalcContext, IndicatorOverride, IndicatorCreate, IndicatorFilter } from './component/Indicator'
 import type IndicatorImp from './component/Indicator'
 import { getIndicatorClass } from './extension/indicator/index'
 
@@ -71,6 +72,9 @@ const DEFAULT_BAR_SPACE = 10
 const DEFAULT_OFFSET_RIGHT_DISTANCE = 80
 
 const BAR_GAP_RATIO = 0.2
+
+/** Pause after scrolling before indicators that depend on the visible bars are calculated again. */
+const VISIBLE_RANGE_CALC_DELAY = 200
 
 export const SCALE_MULTIPLIER = 10
 
@@ -315,6 +319,7 @@ export default class StoreImp implements Store {
    */
   private readonly _pendingCalcMap = new Map<string, { ind: IndicatorImp; mode: 'full' | 'tail' }>()
   private _calcMicrotaskScheduled = false
+  private _visibleRangeCalcTimer: ReturnType<typeof setTimeout> | undefined
 
   /**
    * Batch-14: minimum data-list length that triggers requestIdleCallback
@@ -752,6 +757,7 @@ export default class StoreImp implements Store {
       from = 0
     }
     const realFrom = this._lastBarRightSideDiffBarCount > 0 ? Math.round(totalBarCount + this._lastBarRightSideDiffBarCount - visibleBarCount) - 1 : from
+    if (from !== this._visibleRange.from || to !== this._visibleRange.to) this._calcVisibleRangeIndicators()
     this._visibleRange = { from, to, realFrom, realTo }
     this.executeAction('onVisibleRangeChange', this._visibleRange)
     this._visibleRangeDataList = []
@@ -1280,8 +1286,15 @@ export default class StoreImp implements Store {
       if (this._pendingCalcMap.size === 0) return
 
       const tasks: Record<string, Promise<unknown>> = {}
+      const context: IndicatorCalcContext = {
+        symbol: this._symbol,
+        period: this._period,
+        requestBars: this._dataLoader?.requestBars,
+        visibleBars: () => this._visibleRange.to > this._visibleRange.from ? { from: this._visibleRange.from, to: this._visibleRange.to - 1 } : null,
+        colors: () => this._getColors()
+      }
       this._pendingCalcMap.forEach((entry, id) => {
-        tasks[id] = entry.ind.calcImp(this._dataList, entry.mode)
+        tasks[id] = entry.ind.calcImp(this._dataList, entry.mode, context)
       })
       this._pendingCalcMap.clear()
 
@@ -1302,6 +1315,28 @@ export default class StoreImp implements Store {
         runTasks()
       }
     })
+  }
+
+  /** Calculates the indicators that depend on which bars are in view, once scrolling pauses. */
+  private _calcVisibleRangeIndicators (): void {
+    const followers = (): IndicatorImp[] => this.getIndicatorsByFilter({}).filter(indicator => indicator.followsVisibleRange)
+    clearTimeout(this._visibleRangeCalcTimer)
+    if (followers().length > 0) {
+      this._visibleRangeCalcTimer = setTimeout(() => { this._calcIndicator(followers()) }, VISIBLE_RANGE_CALC_DELAY)
+    }
+  }
+
+  /** Colors of the chart, which can come from the page around it. */
+  private _getColors (): { background: string, text: string } {
+    let background = '#FFFFFF'
+    for (let dom = this._chart.getDom(); dom !== null; dom = dom.parentElement) {
+      const color = getComputedStyle(dom).backgroundColor
+      if (color !== '' && !isTransparent(color)) {
+        background = color
+        break
+      }
+    }
+    return { background, text: this._styles.yAxis.tickText.color }
   }
 
   addIndicator (create: PickRequired<IndicatorCreate, 'id' | 'name'>, paneId: string, isStack: boolean): boolean {
@@ -1747,6 +1782,7 @@ export default class StoreImp implements Store {
   }
 
   destroy (): void {
+    clearTimeout(this._visibleRangeCalcTimer)
     this._clearData()
     this._clearLastPriceMarkExtendTextUpdateTimer()
     this._taskScheduler.clear()

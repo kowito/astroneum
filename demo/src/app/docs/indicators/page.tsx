@@ -94,7 +94,8 @@ export default function IndicatorsPage() {
       <h2 id="your-own">Your own indicators</h2>
       <p>
         The built-in list is not a limit. Register your own with <code>registerIndicatorPlugin</code> (a function from bars to numbers,
-        with optional drawing), or write one in the in-chart script editor. The{' '}
+        with optional drawing), or paste a <a href="https://github.com/kowito/astroneum/blob/main/docs/pine-script.md" target="_blank" rel="noreferrer">Pine Script</a>{' '}
+        indicator into the in-chart script editor. The{' '}
         <a href="https://github.com/kowito/astroneum/blob/main/docs/plugin-development.md" target="_blank" rel="noreferrer">plugin guide</a> walks
         through both. For very long histories, see <Link href="/docs/performance/">Speed and offline</Link>.
       </p>

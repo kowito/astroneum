@@ -34,7 +34,7 @@ const FEATURES = [
   },
   {
     title: '50 indicators',
-    text: 'Moving averages, MACD, RSI, Bollinger Bands, Ichimoku and more. Add your own with plugins or the Pine-style script editor.',
+    text: 'Moving averages, MACD, RSI, Bollinger Bands, Ichimoku and more. Add your own with plugins, or paste a Pine Script indicator or strategy into the script editor.',
   },
   {
     title: 'Drawing tools',

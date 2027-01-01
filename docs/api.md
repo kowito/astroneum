@@ -101,6 +101,12 @@ getPeriod(): Period
 ```
 Returns the currently active `Period`.
 
+### `getIndicators(filter?)`
+```typescript
+getIndicators(filter?: { name?: string; paneId?: string }): Indicator[]
+```
+Returns the indicators on the chart with their calculated values (`indicator.result`). `ScriptEngine.getReport()` and `getTiles()` take one of them.
+
 ### `serializeState()` / `loadState()`
 
 ```typescript
@@ -567,7 +573,7 @@ Represents the currently visible region of the chart canvas. Used for coordinate
 | `BarReplay` | Historical bar replay engine |
 | `DrawingTemplates` | Save/load drawing style templates |
 | `AlertManager` | Price alert creation and monitoring |
-| `ScriptEngine` | Pine-like indicator scripting sandbox (`compile()` auto-registers indicators) |
+| `ScriptEngine` | Runs [Pine Script](./pine-script.md) and JavaScript indicators (`compile()` auto-registers them) |
 | `registerIndicator` | Register a raw engine `IndicatorTemplate` |
 | `getSupportedIndicators` | List all registered indicator names |
 | `registerOverlay` | Register a raw engine `OverlayTemplate` |
