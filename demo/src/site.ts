@@ -13,5 +13,8 @@ export const DOCS = {
   api: `${REPO_URL}/blob/main/docs/api.md`,
   datafeeds: `${REPO_URL}/blob/main/docs/datafeed-guide.md`,
   plugins: `${REPO_URL}/blob/main/docs/plugin-development.md`,
+  pine: `${REPO_URL}/blob/main/docs/pine-script.md`,
   changelog: `${REPO_URL}/blob/main/CHANGELOG.md`,
+  releases: `${REPO_URL}/releases`,
+  comparison: `${REPO_URL}/blob/main/README.md#whats-new-in-06`,
 }

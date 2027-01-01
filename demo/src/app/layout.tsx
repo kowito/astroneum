@@ -3,7 +3,7 @@ import './globals.css'
 import { SITE_ORIGIN, asset } from '../site'
 
 const TITLE = 'Astroneum — professional financial charts for React'
-const DESCRIPTION = 'Open-source charting library for React: candlestick, line, area, Heikin-Ashi and Renko charts, 50 indicators, drawing tools and live data. MIT licensed.'
+const DESCRIPTION = 'Open-source charting library for React: candlestick, line, area, Heikin-Ashi and Renko charts, 50 indicators, Pine Script, drawing tools and live data. MIT licensed.'
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_ORIGIN),

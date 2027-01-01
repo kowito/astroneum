@@ -1,9 +1,11 @@
 import Link from 'next/link'
 
 import { CHART_TYPE_INFO } from '../chartTypeInfo'
+import { PINE_EXAMPLE } from '../pineExample'
 import { DOCS, NPM_URL, REPO_URL, asset } from '../site'
 import CopyButton from './components/CopyButton'
 import HeroChartLoader from './components/HeroChartLoader'
+import PineChartLoader from './components/PineChartLoader'
 import './landing.css'
 
 const INSTALL = 'npm install astroneum'
@@ -34,21 +36,23 @@ const FEATURES = [
   },
   {
     title: '50 indicators',
-    text: 'Moving averages, MACD, RSI, Bollinger Bands, Ichimoku and more. Add your own with plugins, or paste a Pine Script indicator or strategy into the script editor.',
+    text: 'Moving averages, MACD, RSI, Bollinger Bands, Ichimoku and more. Add your own as a plugin, in JavaScript or in Pine Script.',
+    href: '/docs/indicators/',
+    cta: 'Try the indicators',
   },
   {
-    title: 'Drawing tools',
-    text: 'Trend lines, Fibonacci, Gann, pitchforks, Elliott waves and harmonic patterns, with magnet snapping, undo and redo.',
+    title: '35 drawing tools',
+    text: 'Trend lines, shapes, Fibonacci, Gann, pitchforks, Elliott waves and harmonic patterns, with magnet snapping, undo and redo.',
   },
   {
     title: 'Live data',
-    text: 'Real-time crypto feeds built in. Bring any other source with a four-method datafeed interface and smooth tick animation.',
+    text: 'Real-time crypto feeds built in. Bring any other source with a four-method datafeed interface. After a lost connection, the chart loads the bars it missed.',
     href: '/docs/datafeeds/',
     cta: 'Datafeed guide',
   },
   {
     title: 'Fast by design',
-    text: 'WebGPU rendering, with WebGL2 and Canvas2D as fallbacks. Optional Web Worker indicators and an offline history cache for large datasets.',
+    text: 'Candles and indicators are drawn with WebGPU, with WebGL2 and Canvas2D as fallbacks. A live tick updates only the bar that changed. An optional cache keeps history offline.',
     href: '/docs/performance/',
     cta: 'Speed and offline',
   },
@@ -58,6 +62,14 @@ const FEATURES = [
   },
 ]
 
+/** Measured on 2 January 2027; the README says how. */
+const NUMBERS = [
+  { label: 'Work per frame, 1 live chart', value: '3.1 ms', before: '11.6 ms' },
+  { label: 'Work per frame, 16 live charts', value: '10 ms', before: '164 ms' },
+  { label: 'Memory of a page with 2 charts', value: '7 MB', before: '73 MB' },
+  { label: 'Drawing tools in Vite and webpack apps', value: '35', before: '15' },
+]
+
 const LINKS = [
   { label: 'GitHub', href: REPO_URL, note: 'Source and issues' },
   { label: 'npm', href: NPM_URL, note: 'astroneum' },
@@ -65,7 +77,9 @@ const LINKS = [
   { label: 'API reference', href: DOCS.api, note: 'Props, methods, exports' },
   { label: 'Datafeed guide', href: DOCS.datafeeds, note: 'Connect your data' },
   { label: 'Plugin guide', href: DOCS.plugins, note: 'Custom indicators' },
-  { label: 'Changelog', href: DOCS.changelog, note: 'What changed' },
+  { label: 'Pine Script guide', href: DOCS.pine, note: 'Scripts, strategies, alerts' },
+  { label: 'Releases', href: DOCS.releases, note: 'Highlights and upgrade notes' },
+  { label: 'Changelog', href: DOCS.changelog, note: 'Every change' },
 ]
 
 // Links published before the demo moved to /demo/ look like /?type=line. Send
@@ -91,10 +105,11 @@ export default function HomePage() {
       <main>
         <section className="lp-hero">
           <div className="lp-hero-copy">
+            <a href="#whats-new" className="lp-badge"><strong>New in 0.6</strong> Pine Script and faster live charts →</a>
             <p className="lp-eyebrow">Open-source charting library for React</p>
             <h1>Professional financial charts, ready out of the box</h1>
             <p className="lp-lead">
-              Candlesticks to Renko, 50 indicators, drawing tools and live data.
+              Candlesticks to Renko, 50 indicators, Pine Script, drawing tools and live data.
               TradingView-class features under the MIT license, with no fees.
             </p>
             <div className="lp-actions">
@@ -124,6 +139,44 @@ export default function HomePage() {
               </article>
             ))}
           </div>
+        </section>
+
+        <section className="lp-section" id="whats-new" aria-labelledby="whats-new-title">
+          <h2 id="whats-new-title">New in 0.6: your Pine Scripts run here</h2>
+          <p className="lp-section-lead">
+            Paste a TradingView indicator or strategy, versions 1 to 6, into the script editor and add it to the chart. The strategy
+            below runs on live Bitcoin prices and marks its orders on the candles. Hover over its name in the chart and click the
+            columns icon to see its report.
+          </p>
+          <div className="lp-pine">
+            <div className="lp-code">
+              <CopyButton text={PINE_EXAMPLE} label="Copy code" />
+              <pre tabIndex={0}><code>{PINE_EXAMPLE}</code></pre>
+            </div>
+            <PineChartLoader />
+          </div>
+          <p className="lp-more">
+            The <a href={DOCS.pine} target="_blank" rel="noreferrer">Pine Script guide</a> covers inputs, alerts and
+            libraries, and the few things that{' '}
+            <a href={`${DOCS.pine}#differences-from-tradingview`} target="_blank" rel="noreferrer">differ from TradingView</a>.
+          </p>
+
+          <h3 className="lp-numbers-title">Lighter and faster than 0.5</h3>
+          <dl className="lp-numbers">
+            {NUMBERS.map(number => (
+              <div key={number.label} className="lp-number">
+                <dt>{number.label}</dt>
+                <dd>
+                  <strong>{number.value}</strong>
+                  <span>{number.before} in 0.5</span>
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <p className="lp-footnote">
+            Chrome on an Apple M3 Pro. Work is for one live tick per frame on 20,000 bars with five indicators; memory is for
+            2,000 bars per chart. <a href={DOCS.comparison} target="_blank" rel="noreferrer">Full comparison and upgrade notes</a>
+          </p>
         </section>
 
         <section className="lp-section" id="chart-types" aria-labelledby="chart-types-title">
