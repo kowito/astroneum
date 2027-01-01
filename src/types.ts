@@ -36,7 +36,8 @@ export type Timestamp = number & { readonly _brand: 'Timestamp' }
 // ---------------------------------------------------------------------------
 export interface IndicatorDef {
   name: string
-  calcParams?: number[]
+  /** Numbers for the built-in indicators; the inputs of a Pine script can be of any type. */
+  calcParams?: Array<number | string | boolean>
 }
 
 // ---------------------------------------------------------------------------

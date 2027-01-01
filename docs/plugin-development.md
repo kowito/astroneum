@@ -27,7 +27,7 @@ This guide shows how to extend Astroneum with custom indicators, WebGL renderers
 | `IndicatorPlugin` | Custom indicator written in TypeScript with optional Canvas 2D or WebGL2 renderer. **Recommended entry point.** |
 | `ChartPlugin` | Bundle one or more `IndicatorPlugin`s with chart lifecycle hooks (e.g. auto-create on mount, teardown on unmount). |
 | `IndicatorTemplate` (engine) | Direct access to the engine's low-level indicator format. Use when you need full control over figures, drawing, and pane behaviour. |
-| `ScriptEngine` | Let end-users write Pine-Script-inspired JS snippets at runtime without a build step. |
+| `ScriptEngine` | Let end-users run [Pine Script v5](./pine-script.md) indicators or JS snippets at runtime without a build step. |
 
 ---
 
@@ -403,7 +403,9 @@ registerIndicator(myTemplate)
 
 ## ScriptEngine — runtime scripting
 
-`ScriptEngine` lets end-users write Pine-Script-inspired indicator logic in plain JavaScript without a build step. Scripts run in a strict sandbox with no access to `window`, `document`, `fetch`, or `eval`.
+`ScriptEngine` runs two languages: TradingView's Pine Script v5, described in [Pine Script](./pine-script.md), and the JavaScript dialect described here.
+
+The dialect lets end-users write Pine-Script-inspired indicator logic in plain JavaScript without a build step. Scripts run in a strict sandbox with no access to `window`, `document`, `fetch`, or `eval`.
 
 ### Usage
 

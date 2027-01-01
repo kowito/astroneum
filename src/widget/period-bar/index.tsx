@@ -16,6 +16,7 @@ export interface PeriodBarProps {
   onSymbolClick: () => void
   onPeriodChange: (period: Period) => void
   onIndicatorClick: () => void
+  onScriptClick?: () => void
   onTimezoneClick: () => void
   onSettingClick: () => void
   onScreenshotClick: () => void
@@ -117,6 +118,20 @@ const PeriodBar: Component<PeriodBarProps> = props => {
         </svg>
         <span>{i18n('indicator', props.locale)}</span>
       </div>
+      {props.onScriptClick && (
+        <div
+          className='item tools'
+          role="button"
+          tabIndex={0}
+          aria-label={i18n('script_editor', props.locale)}
+          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); props.onScriptClick?.() } }}
+          onClick={props.onScriptClick}>
+          <svg viewBox="0 0 20 20">
+            <path d="M6.2,4.3L7.6,5.7L3.3,10L7.6,14.3L6.2,15.7L0.5,10ZM13.8,4.3L19.5,10L13.8,15.7L12.4,14.3L16.7,10L12.4,5.7ZM11,2.8L12.9,3.3L9,17.2L7.1,16.7Z"/>
+          </svg>
+          <span>{i18n('script_editor', props.locale)}</span>
+        </div>
+      )}
       <div
         className='item tools'
         role="button"

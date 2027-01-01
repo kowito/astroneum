@@ -1280,8 +1280,9 @@ export default class StoreImp implements Store {
       if (this._pendingCalcMap.size === 0) return
 
       const tasks: Record<string, Promise<unknown>> = {}
+      const context = { symbol: this._symbol, period: this._period, requestBars: this._dataLoader?.requestBars }
       this._pendingCalcMap.forEach((entry, id) => {
-        tasks[id] = entry.ind.calcImp(this._dataList, entry.mode)
+        tasks[id] = entry.ind.calcImp(this._dataList, entry.mode, context)
       })
       this._pendingCalcMap.clear()
 

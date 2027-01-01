@@ -11,6 +11,7 @@
 
   .script-editor-textarea {
     width: 100%;
+    box-sizing: border-box;
     background: var(--astroneum-background-color);
     color: var(--astroneum-text-color);
     border: 1px solid var(--astroneum-border-color);

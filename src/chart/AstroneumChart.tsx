@@ -7,7 +7,7 @@ import logoSvgRaw from '@/assets/logo.svg'
 
 import { init, dispose, utils } from '@/engine'
 
-import type { Nullable, Chart, OverlayMode, PaneOptions, TooltipFeatureStyle, DataLoader, IndicatorDef, CandleData } from '@/types'
+import type { Nullable, Chart, OverlayMode, PaneOptions, TooltipFeatureStyle, DataLoader, Datafeed, IndicatorDef, CandleData, SymbolInfo } from '@/types'
 import type { HistoryCache } from '@/datafeed/HistoryCache'
 
 import { deepSet, deepClone } from '@/utils'
@@ -17,13 +17,15 @@ import { type SelectDataSourceItem, Loading } from '@/component'
 import {
   PeriodBar, DrawingBar, IndicatorModal, TimezoneModal, SettingModal,
   ScreenshotModal, IndicatorSettingModal, SymbolSearchModal,
-  AlertModal, ScriptEditorModal
+  AlertModal, ScriptEditorModal, ScriptSettingModal
 } from '@/widget'
 
 import DrawingSnapper from './DrawingSnapper'
 import { heikinAshi } from './PerformanceMode'
 import { transformCandles } from './PriceScaleTransform'
 import { mountChartPlugins } from '@/plugin'
+import ScriptEngine from '@/scripting/ScriptEngine'
+import type { PineInput } from '@/scripting/pine'
 
 import { translateTimezone } from '@/widget/timezone-modal/data'
 
@@ -146,6 +148,31 @@ function adjustFromTo(period: Period, toTimestamp: number, count: number): [from
   return [from, to]
 }
 
+/** Is `ticker` a name of this symbol? The exchange may be part of the name on either side. */
+function isSymbol(symbol: SymbolInfo, ticker: string): boolean {
+  const name = ticker.toUpperCase()
+  const own = symbol.ticker.toUpperCase()
+  const bare = own.slice(own.indexOf(':') + 1)
+  return name === own || name === bare || name === `${symbol.exchange ?? ''}:${bare}`.toUpperCase()
+}
+
+/** Finds a symbol by the name a script uses for it, such as 'BTCUSDT' or 'BINANCE:BTCUSDT'. */
+async function findSymbol(datafeed: Datafeed, ticker: string): Promise<SymbolInfo> {
+  for (const search of new Set([ticker, ticker.slice(ticker.indexOf(':') + 1)])) {
+    const found = (await datafeed.searchSymbols(search)).find(symbol => isSymbol(symbol, ticker))
+    if (found !== undefined) return found
+  }
+  throw new Error('the datafeed does not know this symbol')
+}
+
+type IndicatorParams = NonNullable<IndicatorDef['calcParams']>
+
+/** The inputs of a Pine script worth a place in the legend, the way TradingView shows them. */
+function describeInputs(inputs: PineInput[], values: unknown[]): string {
+  const shown = values.filter((_, i) => !['bool', 'color', 'text_area', 'time'].includes(inputs[i]?.type))
+  return shown.length > 0 ? `(${shown.join(',')})` : ''
+}
+
 function createIndicator(widget: Nullable<Chart>, indicator: IndicatorDef, isStack?: boolean, paneOptions?: PaneOptions): Nullable<string> {
   return widget?.createIndicator({
     name: indicator.name,
@@ -155,7 +182,11 @@ function createIndicator(widget: Nullable<Chart>, indicator: IndicatorDef, isSta
       const selected = indicator.visible
         ? [features[1], features[2], features[3]]
         : [features[0], features[2], features[3]]
-      return { features: selected }
+      const inputs = ScriptEngine.getInstance().get(indicator.name)?.inputs
+      return {
+        features: selected,
+        ...(inputs !== undefined ? { calcParamsText: describeInputs(inputs, indicator.calcParams) } : {})
+      }
     }
   }, isStack, paneOptions) ?? null
 }
@@ -186,6 +217,8 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
   const ui = useUIStore({ drawingBarVisible: props.drawingBarVisible ?? true })
   const [alertModalVisible, setAlertModalVisible] = useState(false)
   const [scriptEditorModalVisible, setScriptEditorModalVisible] = useState(false)
+  const scriptSourceRef = useRef<string | undefined>(undefined)
+  const [scriptSetting, setScriptSetting] = useState<{ name: string; paneId: string; inputs: PineInput[]; values: IndicatorParams } | null>(null)
 
   // Sync controlled props from parent into internal chart store.
   useEffect(() => {
@@ -429,6 +462,11 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
     // arrives after a newer initial load started is dropped, so a slow answer
     // for the previous symbol can't replace the new symbol's bars.
     let loadGeneration = 0
+    const toChartBars = (bars: CandleData[]): CandleData[] => {
+      if (props.barStyle === 'heikin_ashi') bars = heikinAshi(bars)
+      if (props.priceScale && props.priceScale !== 'linear') bars = transformCandles(bars, props.priceScale)
+      return bars
+    }
     const dataLoader: DataLoader = {
       getBars: async ({ type, timestamp, symbol: sym, period: per, callback }) => {
         if (type !== 'init' && type !== 'forward') {
@@ -457,8 +495,7 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
               : await fetch(from, to)
           }
           if (generation !== loadGeneration) return
-          if (props.barStyle === 'heikin_ashi') dataList = heikinAshi(dataList)
-          if (props.priceScale && props.priceScale !== 'linear') dataList = transformCandles(dataList, props.priceScale)
+          dataList = toChartBars(dataList)
           callback(dataList, dataList.length > 0)
         } finally {
           ui.setLoadingVisible(false)
@@ -469,6 +506,13 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
       },
       unsubscribeBar: ({ symbol, period }) => {
         props.datafeed.unsubscribe(symbol, period)
+      },
+      requestBars: async ({ ticker, period: per, from, to }) => {
+        const shown = chart.symbol()
+        const isOwn = isSymbol(shown, ticker)
+        const bars = await props.datafeed.getHistoryData(isOwn ? shown : await findSymbol(props.datafeed, ticker), per, from, to)
+        // They are joined to the bars of the chart, so they have to be of the same kind.
+        return isOwn ? toChartBars(bars) : bars
       }
     }
     widget?.setDataLoader(dataLoader)
@@ -518,6 +562,11 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
           case 'setting': {
             const ind = widget?.getIndicators({ paneId, name: indicator.name })?.[0]
             const rawParams = ind?.calcParams ?? []
+            const inputs = ScriptEngine.getInstance().get(indicator.name)?.inputs
+            if (inputs !== undefined) {
+              setScriptSetting({ name: indicator.name, paneId, inputs, values: rawParams as IndicatorParams })
+              break
+            }
             const defaultLines: Array<{ color: string; show?: boolean }> = widget?.getStyles().indicator.lines ?? []
             const indLines = ind?.styles?.lines ?? []
             const lineStyles: LineStyleEntry[] = defaultLines.map((dl, i) => ({
@@ -661,6 +710,24 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
     }
   }, [symbol, period, theme, locale, timezone, styles])
 
+  /** Puts a compiled script on the chart, in place of an earlier version of it. */
+  const addScript = (name: string): void => {
+    const widget = widgetRef.current
+    widget?.removeIndicator({ name })
+    const main = indicators.mainIndicators().filter(i => i.name !== name)
+    const sub = { ...indicators.subIndicators() }
+    delete sub[name]
+    if (ScriptEngine.getInstance().get(name)?.overlay === true) {
+      createIndicator(widget, { name }, true, { id: 'candle_pane' })
+      main.push({ name })
+    } else {
+      const id = createIndicator(widget, { name }, false)
+      if (id) sub[name] = id
+    }
+    indicators.setMainIndicators(main)
+    indicators.setSubIndicators(sub)
+  }
+
   return (
     <div
       className={`astroneum${props.className ? ` ${props.className}` : ''}`}
@@ -780,10 +847,21 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
       {scriptEditorModalVisible && (
         <ScriptEditorModal
           locale={locale}
-          onCompiled={indicatorName => {
-            createIndicator(widgetRef.current, { name: indicatorName }, false)
-          }}
+          source={scriptSourceRef.current}
+          onSourceChange={source => { scriptSourceRef.current = source }}
+          onCompiled={addScript}
           onClose={() => { setScriptEditorModalVisible(false) }} />
+      )}
+      {scriptSetting !== null && (
+        <ScriptSettingModal
+          locale={locale}
+          title={scriptSetting.name}
+          inputs={scriptSetting.inputs}
+          values={scriptSetting.values}
+          onClose={() => { setScriptSetting(null) }}
+          onConfirm={calcParams => {
+            widgetRef.current?.overrideIndicator({ name: scriptSetting.name, paneId: scriptSetting.paneId, calcParams })
+          }} />
       )}
       <PeriodBar
         locale={locale}
@@ -804,6 +882,7 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
         onSymbolClick={() => { ui.setSymbolSearchModalVisible(!ui.symbolSearchModalVisible()) }}
         onPeriodChange={chart.setPeriod}
         onIndicatorClick={() => { ui.setIndicatorModalVisible(v => !v) }}
+        onScriptClick={() => { setScriptEditorModalVisible(v => !v) }}
         onTimezoneClick={() => { ui.setTimezoneModalVisible(v => !v) }}
         onSettingClick={() => { ui.setSettingModalVisible(v => !v) }}
         onAlertClick={() => { setAlertModalVisible(v => !v) }}

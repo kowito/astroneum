@@ -8,25 +8,47 @@ import ScriptEngine from '@/scripting/ScriptEngine'
 
 export interface ScriptEditorModalProps {
   locale: string
+  /** The script to start with. */
+  source?: string
+  /** Called with every change, so the script can outlive the editor. */
+  onSourceChange?: (source: string) => void
   /** Called with the compiled indicator name so caller can register + add it */
   onCompiled: (indicatorName: string) => void
   onClose: () => void
 }
 
-const PLACEHOLDER = `// Pine Script–inspired JavaScript indicator
-// Available: ta.sma, ta.ema, ta.rsi, ta.macd, ta.bbands, …
+const PLACEHOLDER = `//@version=5
+indicator("My EMA Cross", overlay=true)
 
-study('My SMA', { overlay: true })
+fastLength = input.int(9, "Fast", minval=1)
+slowLength = input.int(21, "Slow", minval=1)
 
-const len = input('Length', 20)
+fast = ta.ema(close, fastLength)
+slow = ta.ema(close, slowLength)
 
-const smaLine = ta.sma(close, len)
-
-plot(smaLine, { title: 'SMA' })
+plot(fast, "Fast", color.orange)
+plot(slow, "Slow", color.blue, 2)
+plotshape(ta.crossover(fast, slow), "Buy", shape.triangleup, location.belowbar, color.green, size=size.small)
+plotshape(ta.crossunder(fast, slow), "Sell", shape.triangledown, location.abovebar, color.red, size=size.small)
 `
 
+const PINE_REFERENCE = `indicator(title, shorttitle, overlay, format, precision, …)
+input.int / float / bool / string / source / color / timeframe / symbol / session / time(defval, title, …)
+
+// Series: open high low close volume hl2 hlc3 ohlc4 time bar_index — close[1] is the bar before
+var total = 0.0          // keeps its value from bar to bar
+total := total + volume
+
+plot  plotshape  plotchar  plotarrow  plotcandle  plotbar  hline  fill  bgcolor  barcolor
+line.new  label.new  box.new  table.new  polyline.new  linefill.new
+
+ta.*  math.*  str.*  color.*  array.*  map.*  matrix.*  timeframe.*  syminfo.*
+request.security(symbol, timeframe, expression)
+
+// Not supported: strategy(), libraries, other versions of Pine Script`
+
 const ScriptEditorModal: Component<ScriptEditorModalProps> = props => {
-  const [source, setSource] = useState(PLACEHOLDER)
+  const [source, setSource] = useState(props.source ?? PLACEHOLDER)
   const [error, setError] = useState('')
   const [compiled, setCompiled] = useState('')
   const [running, setRunning] = useState(false)
@@ -66,7 +88,7 @@ const ScriptEditorModal: Component<ScriptEditorModalProps> = props => {
           className="script-editor-textarea"
           spellcheck={false}
           value={source}
-          onInput={e => { setSource((e.target).value); setCompiled(''); setError('') }}
+          onInput={e => { setSource((e.target).value); props.onSourceChange?.((e.target).value); setCompiled(''); setError('') }}
           aria-label="Script source code"
           rows={18}/>
 
@@ -96,6 +118,9 @@ const ScriptEditorModal: Component<ScriptEditorModalProps> = props => {
 
         <details className="script-editor-api-ref">
           <summary>{i18n('script_api_ref', props.locale)}</summary>
+          <strong>Pine Script v5</strong>
+          <pre className="script-api-code">{PINE_REFERENCE}</pre>
+          <strong>JavaScript</strong>
           <pre className="script-api-code">{`study(name, { overlay?, precision? })
 input(title, default)
 plot(values[], { title?, color?, lineWidth? })

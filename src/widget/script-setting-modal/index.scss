@@ -1,0 +1,51 @@
+.astroneum-script-setting {
+  font-size: 13px;
+  color: var(--astroneum-text-color);
+
+  .script-setting-group {
+    margin: 4px 0 10px;
+    font-size: 11px;
+    text-transform: uppercase;
+    color: var(--astroneum-text-second-color);
+  }
+
+  .script-setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 30px;
+    margin-bottom: 12px;
+  }
+
+  .script-setting-field {
+    width: 180px;
+    flex-shrink: 0;
+    box-sizing: border-box;
+
+    input {
+      width: 100%;
+      box-sizing: border-box;
+    }
+  }
+
+  textarea {
+    padding: 6px 8px;
+    font: inherit;
+    color: inherit;
+    background: var(--astroneum-background-color);
+    border: 1px solid var(--astroneum-border-color);
+    border-radius: 4px;
+    resize: vertical;
+  }
+
+  input[type='color'] {
+    width: 28px;
+    height: 28px;
+    padding: 2px;
+    border: 1px solid var(--astroneum-border-color);
+    border-radius: 4px;
+    background: none;
+    cursor: pointer;
+  }
+}

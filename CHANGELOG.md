@@ -11,6 +11,12 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
 
 ### Added
 
+- **Pine Script v5.** `ScriptEngine.compile()` and the script editor run TradingView indicators as they are, with
+  inputs, user-defined types, drawings, tables and `request.security`. Live ticks recalculate the last bar only.
+  Strategies and libraries are not supported. See `docs/pine-script.md`.
+- A **Script Editor** button in the toolbar. The editor existed, but nothing opened it.
+- `DataLoader.requestBars`, an optional way for indicators to load other symbols and timeframes. `calc` now gets the
+  symbol, the period and `requestBars` as its third argument.
 - **Documentation site** at `/docs/` on the website: eight pages (overview, getting started, chart types,
   datafeeds, indicators, speed and offline, how it works, reference) with live charts next to the code, rendered
   diagrams, a chart type playground, an indicator playground with generated props, a datafeed call inspector, a
@@ -26,6 +32,9 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
 
 ### Changed
 
+- `IndicatorDef.calcParams` can hold strings and booleans, because the inputs of a Pine script can be of any type.
+- Scripts that ask for `overlay: true` in the script editor are placed on the price pane, and scripts show up in
+  `serializeState()`.
 - **Live ticks no longer recompute indicators from scratch.** MA, EMA, RSI, BOLL, VOL and
   MACD step the changed bar from the state kept since the last full run, whether or not
   `configureIndicatorWorkers` is enabled. On 20 000 bars with those five, a tick went from

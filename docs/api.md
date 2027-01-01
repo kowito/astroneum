@@ -567,7 +567,7 @@ Represents the currently visible region of the chart canvas. Used for coordinate
 | `BarReplay` | Historical bar replay engine |
 | `DrawingTemplates` | Save/load drawing style templates |
 | `AlertManager` | Price alert creation and monitoring |
-| `ScriptEngine` | Pine-like indicator scripting sandbox (`compile()` auto-registers indicators) |
+| `ScriptEngine` | Runs [Pine Script v5](./pine-script.md) and JavaScript indicators (`compile()` auto-registers them) |
 | `registerIndicator` | Register a raw engine `IndicatorTemplate` |
 | `getSupportedIndicators` | List all registered indicator names |
 | `registerOverlay` | Register a raw engine `OverlayTemplate` |
