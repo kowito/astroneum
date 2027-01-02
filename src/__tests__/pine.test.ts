@@ -85,9 +85,10 @@ describe('Pine Script v5: language', () => {
   it('formats text', async () => {
     assert.equal(await text('str.tostring(1234.5)'), '1234.5')
     assert.equal(await text('str.tostring(1234.567, "#,###.00")'), '1,234.57')
-    assert.equal(await text('str.tostring(0.126, "#.##%")'), '12.6%')
-    assert.equal(await text('str.format("{0} is {1, number, #.#}", "pi", 3.14159)'), 'pi is 3.1')
+    assert.equal(await text('str.tostring(12.6, "#.##%") + str.format(" {0, number, percent}", 0.126)'), '12.6% 13%')
+    assert.equal(await text('str.format("{0} is {1, number, #.#}", "pi", 3.14159)'), 'pi is  3.1')
     assert.equal(await text('str.upper("a") + str.replace_all("b-b", "b", "c")'), 'Ac-c')
+    assert.equal(await text('str.replace_all("ab", "", "$&")'), '$&a$&b$&')
     assert.equal(await text('str.format_time(time, "yyyy-MM-dd HH:mm", "UTC")'), '2024-01-01 02:00')
     assert.equal(await text('syminfo.tickerid + " " + timeframe.period'), 'BINANCE:BTCUSDT 60')
   })
@@ -427,8 +428,18 @@ t.cell(1, 1, "b")`, bars)).paint(bars)
     assert.equal(template.shortName, 'Short')
     assert.equal(template.precision, 3)
     assert.equal(template.series, 'normal')
+    const plain = (await run('//@version=5\nindicator("Plain")\nplot(close)', walk(3))).template
+    assert.deepEqual([plain.series, plain.precision], ['price', undefined])
     assert.deepEqual(indicator.figures.map(f => f.title), ['A: '])
     assert.deepEqual([indicator.minValue, indicator.maxValue], [0, 200])
+  })
+
+  it('keeps the line that columns stand on in view', async () => {
+    const range = async (rest: string): Promise<unknown> => (await run(`//@version=5\nindicator("C"${rest}`, walk(10))).indicator.minValue
+    assert.equal(await range(')\nplot(close, style=plot.style_columns)'), 0)
+    assert.equal(await range(')\nplot(close, style=plot.style_histogram, histbase=50)'), 50)
+    assert.equal(await range(')\nplot(close, style=plot.style_area)'), null)
+    assert.equal(await range(', overlay=true)\nplot(close, style=plot.style_columns)'), null)
   })
 })
 

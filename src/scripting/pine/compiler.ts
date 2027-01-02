@@ -1,21 +1,22 @@
 import type { Arg, Expr, Field, Stmt } from './ast'
 import { expand } from './alerts'
 import { Broker } from './broker'
-import { collections, contentsOf } from './builtins/collections'
-import { constants, core, minQty, minTick, series, variables, withTransparency } from './builtins/core'
+import { collections, rowOf } from './builtins/collections'
+import { constants, core, floatTexts, floatsText, minQty, series, sources, tickSize, variables, withTransparency } from './builtins/core'
 import { parseParams, type Builtin, type BuiltinParam, type Builtins } from './builtins/define'
 import { drawingLists, drawings } from './builtins/drawing'
 import { requests } from './builtins/request'
 import { strategy, strategyConstants, strategySettings, strategyVariables } from './builtins/strategy'
-import { isTrue, ta, taSeries } from './builtins/ta'
+import { isTrue, ownSeries, ta, taSeries } from './builtins/ta'
 import { tiles } from './builtins/tile'
 import { ALERT, ALERT_CONDITION, DECLARATIONS, INPUTS, LOWER_TF, PLOTS, SECURITY, SEED } from './declarations'
 import { elementOf, fit, joined, keyOf, returnOf, variableKind, type Kind } from './kinds'
 import { parse } from './parser'
-import type { Frame, Layout, PlotOutput, Runtime, Script } from './runtime'
+import { restoreState, saveState, type Frame, type Layout, type PlotOutput, type Runtime, type Script } from './runtime'
 import type { Site } from './security'
+import { formatTimeframe, parseTimeframe, timeframeSeconds } from './time'
 import { SOURCES } from './sources'
-import { EnumValue, NA, PineArray, PineError, PineMap, PineMatrix, PineObject, PlotRef, fitsType, isNa, namespaceOf, type Value } from './values'
+import { EPSILON, EnumValue, NA, PineArray, PineError, PineMap, PineMatrix, PineObject, PlotRef, equal, fitsType, isNa, namespaceOf, type Value } from './values'
 import { NEWEST, constantOf, functionName, oldParam, oldParams, variableName, versionLine, versionOf } from './versions'
 
 /** Evaluates a piece of the script in a frame. */
@@ -84,6 +85,8 @@ interface Variable {
   hist: number
   /** Its value when it is an int constant. */
   constant: number | null
+  /** It is the same on every bar: made of constants and inputs. */
+  steady: boolean
   kind: Kind
   varip: boolean
   /** Declared ahead of the statement that gives it a value, which v1 and v2 allow. */
@@ -94,6 +97,8 @@ interface Scope {
   vars: Map<string, Variable>
   parent: Scope | null
   layout: Layout
+  /** Is this inside a loop? */
+  loop?: boolean
 }
 
 interface UserFunction {
@@ -125,6 +130,8 @@ interface Shared {
   layout: Layout
   plots: number
   inputs: number
+  /** Calls of built-in functions. */
+  calls: number
   types: Map<string, UserType>
   enums: Map<string, UserEnum>
   libraries: Map<string, Compiler>
@@ -270,7 +277,7 @@ function needsOf (stmts: Stmt[]): Needs {
 export function compile (source: string, find: FindLibrary = () => undefined): Program {
   const version = checkedVersion(source)
   const shared: Shared = {
-    layout: newLayout(), plots: 0, inputs: 0, types: new Map(), enums: new Map(), libraries: new Map(), open: [], find, tracked: []
+    layout: newLayout(), plots: 0, inputs: 0, calls: 0, types: new Map(), enums: new Map(), libraries: new Map(), open: [], find, tracked: []
   }
   return new Compiler(version, shared, null).program(parse(source))
 }
@@ -400,8 +407,8 @@ class Compiler {
 
   // --- scopes --------------------------------------------------------------
 
-  private inner (scope: Scope): Scope {
-    return { vars: new Map(), parent: scope, layout: scope.layout }
+  private inner (scope: Scope, loop = false): Scope {
+    return { vars: new Map(), parent: scope, layout: scope.layout, loop: scope.loop === true || loop }
   }
 
   private lookup (name: string, scope: Scope | null): Variable | null {
@@ -422,7 +429,7 @@ class Compiler {
   }
 
   private variable (layout: Layout, kind: Kind): Variable {
-    return { slot: layout.slots++, layout, hist: -1, constant: null, kind, varip: false, ahead: false }
+    return { slot: layout.slots++, layout, hist: -1, constant: null, steady: false, kind, varip: false, ahead: false }
   }
 
   /** Declare a name on behalf of the script, such as the variable of a loop. */
@@ -432,11 +439,12 @@ class Compiler {
 
   /** In v6 a bool is never na: what has no value is false. */
   private sure (kind: Kind, e: Eval): Eval {
+    if (kind === 'string') return f => { const v: Value = e(f); return isNa(v) ? '' : v }
     return this.version >= 6 && kind === 'bool' ? f => { const v: Value = e(f); return v === true || (v !== false && isTrue(v)) } : e
   }
 
   /** What a place without a value gives. */
-  private missing (kind: Kind): Value { return this.version >= 6 && kind === 'bool' ? false : NA }
+  private missing (kind: Kind): Value { return kind === 'string' ? '' : this.version >= 6 && kind === 'bool' ? false : NA }
 
   private kindOf (x: Expr): Kind { return this.kinds.get(x) ?? null }
 
@@ -545,7 +553,10 @@ class Compiler {
         const store = this.store(v)
         this.last = kind
         if (s.mode !== '') return f => store(f, f.v[v.slot] === undefined ? value(f) : f.v[v.slot])
-        if (!this.reassigned.has(s.name)) v.constant = this.constInt(s.value, scope)
+        if (!this.reassigned.has(s.name)) {
+          v.constant = this.constInt(s.value, scope)
+          v.steady = this.steady(s.value, scope)
+        }
         return f => store(f, value(f))
       }
       case 'tupledecl': {
@@ -604,7 +615,7 @@ class Compiler {
     this.types.set(s.name, type)
     this.shared.types.set(id, type)
     type.fields = s.fields.map(p => ({ ...p, kind: p.type === null ? null : this.canon(p.type) }))
-    type.defaults = type.fields.map(p => p.value !== null ? this.expr(p.value, this.globals) : this.version >= 6 && p.kind === 'bool' ? () => false : null)
+    type.defaults = type.fields.map(p => p.value !== null ? this.expr(p.value, this.globals) : typeof this.missing(p.kind) !== 'number' ? () => this.missing(p.kind) : null)
     if (s.exported) this.exported.add(s.name)
   }
 
@@ -727,7 +738,7 @@ class Compiler {
         return this.is(kind, f => {
           const v: Value = subject?.(f)
           for (const { test, body } of cases) {
-            if (test === null || (subject === null ? isTrue(test(f)) : test(f) === v)) return body(f)
+            if (test === null || (subject === null ? isTrue(test(f)) : equal(test(f), v))) return body(f)
           }
           return none
         })
@@ -735,8 +746,9 @@ class Compiler {
       case 'for': return this.forLoop(x, scope)
       case 'forin': return this.forIn(x, scope)
       case 'while': {
-        const c = this.expr(x.c, scope)
-        const body = this.block(x.body, this.inner(scope))
+        const inner = this.inner(scope, true)
+        const c = this.expr(x.c, inner)
+        const body = this.block(x.body, inner)
         return this.is(this.last, f => {
           const { rt } = f
           const guard = rt.loopGuard()
@@ -758,7 +770,7 @@ class Compiler {
     const from = this.expr(x.from, scope)
     const to = this.expr(x.to, scope)
     const by = x.by === null ? null : this.expr(x.by, scope)
-    const inner = this.inner(scope)
+    const inner = this.inner(scope, true)
     const whole = this.kindOf(x.from) === 'int' && (x.by === null || this.kindOf(x.by) === 'int')
     const store = this.local(x.name, inner, x.line, whole ? 'int' : 'float')
     const body = this.block(x.body, this.inner(inner))
@@ -792,7 +804,7 @@ class Compiler {
   private forIn (x: Expr & { k: 'forin' }, scope: Scope): Eval {
     const of = this.expr(x.of, scope)
     const kind = this.kindOf(x.of)
-    const inner = this.inner(scope)
+    const inner = this.inner(scope, true)
     const index = x.index === null ? null : this.local(x.index, inner, x.line, typeof kind === 'string' && kind.startsWith('map<') ? keyOf(kind) : 'int')
     const element = elementOf(kind)
     const store = this.local(x.name, inner, x.line, typeof kind === 'string' && kind.startsWith('matrix<') && typeof element === 'string' ? `${element}[]` : element)
@@ -804,12 +816,12 @@ class Compiler {
       const keys = list instanceof PineMap ? [...list.m.keys()] : null
       if (keys === null && !(list instanceof PineArray) && !(list instanceof PineMatrix)) throw new PineError(isNa(list) ? 'Cannot loop over na' : "'for ... in' needs an array, a map or a matrix")
       if (keys !== null && index === null) throw new PineError("Loop over a map with 'for [key, value] in map'")
-      const size = (): number => keys !== null ? keys.length : list instanceof PineArray ? contentsOf(list).length : list.rows.length
+      const size = (): number => keys !== null ? keys.length : list instanceof PineArray ? list.a.length : list.rows.length
       let value: Value = NA
       for (let i = 0; i < size(); i++) {
         guard(i)
         index?.(f, keys !== null ? keys[i] : i)
-        store(f, keys !== null ? list.m.get(keys[i]) : list instanceof PineArray ? list.a[i] : new PineArray(list.rows[i].slice()))
+        store(f, keys !== null ? list.m.get(keys[i]) : list instanceof PineArray ? list.a[i] : rowOf(list, i))
         value = body(f)
         const stop = rt.flow === 1
         rt.flow = 0
@@ -822,10 +834,18 @@ class Compiler {
   private identifier (name: string, scope: Scope): Eval {
     const v = this.lookup(name, scope)
     if (v !== null) return this.is(v.kind, this.load(v, scope))
-    const builtin = this.builtinValue(name)
+    const builtin = this.ownValue(name, scope) ?? this.builtinValue(name)
     if (builtin !== null) return builtin
     if (this.functions.has(name) || functionName(name, this.version) in BUILTINS) throw new PineError(`'${name}' is a function; call it with parentheses`)
     throw new PineError(`'${name}' is not declared`)
+  }
+
+  /** The variables that a function keeps for itself. */
+  private ownValue (written: string, scope: Scope): Eval | null {
+    const name = variableName(written, this.version)
+    if (scope.layout === this.layout || !Object.hasOwn(ownSeries, name)) return null
+    const run = this.builtinCall(name, ownSeries[name], [], false, scope)
+    return this.is('float', f => run(f, undefined))
   }
 
   private builtinValue (written: string): Eval | null {
@@ -873,7 +893,7 @@ class Compiler {
       }
     }
     if (name !== null) {
-      const builtin = this.builtinValue(name)
+      const builtin = this.ownValue(name, scope) ?? this.builtinValue(name)
       if (builtin !== null) return builtin
       if (root.k === 'id' && this.lookup(root.name, scope) === null && NAMESPACES.has(root.name)) {
         throw new PineError(name in BUILTINS ? `'${name}' is a function; call it with parentheses` : `'${name}' is not supported`)
@@ -915,8 +935,8 @@ class Compiler {
       return this.is(v.kind, f => {
         const o = offset(f)
         const home = local ? f : f.g
-        const value: Value = o === 0 ? home.v[v.slot] ?? NA : home.h[hist].back(o)
-        return none === false && isNa(value) ? false : value
+        const value: Value = o === 0 ? home.v[v.slot] ?? NA : home.h[hist].back(f.rt.bar, o)
+        return typeof none !== 'number' && isNa(value) ? none : value
       })
     }
     // Any other expression gets a hidden variable to keep its history.
@@ -929,8 +949,8 @@ class Compiler {
     return this.is(kind, f => {
       const now: Value = store(f, value(f))
       const o = offset(f)
-      const v: Value = o === 0 ? now : f.h[hist].back(o)
-      return none === false && isNa(v) ? false : v
+      const v: Value = o === 0 ? now : f.h[hist].back(f.rt.bar, o)
+      return typeof none !== 'number' && isNa(v) ? none : v
     })
   }
 
@@ -944,13 +964,13 @@ class Compiler {
       // Before v6 both sides are evaluated, so functions on the right see every bar.
       case 'and': return this.is('bool', lazy ? f => isTrue(a(f)) && isTrue(b(f)) : f => { const l = isTrue(a(f)); const r = isTrue(b(f)); return l && r })
       case 'or': return this.is('bool', lazy ? f => isTrue(a(f)) || isTrue(b(f)) : f => { const l = isTrue(a(f)); const r = isTrue(b(f)); return l || r })
-      case '==': return this.is('bool', f => a(f) === b(f))
+      case '==': return this.is('bool', f => equal(a(f), b(f)))
       // Comparing with na is never true.
-      case '!=': return this.is('bool', f => { const l: Value = a(f); const r: Value = b(f); return l !== r && !isNa(l) && !isNa(r) })
-      case '<': return this.is('bool', f => a(f) < b(f))
-      case '>': return this.is('bool', f => a(f) > b(f))
-      case '<=': return this.is('bool', f => a(f) <= b(f))
-      case '>=': return this.is('bool', f => a(f) >= b(f))
+      case '!=': return this.is('bool', f => { const l: Value = a(f); const r: Value = b(f); return !equal(l, r) && !isNa(l) && !isNa(r) })
+      case '<': return this.is('bool', f => a(f) - b(f) < -EPSILON)
+      case '>': return this.is('bool', f => a(f) - b(f) > EPSILON)
+      case '<=': return this.is('bool', f => a(f) - b(f) <= EPSILON)
+      case '>=': return this.is('bool', f => a(f) - b(f) >= -EPSILON)
     }
     const l = this.kindOf(x.l)
     const r = this.kindOf(x.r)
@@ -970,15 +990,12 @@ class Compiler {
         const l: Value = a(f)
         const r: Value = b(f)
         if (typeof l === 'number' && typeof r === 'number') return l + r
-        return isNa(l) || isNa(r) ? NA : l + r
+        // An na text is an empty one.
+        return isNa(l) ? (typeof r === 'string' ? r : NA) : isNa(r) ? l : l + r
       }
       case '-': return f => a(f) - b(f)
       case '*': return f => a(f) * b(f)
-      case '/': return f => {
-        const r: number = b(f)
-        const q: number = a(f) / r
-        return r === 0 ? NA : q
-      }
+      case '/': return f => a(f) / b(f)
       case '%': return f => a(f) % b(f)
     }
     throw new PineError(`Unknown operator '${op}'`)
@@ -1009,6 +1026,24 @@ class Compiler {
     return null
   }
 
+  /** Is an expression the same on every bar? */
+  private steady (x: Expr, scope: Scope): boolean {
+    const all = (...list: Expr[]): boolean => list.every(e => this.steady(e, scope))
+    switch (x.k) {
+      case 'num': case 'str': case 'bool': case 'color': return true
+      case 'id': return this.lookup(x.name, scope)?.steady ?? false
+      case 'member': return /^(syminfo|timeframe)\./.test(dotted(x) ?? '')
+      case 'unary': return all(x.x)
+      case 'binary': return all(x.l, x.r)
+      case 'ternary': return all(x.c, x.a, x.b)
+      case 'call': {
+        const name = functionName(dotted(x.callee) ?? '', this.version)
+        return name === 'input' || name.startsWith('input.') || (/^(math\.(?!sum|random)|int$|float$)/.test(name) && all(...x.args.map(a => a.value)))
+      }
+    }
+    return false
+  }
+
   // --- calls ---------------------------------------------------------------
 
   private call (x: Expr & { k: 'call' }, scope: Scope): Eval {
@@ -1029,7 +1064,9 @@ class Compiler {
       if (Object.hasOwn(BUILTINS, name)) {
         try {
           const run = this.builtinCall(name, BUILTINS[name], x.args, false, scope)
-          return this.is(returnOf(name, x.args.map(a => this.kindOf(a.value)), x.types?.map(t => this.canon(t)) ?? null), f => run(f, undefined))
+          const kind = returnOf(name, x.args.map(a => this.kindOf(a.value)), x.types?.map(t => this.canon(t)) ?? null)
+          const filled = elementOf(kind) === 'string' && /^(array|matrix)\.(new|from)/.test(name)
+          return this.is(kind, filled ? f => emptyTexts(run(f, undefined)) : this.sure(kind === 'string' ? kind : null, f => run(f, undefined)))
         } catch (e) {
           // With a variable called `label`, `label.delete()` is a method of that variable.
           const root = rootOf(x.callee)
@@ -1115,17 +1152,30 @@ class Compiler {
     })
   }
 
-  private builtinCall (name: string, builtin: Builtin, args: Arg[], receiver: boolean, scope: Scope): (f: Frame, self: Value) => Value {
+  private builtinCall (name: string, builtin: Builtin, args: Arg[], receiver: boolean, scope: Scope, self: Kind = null): (f: Frame, self: Value) => Value {
     const matches = this.matches(name, builtin.params, args, receiver)
     const fits = matches.filter(m => typeof m !== 'string')
     if (fits.length === 0) throw new PineError(`${name}() ${matches[0] as string}`)
     const values = args.map(a => this.expr(a.value, scope))
-    const plan = (m: Match): Array<Eval | null> => [...m.at, ...m.rest].map(i => i < 0 ? null : values[i])
+    const collection = receiver ? self : args.length > 0 ? this.kindOf(args[0].value) : null
+    const writes = name === 'str.format' || name.startsWith('log.') ? floatsText : name === 'array.join' ? floatTexts : null
+    const plan = (m: Match): Array<Eval | null> => [...m.at, ...m.rest].map((i, k) => {
+      if (i < 0) return null
+      const kind = this.kindOf(args[i].value)
+      if (writes !== null && kind === 'float[]') return f => writes(values[i](f))
+      // In a collection of texts, na is an empty one.
+      if (kind === 'na' && k > 0 && ((k === 1 && keyOf(collection)) || elementOf(collection)) === 'string') return () => ''
+      return values[i]
+    })
     const first = plan(fits[0])
     // With chart.points, the form of the call is only known from the value.
     const second = builtin.points === true && typeof matches[1] !== 'string' ? plan(matches[1]) : null
     const site = builtin.init === undefined ? -1 : scope.layout.sites++
+    const place = ++this.shared.calls
     const { fn, init } = builtin
+    const rewinds = builtin.rewinds === true
+    const inLoop = scope.loop === true
+    const steady = args.slice(1).every(a => this.steady(a.value, scope))
     return (f, self) => {
       let evals = first
       let head: Value
@@ -1135,7 +1185,18 @@ class Compiler {
       const all = new Array<Value>(evals.length)
       for (let i = 0; i < evals.length; i++) all[i] = i === 0 ? head : evals[i]?.(f)
       let state: Value
-      if (site >= 0) state = f.s[site] ??= init!()
+      if (site >= 0) {
+        state = f.s[site]
+        if (rewinds && (inLoop || f.looped)) {
+          const { bar } = f.rt
+          state ??= f.s[site] = { state: init!(steady, place), bar: -1, start: null }
+          if (state.bar === bar) state.state = restoreState(state.state, state.start)
+          else Object.assign(state, { bar, start: saveState(state.state) })
+          state = state.state
+        } else {
+          state ??= f.s[site] = init!(steady, place)
+        }
+      }
       const result: Value = fn(f.rt, all, state)
       return result === undefined ? NA : result
     }
@@ -1173,14 +1234,14 @@ class Compiler {
   /** Run a function in a frame of its own, which stays for the next bar. */
   private invoke (fn: UserFunction, scope: Scope): (f: Frame, args: Value[]) => Value {
     const stores = fn.params.map(p => this.store(p.variable))
-    // v6 never passes na as a bool.
-    const bools = this.version >= 6 ? fn.params.map(p => p.type === 'bool') : []
+    const missing: Value[] = fn.params.map(p => this.missing(p.type))
     const site = scope.layout.sites++
     const foreign = fn.library !== this.path
+    const inLoop = scope.loop === true
     return (f, args) => {
       const { rt } = f
-      const frame: Frame = f.s[site] ??= rt.frame(fn.layout, `${f.path}/${site}`, f.g)
-      for (let i = 0; i < stores.length; i++) stores[i](frame, bools[i] && isNa(args[i]) ? false : args[i])
+      const frame: Frame = f.s[site] ??= rt.frame(fn.layout, `${f.path}/${site}`, f.g, inLoop || f.looped)
+      for (let i = 0; i < stores.length; i++) stores[i](frame, isNa(args[i]) ? missing[i] : args[i])
       const { line } = rt
       let result: Value
       try {
@@ -1241,7 +1302,7 @@ class Compiler {
       const full = `${ns}.${name}`
       if (!Object.hasOwn(BUILTINS, full) || (ns !== 'array' && ns !== 'map' && ns !== 'matrix' && typeof kind === 'string' && kind !== 'na' && kind !== ns)) continue
       try {
-        builtin.set(ns, this.builtinCall(full, BUILTINS[full], args, true, scope))
+        builtin.set(ns, this.builtinCall(full, BUILTINS[full], args, true, scope, kind))
         if (fit(kind, ns) > 0 || (typeof kind === 'string' && (ns === 'array' ? kind.endsWith('[]') : kind.startsWith(`${ns}<`)))) result.push(returnOf(full, [kind, ...args.map(a => this.kindOf(a.value))], null))
       } catch (e) {
         // The object may be of another kind that does take these arguments.
@@ -1350,12 +1411,17 @@ class Compiler {
         const max: Value = all[name]
         if (max !== undefined) rt.limits[drawing] = Math.max(1, Math.min(drawing === 'polyline' ? 100 : 500, max))
       }
-      if (kind === 'strategy' && rt.context === null) {
+      // The first bar can run several times; orders placed there stay.
+      if (kind === 'strategy' && rt.context === null && rt.broker === null) {
         const settings = strategySettings(all, rt.settings, version)
         const own = (rt.market.symbol?.priceCurrency ?? '').toUpperCase()
         const rate = settings.currency === '' || own === '' || settings.currency === own ? () => 1 : () => rt.host.rate(rt, own, settings.currency)
         const pointValue: Value = rt.market.symbol?.pointValue
-        rt.broker = new Broker(rt, settings, minTick(rt), typeof pointValue === 'number' ? pointValue : 1, minQty(rt), rate, () => rt.host.inside(rt))
+        const { standard } = rt.host
+        const quotes = settings.standardFills && standard !== null ? standard : rt.bars
+        // The bars of a lower timeframe have real prices, so they only go with those.
+        const inside = (): number[][] | null => standard === null || quotes === standard ? rt.host.inside(rt) : null
+        rt.broker = new Broker(rt, settings, tickSize(rt), typeof pointValue === 'number' ? pointValue : 1, minQty(rt), rate, inside, quotes)
       }
       return NA
     }
@@ -1435,7 +1501,7 @@ class Compiler {
           rt.inputValues[index] = sourceName === null && isNa(rt.inputs[index]) ? null : v
         }
         const source: Value = rt.inputValues[index]
-        return source === null || !Object.hasOwn(series, source) ? defval.eval(f) : series[source](rt, rt.bar)
+        return source === null || !Object.hasOwn(sources, source) ? defval.eval(f) : sources[source](rt, rt.bar)
       })
     }
     return this.is(type === 'enum' || name === 'input' ? kind : type === 'int' || type === 'time' ? 'int' : type === 'float' || type === 'price' ? 'float' : type === 'bool' || type === 'color' ? type : 'string', f => {
@@ -1476,10 +1542,10 @@ class Compiler {
       const { rt } = f
       const gaps = is(named.gaps?.eval(f), 'barmerge.gaps_on')
       const lookahead = named.lookahead === undefined ? early : is(named.lookahead.eval(f), 'barmerge.lookahead_on')
-      const ignoreInvalid = named.ignore_invalid_symbol?.eval(f) === true
-      if (named.currency !== undefined && !isNa(named.currency.eval(f)) && named.currency.eval(f) !== 'NONE') rt.warn(`${name} does not convert currencies; its 'currency' is ignored`)
       // The same object for the life of the frame: its key is used on every bar.
-      const site: Site = f.s[index] ??= new SiteRef(`${f.path}#${index}`, f.path, expression, ignoreInvalid)
+      const site: Site = f.s[index] ??= new SiteRef(
+        `${f.path}#${index}`, f.path, expression, named.ignore_invalid_symbol?.eval(f) === true, currencyOf(named.currency?.eval(f)), Math.max(0, Math.trunc(Number(named.calc_bars_count?.eval(f))) || 0)
+      )
       const capture = (): Value => {
         const value: Value = expression(f)
         if (rt.captured !== null) {
@@ -1492,7 +1558,14 @@ class Compiler {
       const id: Value = source === undefined ? symbol(f) : `SEED_${source(f)}:${symbol(f)}`
       const skip = rt.context !== null && !answered
       if (skip) capture()
-      const context = skip ? null : rt.host.context(rt, id, timeframe(f), site)
+      const period: Value = timeframe(f)
+      if (lower && !isNa(period) && period !== '' && timeframeSeconds(parseTimeframe(period)) > rt.seconds) {
+        if (rt.context === null && named.ignore_invalid_timeframe?.eval(f) !== true) {
+          throw new PineError(`request.security_lower_tf cannot load timeframe '${period}', which is higher than the '${formatTimeframe(rt.market.timeframe)}' of the script`)
+        }
+        return arity === 0 ? NA : Array.from({ length: arity }, () => NA)
+      }
+      const context = skip ? null : rt.host.context(rt, id, period, site)
       if (context === 'self') {
         const value = capture()
         return !lower ? value : arity === 0 ? new PineArray([value]) : (value as Value[]).map(v => new PineArray([v]))
@@ -1500,7 +1573,7 @@ class Compiler {
       if (context === null) return !lower ? none : arity === 0 ? new PineArray([]) : Array.from({ length: arity }, () => new PineArray([]))
       if (lower) return context.valuesInside(rt, site, arity)
       const value: Value = context.valueAt(rt, site, gaps, lookahead)
-      return none === false && isNa(value) ? false : value
+      return typeof none !== 'number' && isNa(value) ? none : value
     })
   }
 }
@@ -1510,7 +1583,23 @@ type Named = Record<string, { eval: Eval, expr: Expr } | undefined>
 
 /** A class rather than a plain object, so that saving call-site state leaves it alone. */
 class SiteRef implements Site {
-  constructor (readonly key: string, readonly path: string, readonly expression: Eval, readonly ignoreInvalid: boolean) {}
+  constructor (
+    readonly key: string,
+    readonly path: string,
+    readonly expression: Eval,
+    readonly ignoreInvalid: boolean,
+    readonly currency: string,
+    readonly limit: number
+  ) {}
+}
+
+/** The code of a currency, or '' for none. */
+const currencyOf = (v: Value): string => isNa(v) || v === undefined || v === 'NONE' ? '' : String(v).toUpperCase()
+
+/** A new collection of texts starts with empty ones. */
+function emptyTexts (v: Value): Value {
+  for (const list of v instanceof PineMatrix ? v.rows : [v.a as Value[]]) list.forEach((x, i) => { if (isNa(x)) list[i] = '' })
+  return v
 }
 
 const COPY: Builtin = {

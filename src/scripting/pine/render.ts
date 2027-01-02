@@ -1,3 +1,4 @@
+import type { CandleData } from '@/types'
 import type { IndicatorDrawParams } from '@/engine/component/Indicator'
 import { channel, fromCss, withTransparency } from './builtins/core'
 import type { StrategyFill } from './broker'
@@ -19,6 +20,8 @@ interface View {
   candle: number
   x: (index: number) => number
   y: (value: number) => number
+  /** A bar of the chart. */
+  bar: (index: number) => CandleData | undefined
   high: (index: number) => number
   low: (index: number) => number
   indexAt: (time: number) => number
@@ -30,6 +33,12 @@ export interface Hint { x: number, y: number, width: number, height: number, tex
 
 /** Part of the chart that is drawn: the pane of the script itself, or the candles for a script in another pane. */
 export type Place = 'own' | 'candles'
+
+/**
+ * A script on the price pane is drawn in two parts: its plots and drawings behind the candles,
+ * and in front of them what could not be seen there.
+ */
+export type Part = 'behind' | 'front' | 'all'
 
 const SANS = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
 const MONO = 'Menlo, Consolas, monospace'
@@ -46,55 +55,60 @@ const visible = (color: Value): color is string => typeof color === 'string' && 
 const isSet = (v: Value): boolean => v === true || (typeof v === 'number' && v !== 0 && !isNa(v))
 
 /** Draw everything a script put on the chart. */
-export function drawPine ({ ctx, chart, bounding, xAxis, yAxis }: IndicatorDrawParams<unknown, unknown, unknown>, output: PineOutput, place: Place): void {
+export function drawPine ({ ctx, chart, bounding, xAxis, yAxis }: IndicatorDrawParams<unknown, unknown, unknown>, output: PineOutput, place: Place, part: Part = 'all'): void {
   if (output.error !== null) {
-    if (place === 'own') drawError(ctx, bounding.height, output.error)
+    if (place === 'own' && part !== 'behind') drawError(ctx, bounding.height, output.error)
     return
   }
   const data = chart.getDataList()
   const range = chart.getVisibleRange()
   const space = chart.getBarSpace()
   let times: number[] | null = null
+  // The script may have left out the first bars of the chart, and counts from the first one it got.
+  const { skipped } = output
+  const bar = (i: number): CandleData | undefined => data[i + skipped]
   const view: View = {
     ctx,
     width: bounding.width,
     height: bounding.height,
-    from: Math.max(0, range.from - 1),
-    to: range.realTo + 1,
-    n: data.length,
+    from: Math.max(0, range.from - 1 - skipped),
+    to: range.realTo + 1 - skipped,
+    n: data.length - skipped,
     space: space.bar,
     candle: space.gapBar,
-    x: i => xAxis.convertToPixel(i),
+    x: i => xAxis.convertToPixel(i + skipped),
     y: v => yAxis.convertToPixel(v),
-    high: i => data[i]?.high ?? NaN,
-    low: i => data[i]?.low ?? NaN,
+    bar,
+    high: i => bar(i)?.high ?? NaN,
+    low: i => bar(i)?.low ?? NaN,
     indexAt: t => {
       times ??= data.map(d => d.timestamp)
       const i = lastAtOrBefore(times, t)
       const step = times.length > 1 ? times[times.length - 1] - times[times.length - 2] : 1
-      if (i < 0) return (t - times[0]) / step
-      return i === times.length - 1 ? i + (t - times[i]) / step : i
+      if (i < 0) return (t - times[0]) / step - skipped
+      return (i === times.length - 1 ? i + (t - times[i]) / step : i) - skipped
     },
-    hints: output.hints[place] = []
+    hints: output.hints[part === 'behind' ? part : place] = []
   }
 
   // A script in a pane of its own can still put things on the candles.
   const onCandles = output.overlay || place === 'candles'
   const belongs = (forced: Value): boolean => output.overlay || (forced === true) === (place === 'candles')
-  const plots = output.plots.filter(p => p !== undefined && shows(p, 1) &&
+  const isNow = (inFront: boolean): boolean => part === 'all' || inFront === (part === 'front')
+  const plots = output.plots.filter(p => p !== undefined && shows(p, 1) && isNow(p.kind === 'barcolor') &&
     (p.kind === 'barcolor' ? onCandles : belongs(isForced(p, output.plots))))
   ctx.lineJoin = 'round'
   // `explicit_plot_zorder` draws in the order of the script; otherwise that only decides within a kind.
   for (const layer of output.info.ordered === true ? ORDERED_LAYERS : LAYERS) {
-    for (const p of plots) if (layer.includes(p.kind)) DRAW_PLOT[p.kind](view, p, output.plots, data)
+    for (const p of plots) if (layer.includes(p.kind)) DRAW_PLOT[p.kind](view, p, output.plots)
   }
 
-  const drawings = output.drawings().filter(d => !d.deleted && belongs(d.kind === 'linefill' ? (d.p.line1 as Drawing).p.force_overlay : d.p.force_overlay))
+  const drawings = output.drawings().filter(d => !d.deleted && isNow(d.kind === 'table') && belongs(d.kind === 'linefill' ? (d.p.line1 as Drawing).p.force_overlay : d.p.force_overlay))
   for (const kind of ['box', 'linefill', 'polyline', 'line', 'label', 'table'] as const) {
     for (const d of drawings) if (d.kind === kind) DRAW[kind](view, d.p, d)
   }
   const fills = output.strategy?.broker?.fills
-  if (onCandles && fills !== undefined) drawTrades(view, fills, outlineFor(chart.getStyles().yAxis.tickText.color))
+  if (onCandles && part !== 'behind' && fills !== undefined) drawTrades(view, fills, outlineFor(chart.getStyles().yAxis.tickText.color))
 }
 
 /** Does the plot go on the candles, whatever the pane of the script? A fill goes where its plots are. */
@@ -133,7 +147,7 @@ function barsOf (view: View, p: PlotOutput): { from: number, to: number, offset:
   return { from: Math.max(0, startOf(view, p) - Math.max(0, offset), view.from - offset), to: Math.min(view.n, view.to - offset), offset }
 }
 
-type DrawPlot = (view: View, p: PlotOutput, plots: PlotOutput[], data: Array<{ open: number, high: number, low: number, close: number }>) => void
+type DrawPlot = (view: View, p: PlotOutput, plots: PlotOutput[]) => void
 
 function drawBackground (view: View, p: PlotOutput): void {
   const { ctx } = view
@@ -409,10 +423,10 @@ function candle (view: View, index: number, open: number, high: number, low: num
   }
 }
 
-const drawBarColor: DrawPlot = (view, p, _, data) => {
+const drawBarColor: DrawPlot = (view, p) => {
   const { from, to, offset } = barsOf(view, p)
   for (let i = from; i < to; i++) {
-    const bar = data[i + offset] as typeof data[number] | undefined
+    const bar = view.bar(i + offset)
     const color: Value = p.series.color[i]
     if (bar !== undefined && visible(color)) candle(view, i + offset, bar.open, bar.high, bar.low, bar.close, color, color, color)
   }

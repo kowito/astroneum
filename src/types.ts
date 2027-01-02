@@ -68,6 +68,17 @@ export interface SymbolInfo {
    * starts at its midnight, e.g. for VWAP. Default: UTC.
    */
   timezone?: string
+  /**
+   * When the market trades, in its time zone: '0930-1600', '0900-1130,1230-1500:23456' (days
+   * 1 to 7 from Sunday on, Monday to Friday without them) or '24x7'. A session past midnight,
+   * such as '1700-1700', belongs to the day it ends on. Pine scripts take the start and end of
+   * days and bars from it. Default: every day from midnight to midnight.
+   */
+  session?: string
+  /** The regular hours, when `session` and the bars also cover the time before and after them. */
+  regularSession?: string
+  /** Smallest step of the price, when it is not one unit of the last decimal: 0.25 for many futures. */
+  minTick?: number
   [key: string]: unknown
 }
 

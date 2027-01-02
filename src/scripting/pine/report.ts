@@ -107,7 +107,10 @@ export function reportOf (rt: Runtime, broker: Broker): StrategyReport {
     netProfit: broker.netProfit,
     netProfitPercent: broker.netProfit / settings.capital * 100,
     openProfit: broker.openProfit,
-    openTrades: broker.trades.map(({ lot: _, ...t }) => ({ ...t, profit: broker.profitOf(t) })),
+    openTrades: broker.trades.map(({ lot: _, ...t }) => {
+      const profit = broker.profitOf(t)
+      return { ...t, profit, profitPercent: profit / t.cost * 100 }
+    }),
     trades,
     maxDrawdown: stats.maxDrawdown,
     maxDrawdownPercent: stats.maxDrawdownPercent,

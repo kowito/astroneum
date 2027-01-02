@@ -31,7 +31,7 @@ const RETURNS: Record<string, string[]> = {
     request.splits request.economic request.financial request.quandl matrix.avg matrix.det matrix.trace`),
   'int[]': words('array.sort_indices'),
   'string[]': words('str.split'),
-  'float[]': words('array.abs array.standardize matrix.eigenvalues ta.pivot_point_levels'),
+  'float[]': words('array.standardize matrix.eigenvalues ta.pivot_point_levels'),
   'volume_row[]': words('footprint.rows'),
   volume_row: words('footprint.get_row_by_price footprint.poc footprint.vah footprint.val'),
   footprint: words('request.footprint'),
@@ -42,7 +42,7 @@ const RETURNS: Record<string, string[]> = {
 const byName = new Map(Object.entries(RETURNS).flatMap(([type, names]) => names.map(name => [name, type] as const)))
 
 /** Functions that give back a value of the type they were given first. */
-const LIKE_FIRST = new Set(words(`nz fixnan ta.valuewhen ta.change ta.median ta.mode ta.range math.abs math.sum array.copy array.slice array.concat
+const LIKE_FIRST = new Set(words(`nz fixnan ta.valuewhen ta.change ta.median ta.mode ta.range math.abs math.sum array.abs array.copy array.slice array.concat
   matrix.copy matrix.concat matrix.submatrix matrix.transpose map.copy offset`))
 /** Functions that give back an element of the collection they were given. */
 const ELEMENT = new Set(words(`array.get array.first array.last array.pop array.shift array.remove array.max array.min array.mode array.sum
@@ -71,7 +71,7 @@ export function returnOf (name: string, args: Kind[], types: string[] | null): K
   if (name === 'map.keys') { const k = keyOf(args[0] ?? null); return typeof k === 'string' ? `${k}[]` : null }
   if (name === 'math.round') return args.length > 1 ? 'float' : 'int'
   if (name === 'math.max' || name === 'math.min') return args.every(a => a === 'int') ? 'int' : 'float'
-  if (name === 'array.from') return typeof args[0] === 'string' ? `${args[0]}[]` : null
+  if (name === 'array.from') { const e = args.length === 0 ? null : args.reduce(joined); return typeof e === 'string' ? `${e}[]` : null }
   if (name.startsWith('array.new')) {
     const type = name === 'array.new' ? types?.[0] : name.slice('array.new_'.length)
     return type === undefined ? null : `${type}[]`

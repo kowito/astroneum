@@ -26,10 +26,10 @@ function setter (kind: DrawingKind, params: string, change: (p: Record<string, V
 const getter = (kind: DrawingKind, name: string): Builtin => def('id', (_, [id]) => drawing(id, kind)?.p[name] ?? NA)
 
 /** `set_<field>` for every listed field. The parameter has the name of the field, unless `field: parameter` says otherwise. */
-function setters (kind: DrawingKind, fields: string): Builtins {
+function setters (kind: DrawingKind, fields: string, turn = (v: Value): Value => v): Builtins {
   return Object.fromEntries(fields.split(',').map(text => {
     const [name, param = name] = text.split(':').map(t => t.trim())
-    return [`${kind}.set_${name}`, setter(kind, param, (p, [v]) => { p[name] = v })]
+    return [`${kind}.set_${name}`, setter(kind, param, (p, [v]) => { p[name] = turn(v) })]
   }))
 }
 
@@ -51,10 +51,14 @@ function common (kind: DrawingKind): Builtins {
   }
 }
 
+/** Places are whole numbers: a bar, a time, or a column and a row of a table, where na is the first one. */
+const spot = (v: Value): Value => isNa(v) ? NA : Math.trunc(v)
+const place = (v: Value): number => isNa(v) ? 0 : Math.trunc(v)
+
 /** Use the coordinate of a chart.point that the drawing's xloc asks for. */
 function spread (point: Value, xloc: Value): [x: Value, y: Value] {
   if (!(point instanceof PineObject) || point.type !== 'chart.point') throw new PineError('Expected a chart.point here')
-  return [xloc === 'xloc.bar_time' ? point.f.time : point.f.index, point.f.price]
+  return [spot(xloc === 'xloc.bar_time' ? point.f.time : point.f.index), point.f.price]
 }
 
 /** A `new` that takes its corners as coordinates or as chart.points. */
@@ -74,7 +78,7 @@ function create (kind: DrawingKind, corners: string[], points: string[], rest: s
         p[corners[2 * i + 1]] = y
       })
     } else {
-      corners.forEach((name, i) => { p[name] = args[i] })
+      corners.forEach((name, i) => { p[name] = i % 2 === 0 ? spot(args[i]) : args[i] })
     }
     return rt.addDrawing(new Drawing(kind, p))
   })
@@ -88,13 +92,14 @@ const lines: Builtins = {
     xloc: 'xloc.bar_index', extend: 'extend.none', color: BLUE, style: 'line.style_solid', width: 1
   }),
   ...common('line'),
-  ...setters('line', 'x1: x, y1: y, x2: x, y2: y, color, style, width, extend'),
+  ...setters('line', 'x1: x, x2: x', spot),
+  ...setters('line', 'y1: y, y2: y, color, style, width, extend'),
   ...getters('line', 'x1, y1, x2, y2'),
-  'line.set_xy1': setter('line', 'x, y', (p, [x, y]) => { p.x1 = x; p.y1 = y }),
-  'line.set_xy2': setter('line', 'x, y', (p, [x, y]) => { p.x2 = x; p.y2 = y }),
+  'line.set_xy1': setter('line', 'x, y', (p, [x, y]) => { p.x1 = spot(x); p.y1 = y }),
+  'line.set_xy2': setter('line', 'x, y', (p, [x, y]) => { p.x2 = spot(x); p.y2 = y }),
   'line.set_first_point': setter('line', 'point', (p, [pt]) => { [p.x1, p.y1] = spread(pt, p.xloc) }),
   'line.set_second_point': setter('line', 'point', (p, [pt]) => { [p.x2, p.y2] = spread(pt, p.xloc) }),
-  'line.set_xloc': setter('line', 'x1, x2, xloc', (p, [x1, x2, xloc]) => { Object.assign(p, { x1, x2, xloc }) }),
+  'line.set_xloc': setter('line', 'x1, x2, xloc', (p, [x1, x2, xloc]) => { Object.assign(p, { x1: spot(x1), x2: spot(x2), xloc }) }),
   'line.get_price': def('id, x', (_, [id, x]) => {
     const p = drawing(id, 'line')?.p
     return p === undefined ? NA : p.y1 + (p.y2 - p.y1) * (x - p.x1) / (p.x2 - p.x1)
@@ -106,11 +111,12 @@ const labels: Builtins = {
     text: '', xloc: 'xloc.bar_index', yloc: 'yloc.price', color: BLUE, style: 'label.style_label_down', textcolor: '#363A45FF', size: 'normal', textalign: 'text.align_center'
   }),
   ...common('label'),
-  ...setters('label', 'x, y, text, yloc, color, style, textcolor, size, textalign, tooltip, text_font_family, text_formatting'),
+  ...setters('label', 'x', spot),
+  ...setters('label', 'y, text, yloc, color, style, textcolor, size, textalign, tooltip, text_font_family, text_formatting'),
   ...getters('label', 'x, y, text'),
-  'label.set_xy': setter('label', 'x, y', (p, [x, y]) => { p.x = x; p.y = y }),
+  'label.set_xy': setter('label', 'x, y', (p, [x, y]) => { p.x = spot(x); p.y = y }),
   'label.set_point': setter('label', 'point', (p, [pt]) => { [p.x, p.y] = spread(pt, p.xloc) }),
-  'label.set_xloc': setter('label', 'x, xloc', (p, [x, xloc]) => { p.x = x; p.xloc = xloc })
+  'label.set_xloc': setter('label', 'x, xloc', (p, [x, xloc]) => { p.x = spot(x); p.xloc = xloc })
 }
 
 const boxes: Builtins = {
@@ -119,13 +125,14 @@ const boxes: Builtins = {
     text: '', text_size: 'auto', text_color: '#363A45FF', text_halign: 'text.align_center', text_valign: 'text.align_center', text_wrap: 'text.wrap_none'
   }),
   ...common('box'),
-  ...setters('box', 'left, top, right, bottom, border_color: color, border_width: width, border_style: style, extend, bgcolor: color, text, text_size, text_color, text_halign, text_valign, text_wrap, text_font_family, text_formatting'),
+  ...setters('box', 'left, right', spot),
+  ...setters('box', 'top, bottom, border_color: color, border_width: width, border_style: style, extend, bgcolor: color, text, text_size, text_color, text_halign, text_valign, text_wrap, text_font_family, text_formatting'),
   ...getters('box', 'left, top, right, bottom'),
-  'box.set_lefttop': setter('box', 'left, top', (p, [x, y]) => { p.left = x; p.top = y }),
-  'box.set_rightbottom': setter('box', 'right, bottom', (p, [x, y]) => { p.right = x; p.bottom = y }),
+  'box.set_lefttop': setter('box', 'left, top', (p, [x, y]) => { p.left = spot(x); p.top = y }),
+  'box.set_rightbottom': setter('box', 'right, bottom', (p, [x, y]) => { p.right = spot(x); p.bottom = y }),
   'box.set_top_left_point': setter('box', 'point', (p, [pt]) => { [p.left, p.top] = spread(pt, p.xloc) }),
   'box.set_bottom_right_point': setter('box', 'point', (p, [pt]) => { [p.right, p.bottom] = spread(pt, p.xloc) }),
-  'box.set_xloc': setter('box', 'left, right, xloc', (p, [left, right, xloc]) => { Object.assign(p, { left, right, xloc }) })
+  'box.set_xloc': setter('box', 'left, right, xloc', (p, [left, right, xloc]) => { Object.assign(p, { left: spot(left), right: spot(right), xloc }) })
 }
 
 // --- tables ----------------------------------------------------------------
@@ -162,18 +169,27 @@ function setCell (p: Record<string, Value>, column: number, row: number, change:
   p.cells = cells
 }
 
+/** A position shows one table: a new one replaces the old one. */
+function makeRoom (rt: Runtime, position: Value): void {
+  for (const d of rt.drawings) if (d.kind === 'table' && !d.deleted && d.p.position === position) rt.removeDrawing(d)
+}
+
 const tables: Builtins = {
   'table.new': def('position, columns, rows, bgcolor?, frame_color?, frame_width?, border_color?, border_width?, force_overlay?', (rt, [position, columns, rows, bgcolor = NA, frameColor = NA, frameWidth = 0, borderColor = NA, borderWidth = 0]) => {
-    // A position shows one table: a new one replaces the old one.
-    for (const d of rt.drawings) if (d.kind === 'table' && !d.deleted && d.p.position === position) rt.removeDrawing(d)
+    makeRoom(rt, position)
     return rt.addDrawing(new Drawing('table', {
-      position, columns, rows, bgcolor, frame_color: frameColor, frame_width: frameWidth, border_color: borderColor, border_width: borderWidth, cells: new Map(), merged: []
+      position, columns: place(columns), rows: place(rows), bgcolor, frame_color: frameColor, frame_width: frameWidth, border_color: borderColor, border_width: borderWidth, cells: new Map(), merged: []
     }))
   }),
   ...common('table'),
-  ...setters('table', 'position, bgcolor, frame_color, frame_width, border_color, border_width'),
-  'table.cell': def(`table_id, column, row, ${CELL_FIELDS.split(', ').map(f => f + '?').join(', ')}`, (rt, [id, column, row, ...values]) => {
+  'table.set_position': setter('table', 'position', (p, [position], rt) => {
+    if (p.position !== position) makeRoom(rt, position)
+    p.position = position
+  }),
+  ...setters('table', 'bgcolor, frame_color, frame_width, border_color, border_width'),
+  'table.cell': def(`table_id, column, row, ${CELL_FIELDS.split(', ').map(f => f + '?').join(', ')}`, (rt, [id, x, y, ...values]) => {
     const d = drawing(id, 'table')
+    const [column, row] = [place(x), place(y)]
     if (d !== null) {
       rt.touch(d)
       const cells = new Map(d.p.cells as Cells)
@@ -188,13 +204,14 @@ const tables: Builtins = {
       const d = drawing(id, 'table')
       if (d !== null) {
         rt.touch(d)
-        setCell(d.p, column, row, { [field]: v })
+        setCell(d.p, place(column), place(row), { [field]: v })
       }
       return NA
     })
   ])),
-  'table.merge_cells': def('table_id, start_column, start_row, end_column, end_row', (rt, [id, c0, r0, c1, r1]) => {
+  'table.merge_cells': def('table_id, start_column, start_row, end_column, end_row', (rt, [id, ...corners]) => {
     const d = drawing(id, 'table')
+    const [c0, r0, c1, r1] = corners.map(place)
     if (d !== null) {
       rt.touch(d)
       const merged = (d.p.merged as number[][]).filter(m => m[0] !== c0 || m[1] !== r0)
@@ -202,8 +219,9 @@ const tables: Builtins = {
     }
     return NA
   }),
-  'table.clear': def('table_id, start_column, start_row, end_column?, end_row?', (rt, [id, c0, r0, c1 = c0, r1 = r0]) => {
+  'table.clear': def('table_id, start_column, start_row, end_column?, end_row?', (rt, [id, startColumn, startRow, endColumn = startColumn, endRow = startRow]) => {
     const d = drawing(id, 'table')
+    const [c0, r0, c1, r1] = [startColumn, startRow, endColumn, endRow].map(place)
     if (d !== null) {
       rt.touch(d)
       const cells = new Map(d.p.cells as Cells)

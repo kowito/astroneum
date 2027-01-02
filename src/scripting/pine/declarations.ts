@@ -65,7 +65,7 @@ export const INPUTS: Record<string, string[]> = {
 
 export const DECLARATIONS: Record<'indicator' | 'strategy' | 'library', string[]> = {
   indicator: ['title, shorttitle?, overlay?, format?, precision?, scale?, max_bars_back?, timeframe?, timeframe_gaps?, explicit_plot_zorder?, max_lines_count?, max_labels_count?, max_boxes_count?, calc_bars_count?, max_polylines_count?, dynamic_requests?, behind_chart?'],
-  strategy: ['title, shorttitle?, overlay?, format?, precision?, scale?, pyramiding?, calc_on_order_fills?, calc_on_every_tick?, max_bars_back?, backtest_fill_limits_assumption?, default_qty_type?, default_qty_value?, initial_capital?, currency?, slippage?, commission_type?, commission_value?, process_orders_on_close?, close_entries_rule?, margin_long?, margin_short?, explicit_plot_zorder?, max_lines_count?, max_labels_count?, max_boxes_count?, calc_bars_count?, risk_free_rate?, use_bar_magnifier?, fill_orders_on_standard_ohlc?, max_polylines_count?, dynamic_requests?, behind_chart?, calc_on_every_history_tick?'],
+  strategy: ['title, shorttitle?, overlay?, format?, precision?, scale?, pyramiding?, calc_on_order_fills?, calc_on_every_tick?, max_bars_back?, backtest_fill_limits_assumption?, default_qty_type?, default_qty_value?, initial_capital?, currency?, slippage?, commission_type?, commission_value?, process_orders_on_close?, close_entries_rule?, margin_long?, margin_short?, explicit_plot_zorder?, max_lines_count?, max_labels_count?, max_boxes_count?, calc_bars_count?, risk_free_rate?, use_bar_magnifier?, fill_orders_on_standard_ohlc?, max_polylines_count?, dynamic_requests?, behind_chart?, calc_on_every_history_tick?, close_by_id?'],
   library: ['title, overlay?, dynamic_requests?']
 }
 

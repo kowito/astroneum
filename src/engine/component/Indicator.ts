@@ -93,6 +93,9 @@ export interface IndicatorCalcContext {
   symbol: Nullable<SymbolInfo>
   period: Nullable<Period>
   requestBars?: DataLoader['requestBars']
+  requestSymbol?: DataLoader['requestSymbol']
+  /** How the bars of the chart are made, when the loader says so. */
+  barStyle?: 'candle' | 'heikin_ashi'
   /** First and last bar in view. */
   visibleBars?: () => Nullable<{ from: number, to: number }>
   /** Colors of the chart, as CSS gives them. */
@@ -222,6 +225,11 @@ export interface Indicator<D = unknown, C = unknown, E = unknown> {
    * Draw on the candles too, for an indicator in another pane
    */
   drawOnCandles: Nullable<IndicatorDrawCallback<D, C, E>>
+
+  /**
+   * Draw behind the candles, for an indicator on the price pane. It is drawn before `draw`
+   */
+  drawBehindCandles: Nullable<IndicatorDrawCallback<D, C, E>>
 
   /**
    * Whether it has to be calculated again when other bars come into view
@@ -381,6 +389,7 @@ export default class IndicatorImp<D = unknown, C = unknown, E = unknown> impleme
   createTooltipDataSource: Nullable<IndicatorCreateTooltipDataSourceCallback<D>> = null
   draw: Nullable<IndicatorDrawCallback<D, C, E>> = null
   drawOnCandles: Nullable<IndicatorDrawCallback<D, C, E>> = null
+  drawBehindCandles: Nullable<IndicatorDrawCallback<D, C, E>> = null
   followsVisibleRange = false
 
   result: D[] = []

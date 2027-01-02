@@ -25,6 +25,8 @@ export default class IndicatorWidget extends DrawWidget<DrawPane<YAxis>> {
   private readonly _overlayView = new OverlayView(this)
   /** Under the GPU layers. On the main canvas the grid would cross the candles. */
   private readonly _gridCanvas: Canvas
+  /** Between the grid and the candles. Made when an indicator first draws there. */
+  private _backgroundCanvas: Canvas | null = null
 
   constructor (rootContainer: HTMLElement, pane: DrawPane<YAxis>) {
     super(rootContainer, pane)
@@ -52,7 +54,24 @@ export default class IndicatorWidget extends DrawWidget<DrawPane<YAxis>> {
     super.updateImp(container, bounding, level)
     if (resized || level === UpdateLevel.Main || level === UpdateLevel.Drawer || level === UpdateLevel.All) {
       this._gridCanvas.update(width, height)
+      if (this._backgroundCanvas === null && this._indicatorView.hasBackground()) this._backgroundCanvas = this._createBackgroundCanvas()
+      this._backgroundCanvas?.update(width, height)
     }
+  }
+
+  private _createBackgroundCanvas (): Canvas {
+    const canvas = new Canvas({
+      position: 'absolute',
+      top: '0',
+      left: '0',
+      zIndex: '0',
+      boxSizing: 'border-box',
+      pointerEvents: 'none'
+    }, () => {
+      if (this._isContentVisible()) this._indicatorView.drawBackground(canvas.getContext())
+    }, undefined, this.getPane().getChart())
+    this._gridCanvas.getElement().after(canvas.getElement())
+    return canvas
   }
 
   private _isContentVisible (): boolean {
@@ -98,6 +117,7 @@ export default class IndicatorWidget extends DrawWidget<DrawPane<YAxis>> {
 
   override destroy (): void {
     this._gridCanvas.destroy()
+    this._backgroundCanvas?.destroy()
     this._destroyGpuLayers()
     super.destroy()
   }

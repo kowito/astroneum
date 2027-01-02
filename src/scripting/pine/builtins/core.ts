@@ -1,24 +1,41 @@
-import { nameSymbol, type Runtime } from '../runtime'
-import { barEnd, barStart, formatTime, formatTimeframe, fromLocal, inSession, isoWeek, local, parseTimeframe, timeframeSeconds, type Timeframe } from '../time'
-import { Drawing, EnumValue, NA, PineArray, PineError, PineMap, PineMatrix, PineObject, isNa, namespaceOf, type Value } from '../values'
+import { lastAtOrBefore, nameSymbol, type Runtime } from '../runtime'
+import { hoursOf, isIntraday, sessionHours, type Hours } from '../sessions'
+import { daysTo, formatTime, formatTimeframe, fromLocal, isoWeek, local, parseDate, parseTimeframe, timeframeSeconds, DAY, type Timeframe } from '../time'
+import { Drawing, EPSILON, EnumValue, NA, PineArray, PineError, PineMap, PineMatrix, PineObject, isNa, namespaceOf, type Value } from '../values'
 import { def, type Builtins } from './define'
 import { isTrue } from './ta'
+import { floatText, formatNumber, parseMessage, percentText, plainNumber, styledNumber, tickText, volumeText } from './text'
 
 // ---------------------------------------------------------------------------
 // Symbol
 // ---------------------------------------------------------------------------
 
-export function pricePrecision (rt: Runtime): number {
-  return rt.market.symbol?.pricePrecision ?? 2
+/** The price step as a fraction: `minmove / pricescale`, such as 25 / 100. */
+export function tickSize (rt: Runtime): { minmove: number, pricescale: number } {
+  const { symbol } = rt.market
+  const given = (v: unknown): v is number => typeof v === 'number' && v > 0 && Number.isFinite(v)
+  if (given(symbol?.pricescale)) return { minmove: given(symbol.minmove) ? symbol.minmove : 1, pricescale: symbol.pricescale }
+  if (given(symbol?.minTick)) {
+    for (let scale = 1; scale <= 1e16; scale *= 10) {
+      const units = symbol.minTick * scale
+      if (units >= 1 - EPSILON && Math.abs(units - Math.round(units)) < 1e-6) return { minmove: Math.round(units), pricescale: scale }
+    }
+  }
+  return { minmove: 1, pricescale: 10 ** (symbol?.pricePrecision ?? 2) }
 }
 
 export function minTick (rt: Runtime): number {
-  return Number((10 ** -pricePrecision(rt)).toFixed(pricePrecision(rt)))
+  const { minmove, pricescale } = tickSize(rt)
+  return minmove / pricescale
 }
 
-export function tickerId (rt: Runtime): string {
-  return nameSymbol(rt.market.symbol).id
+/** The symbol, with what its bars were made into in front when they are not the real ones. */
+export function tickerId ({ market: { symbol, chartType = '' } }: Pick<Runtime, 'market'>): string {
+  const { id } = nameSymbol(symbol)
+  return chartType === '' ? id : `${chartType}#${id}`
 }
+
+const isChartOf = (kind: string) => (rt: Runtime): boolean => (rt.host.market.chartType ?? '').split('(')[0] === kind
 
 const text = (v: unknown): string => typeof v === 'string' ? v : ''
 
@@ -39,57 +56,102 @@ const about = (key: string, fallback: Value) => (rt: Runtime): Value => {
 const facts = (names: string, fallback: Value): Array<[string, (rt: Runtime) => Value]> => names.trim().split(/\s+/).map(name => [`syminfo.${name}`, about(name, fallback)])
 
 /** A symbol without the modifiers that `ticker.*` functions put in front. */
-const plainTicker = (id: Value): string => String(id).replace(/^.*#/, '')
+export const plainTicker = (id: Value): string => String(id).replace(/^.*#/, '')
 
 // ---------------------------------------------------------------------------
-// Numbers as text
+// Rounding
 // ---------------------------------------------------------------------------
 
-function grouped (digits: string): string {
-  return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+/** What `a * b` lost when it was rounded to a number. */
+function lost (a: number, b: number): number {
+  const halves = (v: number): [number, number] => { const big = 134_217_729 * v; const high = big - (big - v); return [high, v - high] }
+  const [ah, al] = halves(a)
+  const [bh, bl] = halves(b)
+  return al * bl - (a * b - ah * bh - al * bh - ah * bl)
 }
 
-/** Format with a pattern like '#.##', '0.000', '#,###.00' or '#.#%'. */
-export function formatNumber (v: number, pattern: string): string {
-  const m = /[#0,]*(?:\.[#0]*)?/.exec(pattern.replace(/^[^#0.]*/, ''))
-  const body = m?.[0] ?? ''
-  const at = pattern.indexOf(body)
-  const prefix = pattern.slice(0, at)
-  const suffix = pattern.slice(at + body.length)
-  const [whole, fraction = ''] = body.split('.')
-  const min = (fraction.match(/0/g) ?? []).length
-  let digits = Math.abs(suffix.includes('%') ? v * 100 : v).toFixed(Math.min(fraction.length, 100))
-  let [int, frac = ''] = digits.split('.')
-  while (frac.length > min && frac.endsWith('0')) frac = frac.slice(0, -1)
-  int = int.padStart((whole.match(/0/g) ?? []).length, '0')
-  if (whole.includes(',')) int = grouped(int)
-  digits = frac === '' ? int : `${int}.${frac}`
-  return `${v < 0 && /[1-9]/.test(digits) ? '-' : ''}${prefix}${digits}${suffix}`
+/** Powers as exact as numbers can be. JavaScript engines are a little off, even for 10 to the power of -5. */
+function power (base: number, exponent: number): number {
+  const n = Math.abs(exponent)
+  const rough = base ** exponent
+  if (!Number.isInteger(n) || n < 2 && exponent >= 0 || n > 1024 || !Number.isFinite(rough) || Math.abs(rough) < 1e-290 || Math.abs(rough) > 1e290) return rough
+  // Each number is kept with what it lost by rounding.
+  const times = (a: [number, number], b: [number, number]): [number, number] => {
+    const product = a[0] * b[0]
+    const rest = lost(a[0], b[0]) + a[0] * b[1] + a[1] * b[0]
+    const sum = product + rest
+    return [sum, rest - (sum - product)]
+  }
+  let result: [number, number] = [1, 0]
+  let square: [number, number] = [base, 0]
+  for (let left = n; left > 0; left = Math.floor(left / 2)) {
+    if (left % 2 === 1) result = times(result, square)
+    if (left > 1) square = times(square, square)
+  }
+  if (exponent > 0) return result[0]
+  const inverse = 1 / result[0]
+  return inverse + (1 - inverse * result[0] - lost(inverse, result[0]) - inverse * result[1]) / result[0]
 }
 
-function shortVolume (v: number): string {
-  const [size, unit] = Math.abs(v) >= 1e12 ? [1e12, 'T'] : Math.abs(v) >= 1e9 ? [1e9, 'B'] : Math.abs(v) >= 1e6 ? [1e6, 'M'] : Math.abs(v) >= 1e3 ? [1e3, 'K'] : [1, '']
-  return formatNumber(v / size, '#.###') + unit
+/** The whole number next to `a * b / c`. Half way, and a hair below it, goes up. */
+function nearest (a: number, b: number, c = 1): number {
+  const product = a * b
+  const ratio = product / c
+  const below = Math.floor(ratio)
+  const rest = c === 1 ? 0 : product - ratio * c - lost(ratio, c)
+  return ratio - below - 0.5 + (lost(a, b) + rest) / c >= -EPSILON ? below + 1 : below
+}
+
+const mirrored = (v: number, f: (size: number) => number): number => v < 0 ? 0 - f(-v) : f(v)
+
+/** Only the part after the point is scaled and rounded. */
+const roundFraction = (size: number, scale: number): number => size - size % 1 + nearest(size % 1, scale) / scale
+
+function round (v: number, precision: Value): number {
+  if (isNa(v)) return NA
+  if (isNa(precision) || precision <= 0) return mirrored(v, size => size % 1 >= 0.5 ? Math.floor(size) + 1 : Math.floor(size))
+  return mirrored(v, size => roundFraction(size, 1 / power(10, -Math.min(precision, 16))))
 }
 
 function roundToTick (rt: Runtime, v: number): number {
-  return Number((Math.round(v / minTick(rt)) * minTick(rt)).toFixed(pricePrecision(rt)))
+  if (isNa(v)) return NA
+  const { minmove, pricescale } = tickSize(rt)
+  return mirrored(v, size => minmove < pricescale ? roundFraction(size, 1 / (minmove / pricescale)) : nearest(size, pricescale, minmove) * minmove / pricescale)
 }
 
-export function toText (rt: Runtime, v: Value, format = '#.##########'): string {
+/** More than two numbers are added up with the rounding errors kept apart. */
+function average (numbers: number[]): number {
+  let sum = 0
+  let error = 0
+  for (const v of numbers) {
+    const next = v - error
+    const total = sum + next
+    if (numbers.length > 2) error = total - sum - next
+    sum = total
+  }
+  return (sum - error) / numbers.length
+}
+
+// ---------------------------------------------------------------------------
+// Values as text
+// ---------------------------------------------------------------------------
+
+function numberText (rt: Runtime, v: number, format: string | undefined): string {
+  switch (format) {
+    case undefined: return plainNumber(v)
+    case 'format.mintick': return tickText(v, minTick(rt))
+    case 'format.percent': return percentText(v)
+    case 'format.volume': return volumeText(v)
+    case 'format.price': case 'format.inherit': return formatNumber(v, '#.##########')
+  }
+  return formatNumber(v, format)
+}
+
+export function toText (rt: Runtime, v: Value, format?: string): string {
   if (typeof v === 'string') return v
+  if (typeof v === 'number') return numberText(rt, v, format)
   if (isNa(v)) return 'NaN'
   if (typeof v === 'boolean') return String(v)
-  if (typeof v === 'number') {
-    if (!Number.isFinite(v)) return String(v)
-    switch (format) {
-      case 'format.mintick': return roundToTick(rt, v).toFixed(pricePrecision(rt))
-      case 'format.percent': return formatNumber(v, '0.00') + '%'
-      case 'format.volume': return shortVolume(v)
-      case 'format.price': case 'format.inherit': return formatNumber(v, '#.##########')
-    }
-    return formatNumber(v, format)
-  }
   if (v instanceof EnumValue) return v.title
   if (v instanceof PineArray) return `[${v.a.map(x => toText(rt, x, format)).join(', ')}]`
   if (v instanceof PineMatrix) return v.rows.map(r => `[${r.map(x => toText(rt, x, format)).join(', ')}]`).join('\n')
@@ -97,23 +159,38 @@ export function toText (rt: Runtime, v: Value, format = '#.##########'): string 
   throw new PineError('This value cannot be turned into text')
 }
 
-/** The `{0,number,#.##}` placeholders of `str.format`. */
-function formatMessage (rt: Runtime, pattern: string, args: Value[]): string {
-  return pattern.replace(/'([^']*)'|\{\s*(\d+)\s*(?:,\s*(\w+)\s*(?:,\s*([^}]*))?)?\}/g, (_all, quoted: string | undefined, index: string, kind?: string, style?: string) => {
-    if (quoted !== undefined) return quoted === '' ? "'" : quoted
-    const v: Value = args[Number(index)]
-    if (typeof v === 'number' && !isNa(v)) {
-      if (kind === 'date' || kind === 'time') return formatTime(v, style ?? (kind === 'date' ? 'yyyy-MM-dd' : 'HH:mm:ss'), rt.market.timezone)
-      switch (style) {
-        case undefined: return formatNumber(v, '#,###.###')
-        case 'integer': return formatNumber(v, '#,###')
-        case 'percent': return formatNumber(v, '#,###%')
-        case 'currency': return formatNumber(v, '$#,##0.00')
-      }
-      return formatNumber(v, style)
+/** An array of floats as texts that show that they are: 1 is `1.0`. Only the compiler knows the type. */
+export const floatTexts = (v: Value): Value => v instanceof PineArray ? new PineArray(v.a.map(x => typeof x === 'number' ? floatText(x) : 'NaN')) : v
+
+/** The same in one text, as `str.format` writes it. */
+export const floatsText = (v: Value): Value => v instanceof PineArray ? `[${floatTexts(v).a.join(', ')}]` : v
+
+/** What a placeholder such as `{0,number,#.##}` of `str.format` stands for. */
+function placed (rt: Runtime, v: Value, kind: string, style: string): string {
+  if (typeof v === 'number') {
+    switch (kind.trim().toLowerCase()) {
+      case 'date': return isNa(v) ? 'NaN' : formatTime(v, style === '' ? 'MMM d, yyyy' : style, rt.market.timezone)
+      case 'time': return isNa(v) ? 'NaN' : formatTime(v, style === '' ? 'h:mm:ss a' : style, rt.market.timezone)
+      case 'number': return styledNumber(v, style)
     }
-    return v === undefined ? `{${index}}` : toText(rt, v)
+    return styledNumber(v, '')
+  }
+  // In a list, numbers are written in full.
+  return v instanceof PineArray ? `[${v.a.map(x => typeof x === 'number' && !isNa(x) ? Number.isInteger(x) ? String(BigInt(x)) : floatText(x) : toText(rt, x)).join(', ')}]` : toText(rt, v)
+}
+
+function formatMessage (rt: Runtime, pattern: string, args: Value[]): string {
+  args.forEach((v, i) => {
+    if (v instanceof PineMatrix || v instanceof PineMap || v instanceof Drawing || v instanceof PineObject) throw new PineError(`{${i}} is not a number, text, bool or an array of them`)
   })
+  const parts = parseMessage(pattern)
+  if (parts === null) throw new PineError(`A '{' in '${pattern}' is not closed`)
+  return parts.map(part => {
+    if (typeof part === 'string') return part
+    if (!/^\+?\d+$/.test(part.index)) throw new PineError(`'{${part.index}}' needs the number of an argument`)
+    const i = Number(part.index)
+    return i < args.length ? placed(rt, args[i], part.kind, part.style) : `{${i}}`
+  }).join('')
 }
 
 // ---------------------------------------------------------------------------
@@ -126,7 +203,7 @@ const alphaOf = (transp: number): string => byte((100 - Math.max(0, Math.min(100
 
 /** The same color with a transparency of 0 (solid) to 100 (invisible). */
 export function withTransparency (color: Value, transp: Value): Value {
-  return isNa(color) || isNa(transp) ? color : color.slice(0, 7) + alphaOf(transp)
+  return isNa(color) || isNa(transp) ? NA : color.slice(0, 7) + alphaOf(transp)
 }
 
 const cssColors = new Map<string, string>()
@@ -147,6 +224,19 @@ export function fromCss (text: string | undefined, fallback: string): string {
   return color
 }
 
+/** Mix two colors, each as strong as it is solid. Colors that are na or invisible do not count. */
+function gradient (v: number, bottom: number, top: number, from: Value, to: Value): string {
+  const clear = '#00000000'
+  if (isNa(v) || isNa(bottom) || isNa(top) || top === bottom) return clear
+  const at = (Math.max(Math.min(v, top), bottom) - bottom) / (top - bottom)
+  const a: string = isNa(from) ? clear : from
+  const b: string = isNa(to) ? clear : to
+  const alpha = channel(a, 3) * (1 - at) + channel(b, 3) * at
+  if (alpha === 0) return clear
+  const mixed = [0, 1, 2].map(i => (channel(a, 3) / 255 * channel(a, i) * (1 - at) + channel(b, 3) / 255 * channel(b, i) * at) / (alpha / 255))
+  return `#${[...mixed, alpha].map(c => byte(Math.trunc(c))).join('')}`
+}
+
 const transparencyOf = (color: string): number => Math.round(100 - channel(color, 3) / 255 * 100)
 
 // ---------------------------------------------------------------------------
@@ -155,33 +245,60 @@ const transparencyOf = (color: string): number => Math.round(100 - channel(color
 
 const timeframeArg = (rt: Runtime, v: Value): Timeframe => isNa(v) || v === '' ? rt.market.timeframe : parseTimeframe(v)
 
-function barTime (rt: Runtime, args: Value[], close: boolean): number {
-  // The time zone can be left out: `time(timeframe, session, bars_back)`.
-  const [tf, session, tz = rt.market.timezone, back = 0, tfBack = 0] = typeof args[2] === 'number' && !isNa(args[2]) ? [args[0], args[1], undefined, args[2], args[3]] : args
+/** When a bar of the chart opened. Bars that are still to come are expected one after the other, as the market trades. */
+function openedAt (rt: Runtime, back: number): number {
   const { time } = rt.bars
-  const own = rt.market.timeframe
-  let t = time[Math.min(rt.bar, rt.bar - back)]
-  if (t === undefined) return NA
-  // Bars that are still to come are expected one after the other.
-  for (let i = 0; i < -back; i++) t = barEnd(t, own, rt.market.timezone)
-  // Sessions used to be for weekdays only.
-  const days = rt.version < 5 && !isNa(session) && session !== '' && !session.includes(':') ? ':23456' : ''
-  if (!isNa(session) && session !== '' && !inSession(t, session + days, tz)) return NA
-  const timeframe = timeframeArg(rt, tf)
-  let start = timeframe.unit === own.unit && timeframe.n === own.n ? t : barStart(t, timeframe, rt.market.timezone)
-  for (let i = 0; i < tfBack; i++) start = barStart(start - 1, timeframe, rt.market.timezone)
-  for (let i = 0; i < -tfBack; i++) start = barEnd(start, timeframe, rt.market.timezone)
-  return close ? barEnd(start, timeframe, rt.market.timezone) : start
+  if (back >= 0) return time[rt.bar - back] ?? NA
+  const { hours, timeframe } = rt.market
+  return hours.bar(time[rt.bar], timeframe, back, isIntraday(timeframe))?.[0] ?? time[rt.bar] - back * timeframeSeconds(timeframe) * 1000
 }
 
-function parseDate (v: string): number {
-  // ISO and RFC dates without a zone are in UTC (GMT+0), as in Pine.
-  const t = Date.parse(/(Z|GMT|UTC|[+-]\d{2}:?\d{2})\s*$/i.test(v) ? v : `${v}${/^\d{4}-\d{2}-\d{2}T/.test(v) ? 'Z' : /^\d{4}-\d{2}-\d{2}$/.test(v) ? '' : ' UTC'}`)
-  if (isNa(t)) throw new PineError(`'${v}' is not a date`)
-  return t
+/** Markets that pause on weekends at most. Others have holidays, which show in the bars. */
+const noHolidays = (rt: Runtime): boolean =>
+  /crypto|spot|swap|forex|cfd/i.test(rt.market.symbol?.type ?? rt.market.symbol?.market ?? '') || [0, 1, 2, 3, 4, 5, 6].every(day => rt.market.hours.trades(day))
+
+/** The first day of a week or month on which there are bars, when the chart reaches back that far. */
+function firstWithBars (rt: Runtime, first: number, next: number): number {
+  const { hours } = rt.market
+  if (!hours.given || noHolidays(rt)) return first
+  const i = lastAtOrBefore(rt.bars.time, hours.openOf(first) - 1) + 1
+  if (i === 0 || i >= rt.n) return first
+  const day = rt.tradingDay(i)
+  return day > first && day < next ? day : first
 }
 
-const calendar = (read: (d: Date) => number) => def('time, timezone?', (rt, [t, tz = rt.market.timezone]) => isNa(t) ? NA : read(local(t, tz)))
+/** Start and end of the bar that `time` and `time_close` ask for. */
+function barTime (rt: Runtime, args: Value[], close: boolean): number {
+  // The time zone can be left out: `time(timeframe, session, bars_back)`, or both: `time(timeframe, bars_back)`.
+  const number = (v: Value): boolean => typeof v === 'number' && !isNa(v)
+  const [tf, session, tz, back = 0, barsBack = 0] = number(args[1]) ? [args[0], undefined, undefined, args[1], args[2]] : number(args[2]) ? [args[0], args[1], undefined, args[2], args[3]] : args
+  const { hours, timeframe: own, timezone } = rt.market
+  const t = openedAt(rt, whole(back, 0))
+  if (isNa(t)) return NA
+  const intraday = isIntraday(own)
+  const asked = timeframeArg(rt, tf)
+  // A chart of days knows nothing shorter.
+  const timeframe: Timeframe = !intraday && isIntraday(asked) ? { unit: 'D', n: 1 } : asked
+  const steps = whole(barsBack, 0)
+  const given = session !== undefined || (steps !== 0 && isIntraday(timeframe))
+  if (given) {
+    const bar = sessionHours(textOf(session), textOf(tz) || timezone, hours, rt.version).bar(t, timeframe, steps, intraday)
+    if (bar !== undefined) return bar === null ? NA : bar[close ? 1 : 0]
+  }
+  if (isIntraday(timeframe)) {
+    const same = own.unit === timeframe.unit && own.n === timeframe.n
+    const start = same ? t : hours.startOf(t, timeframe)
+    return close ? hours.endOf(start, timeframe) : start
+  }
+  if (steps === 0 && own.unit === timeframe.unit && own.n === timeframe.n) return close ? hours.endOf(t, timeframe) : t
+  const day = intraday ? hours.dayAt(hours.endOf(t, own) - 1) : hours.dayOfBar(t)
+  const { first, last, next } = hours.daysBack(day, timeframe, steps)
+  if (!close) return hours.openOf(timeframe.unit === 'D' ? first : firstWithBars(rt, first, next))
+  return intraday && (timeframe.unit !== 'D' || timeframe.n > 1) ? hours.openOf(next) : hours.closeOf(last)
+}
+
+/** An na time counts as the start of 1970. */
+const calendar = (read: (d: Date) => number) => def('time, timezone?', (rt, [t, tz = rt.market.timezone]) => read(local(isNa(t) ? 0 : t, isNa(tz) || tz === '' ? rt.market.timezone : tz)))
 
 const CALENDAR: Record<string, (d: Date) => number> = {
   year: d => d.getUTCFullYear(),
@@ -207,11 +324,7 @@ export const series: Record<string, (rt: Runtime, i: number) => Value> = {
   volume: (rt, i) => rt.bars.volume[i],
   time: (rt, i) => rt.bars.time[i],
   time_close: (rt, i) => i < 0 ? NA : rt.timeClose(i),
-  time_tradingday: (rt, i) => {
-    if (i < 0) return NA
-    const d = local(rt.bars.time[i], rt.market.timezone)
-    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())
-  },
+  time_tradingday: (rt, i) => i < 0 ? NA : rt.tradingDay(i) * DAY,
   hl2: ({ bars: b }, i) => (b.high[i] + b.low[i]) / 2,
   hlc3: ({ bars: b }, i) => (b.high[i] + b.low[i] + b.close[i]) / 3,
   ohlc4: ({ bars: b }, i) => (b.open[i] + b.high[i] + b.low[i] + b.close[i]) / 4,
@@ -221,6 +334,9 @@ export const series: Record<string, (rt: Runtime, i: number) => Value> = {
     name, (rt: Runtime, i: number) => i < 0 ? NA : read(local(rt.bars.time[i], rt.market.timezone))
   ]))
 }
+
+/** The series an `input.source` can pick. It adds up hlcc4 in another order, which shows in the last digit. */
+export const sources: typeof series = { ...series, hlcc4: ({ bars: b }, i) => (b.high[i] + b.low[i] + b.close[i] + b.close[i]) / 4 }
 
 const unitIs = (...units: string[]) => (rt: Runtime): boolean => units.includes(rt.market.timeframe.unit)
 
@@ -239,7 +355,7 @@ export const variables: Record<string, (rt: Runtime) => Value> = {
   'barstate.islastconfirmedhistory': rt => rt.live() ? rt.bar === rt.n - 2 : rt.isLast,
   'syminfo.ticker': rt => nameSymbol(rt.market.symbol).ticker,
   'syminfo.tickerid': tickerId,
-  'syminfo.main_tickerid': tickerId,
+  'syminfo.main_tickerid': rt => tickerId(rt.host),
   'syminfo.root': rt => nameSymbol(rt.market.symbol).ticker,
   'syminfo.prefix': rt => nameSymbol(rt.market.symbol).prefix,
   'syminfo.description': rt => rt.market.symbol?.name ?? nameSymbol(rt.market.symbol).ticker,
@@ -247,10 +363,10 @@ export const variables: Record<string, (rt: Runtime) => Value> = {
   'syminfo.basecurrency': rt => text(rt.market.symbol?.baseCurrency),
   'syminfo.type': rt => rt.market.symbol?.type ?? rt.market.symbol?.market ?? '',
   'syminfo.timezone': rt => rt.market.timezone,
-  'syminfo.session': () => 'regular',
+  'syminfo.session': rt => regularHours(rt) === null ? 'regular' : 'extended',
   'syminfo.mintick': minTick,
-  'syminfo.minmove': () => 1,
-  'syminfo.pricescale': rt => 10 ** pricePrecision(rt),
+  'syminfo.minmove': rt => tickSize(rt).minmove,
+  'syminfo.pricescale': rt => tickSize(rt).pricescale,
   'syminfo.pointvalue': about('pointvalue', 1),
   'syminfo.mincontract': minQty,
   ...Object.fromEntries([
@@ -271,13 +387,19 @@ export const variables: Record<string, (rt: Runtime) => Value> = {
   'earnings.future_revenue': () => NA,
   'earnings.future_time': () => NA,
   'syminfo.volumetype': () => 'base',
-  'session.ismarket': () => true,
-  'session.ispremarket': () => false,
-  'session.ispostmarket': () => false,
-  'session.isfirstbar': rt => firstOfDay(rt, rt.bar),
-  'session.isfirstbar_regular': rt => firstOfDay(rt, rt.bar),
-  'session.islastbar': rt => firstOfDay(rt, rt.bar + 1),
-  'session.islastbar_regular': rt => firstOfDay(rt, rt.bar + 1),
+  'session.ismarket': rt => sideOfRegular(rt) === 0,
+  'session.ispremarket': rt => sideOfRegular(rt) < 0,
+  'session.ispostmarket': rt => sideOfRegular(rt) > 0,
+  'session.isfirstbar': isFirstBar,
+  'session.isfirstbar_regular': rt => {
+    const hours = regularHours(rt)
+    if (hours === null) return isFirstBar(rt)
+    // Bars are cut from the start of the early hours, so the first one is the first to start within the regular ones.
+    const t = rt.bars.time[rt.bar]
+    return hours.on(rt.tradingDay()).slice(0, 1).some(([open, close]) => open <= t && t < Math.min(close, open + rt.seconds * 1000))
+  },
+  'session.islastbar': isLastBar,
+  'session.islastbar_regular': rt => { const hours = regularHours(rt); return hours === null ? isLastBar(rt) : atEdge(rt, hours, true) },
   'timeframe.period': rt => formatTimeframe(rt.market.timeframe),
   'timeframe.main_period': rt => formatTimeframe(rt.host.timeframe),
   'timeframe.multiplier': rt => rt.market.timeframe.n,
@@ -289,8 +411,8 @@ export const variables: Record<string, (rt: Runtime) => Value> = {
   'timeframe.ismonthly': unitIs('M'),
   'timeframe.isdwm': unitIs('D', 'W', 'M'),
   'timeframe.isticks': () => false,
-  'chart.is_standard': () => true,
-  'chart.is_heikinashi': () => false,
+  'chart.is_standard': isChartOf(''),
+  'chart.is_heikinashi': isChartOf('heikinashi'),
   'chart.is_renko': () => false,
   'chart.is_kagi': () => false,
   'chart.is_linebreak': () => false,
@@ -314,11 +436,46 @@ function visibleTime (rt: Runtime, side: 'from' | 'to'): number {
   return time[Math.max(0, Math.min(rt.n - 1, i))]
 }
 
-function firstOfDay (rt: Runtime, i: number): boolean {
-  const { time } = rt.bars
-  if (i >= rt.n) return false
-  const day = (t: number): number => barStart(t, { unit: 'D', n: 1 }, rt.market.timezone)
-  return i === 0 || day(time[i]) !== day(time[i - 1])
+/** Does a bar hold the start (or the end) of a day of trading? */
+function atEdge (rt: Runtime, hours: Hours, end: boolean): boolean {
+  const t = rt.bars.time[rt.bar]
+  const until = t + rt.seconds * 1000
+  const day = hours.dayAt(until - 1)
+  return [day - 1, day, day + 1].some(d => {
+    if (!hours.trades(d)) return false
+    const at = end ? hours.closeOf(d) : hours.openOf(d)
+    return end ? t < at && at <= until : t <= at && at < until
+  })
+}
+
+/** Is a bar the first of its day of trading? */
+function isFirstBar (rt: Runtime): boolean {
+  const { hours } = rt.market
+  // Without the hours, a day starts with its first bar.
+  return atEdge(rt, hours, false) || (!hours.given && rt.bar > 0 && rt.tradingDay() !== rt.tradingDay(rt.bar - 1))
+}
+
+/** Is a bar the last of its day of trading? */
+function isLastBar (rt: Runtime): boolean {
+  const { hours } = rt.market
+  return atEdge(rt, hours, true) || (!hours.given && !rt.isLast && rt.tradingDay() !== rt.tradingDay(rt.bar + 1))
+}
+
+/** The regular hours of a symbol whose bars also cover the time before and after them. */
+function regularHours (rt: Runtime): Hours | null {
+  const { symbol, timezone } = rt.market
+  return typeof symbol?.regularSession === 'string' && symbol.regularSession !== symbol.session ? hoursOf(symbol.regularSession, timezone) : null
+}
+
+/** Is a bar before (-1), in (0) or after (1) the regular hours? */
+function sideOfRegular (rt: Runtime): -1 | 0 | 1 {
+  const hours = regularHours(rt)
+  if (hours === null) return 0
+  const t = rt.bars.time[rt.bar]
+  const spans = [...hours.on(hours.dayAt(t)), ...hours.on(hours.dayAt(t) + 1)]
+  if (spans.some(([open, close]) => open <= t && t < close)) return 0
+  const today = hours.on(rt.tradingDay())
+  return today.length > 0 && t < today[0][0] ? -1 : 1
 }
 
 /** Constants whose value is their own name. */
@@ -407,16 +564,22 @@ const cast = (name: string) => def('x', (_, [x]) => {
   return x
 })
 
-const str1 = (f: (s: string) => Value) => def('source', (_, [s]) => isNa(s) ? NA : f(s))
-const str2 = (params: string, f: (a: string, b: string) => Value) => def(params, (_, [a, b]) => isNa(a) || isNa(b) ? NA : f(a, b))
+/** An na text is an empty one. */
+const textOf = (v: Value): string => isNa(v) ? '' : v
+const str1 = (f: (s: string) => Value) => def('source', (_, [s]) => f(textOf(s)))
+const str2 = (params: string, f: (a: string, b: string) => Value) => def(params, (_, [a, b]) => f(textOf(a), textOf(b)))
+const whole = (v: Value, fallback: number): number => isNa(v) ? fallback : Math.trunc(v)
+
+/** The random numbers of Java, so a seed gives the same ones as in TradingView. */
+const randomStep = (state: number): number => Number(BigInt.asUintN(48, BigInt(state) * 25_214_903_917n + 11n))
 
 export const core: Builtins = {
-  na: def('x', (_, [x]) => isNa(x) || (x instanceof Drawing && x.deleted)),
+  na: def('x', (_, [x]) => isNa(x) || x === '' || (x instanceof Drawing && x.deleted)),
   nz: def('source, replacement?', (_, [v, r]) => !isNa(v) ? v : r !== undefined ? r : 0),
   int: def('x', (_, [x]) => typeof x === 'boolean' ? Number(x) : Math.trunc(x)),
   float: def('x', (_, [x]) => Number(x)),
   bool: def('x', (_, [x]) => isTrue(x)),
-  string: def('x', (rt, [x]) => isNa(x) ? NA : toText(rt, x)),
+  string: def('x', (rt, [x]) => isNa(x) ? '' : toText(rt, x)),
   color: def('x', (_, [x]) => x),
   line: cast('line'),
   label: cast('label'),
@@ -438,8 +601,8 @@ export const core: Builtins = {
   'math.cos': angle(Math.cos),
   'math.exp': math1(Math.exp),
   'math.floor': math1(Math.floor),
-  'math.log': math1(v => v <= 0 ? NA : Math.log(v)),
-  'math.log10': math1(v => v <= 0 ? NA : Math.log10(v)),
+  'math.log': math1(Math.log),
+  'math.log10': math1(Math.log10),
   'math.sign': math1(Math.sign),
   'math.sin': angle(Math.sin),
   'math.sqrt': math1(Math.sqrt),
@@ -448,35 +611,30 @@ export const core: Builtins = {
   'math.toradians': def('degrees', (_, [v]) => v * Math.PI / 180),
   'math.max': def('number0, number1, ...numbers', (_, args) => Math.max(...args as number[])),
   'math.min': def('number0, number1, ...numbers', (_, args) => Math.min(...args as number[])),
-  'math.avg': def('number0, number1, ...numbers', (_, args) => (args as number[]).reduce((a, b) => a + b, 0) / args.length),
-  'math.pow': def('base, exponent', (_, [a, b]) => a ** b),
-  'math.round': def('number, precision?', (_, [v, p = 0]) => Math.round(v * 10 ** p) / 10 ** p),
-  'math.round_to_mintick': def('number', (rt, [v]) => isNa(v) ? NA : roundToTick(rt, v)),
+  'math.avg': def('number0, number1, ...numbers', (_, args) => average(args as number[])),
+  'math.pow': def('base, exponent', (_, [a, b]) => power(a, b)),
+  'math.round': def('number, precision?', (_, [v, p]) => round(v, p)),
+  'math.round_to_mintick': def('number', (rt, [v]) => roundToTick(rt, v)),
   'math.random': def('min?, max?, seed?', (_, [min = 0, max = 1, seed], s) => {
-    if (s.seed === null) s.seed = seed ?? Math.floor(Math.random() * 2 ** 32)
-    s.seed = (s.seed + 0x6D2B79F5) | 0
-    let t = Math.imul(s.seed ^ (s.seed >>> 15), 1 | s.seed)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return min + ((t ^ (t >>> 14)) >>> 0) / 2 ** 32 * (max - min)
+    s.seed ??= Number(BigInt.asUintN(48, BigInt(whole(seed, Math.floor(Math.random() * 2 ** 48))) ^ 25_214_903_917n))
+    const high = randomStep(s.seed)
+    s.seed = randomStep(high)
+    return min + (Math.floor(high / 2 ** 22) * 2 ** 27 + Math.floor(s.seed / 2 ** 21)) / 2 ** 53 * (max - min)
   }, () => ({ seed: null })),
 
   'color.new': def('color, transp', (_, [c, t]) => withTransparency(c, t)),
-  'color.rgb': def('red, green, blue, transp?', (_, [r, g, b, t = 0]) => isNa(r) || isNa(g) || isNa(b) ? NA : `#${byte(r)}${byte(g)}${byte(b)}${alphaOf(isNa(t) ? 0 : t)}`),
-  'color.r': def('color', (_, [c]) => isNa(c) ? NA : channel(c, 0)),
-  'color.g': def('color', (_, [c]) => isNa(c) ? NA : channel(c, 1)),
-  'color.b': def('color', (_, [c]) => isNa(c) ? NA : channel(c, 2)),
-  'color.t': def('color', (_, [c]) => isNa(c) ? NA : transparencyOf(c)),
-  'color.from_gradient': def('value, bottom_value, top_value, bottom_color, top_color', (_, [v, lo, hi, a, b]) => {
-    if (isNa(v) || isNa(lo) || isNa(hi) || isNa(a) || isNa(b)) return NA
-    const at = hi === lo ? (v >= hi ? 1 : 0) : Math.max(0, Math.min(1, (v - lo) / (hi - lo)))
-    return '#' + [0, 1, 2, 3].map(i => byte(channel(a, i) + (channel(b, i) - channel(a, i)) * at)).join('')
-  }),
+  'color.rgb': def('red, green, blue, transp?', (_, [r, g, b, t = 0]) => `#${[r, g, b].map(c => byte(whole(c, 0))).join('')}${alphaOf(isNa(t) ? 100 : t)}`),
+  'color.r': def('color', (_, [c]) => isNa(c) ? 0 : channel(c, 0)),
+  'color.g': def('color', (_, [c]) => isNa(c) ? 0 : channel(c, 1)),
+  'color.b': def('color', (_, [c]) => isNa(c) ? 0 : channel(c, 2)),
+  'color.t': def('color', (_, [c]) => isNa(c) ? 100 : transparencyOf(c)),
+  'color.from_gradient': def('value, bottom_value, top_value, bottom_color, top_color', (_, [v, lo, hi, a, b]) => gradient(v, lo, hi, a, b)),
 
   'str.tostring': def('value, format?', (rt, [v, f]) => toText(rt, v, f)),
   'str.tonumber': def('string', (_, [s]) => typeof s === 'string' && /^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*$/.test(s) ? Number(s) : NA),
-  'str.format': def('formatString, ...args', (rt, [f, ...args]) => formatMessage(rt, f, args)),
-  'str.format_time': def('time, format?, timezone?', (rt, [t, f = "yyyy-MM-dd'T'HH:mm:ssZ", tz = rt.market.timezone]) => isNa(t) ? 'NaN' : formatTime(t, f, tz)),
-  'str.length': def('string', (_, [s]) => isNa(s) ? 0 : s.length),
+  'str.format': def('formatString, ...args', (rt, [f, ...args]) => formatMessage(rt, textOf(f), args)),
+  'str.format_time': def('time, format?, timezone?', (rt, [t, f, tz]) => formatTime(whole(t, 0), textOf(f) || "yyyy-MM-dd'T'HH:mm:ssZ", textOf(tz) || rt.market.timezone)),
+  'str.length': str1(s => s.length),
   'str.lower': str1(s => s.toLowerCase()),
   'str.upper': str1(s => s.toUpperCase()),
   'str.trim': str1(s => s.trim()),
@@ -484,28 +642,40 @@ export const core: Builtins = {
   'str.startswith': str2('source, str', (a, b) => a.startsWith(b)),
   'str.endswith': str2('source, str', (a, b) => a.endsWith(b)),
   'str.pos': str2('source, str', (a, b) => a.includes(b) ? a.indexOf(b) : NA),
-  'str.match': str2('source, regex', (a, b) => new RegExp(b).exec(a)?.[0] ?? ''),
-  'str.split': str2('string, separator', (a, b) => new PineArray(a.split(b))),
-  'str.repeat': def('source, repeat, separator?', (_, [s, n, sep = '']) => isNa(s) ? NA : new Array<string>(Math.max(0, n)).fill(s).join(sep)),
-  'str.substring': def('source, begin_pos, end_pos?', (_, [s, a, b]) => isNa(s) ? NA : s.substring(a, b)),
-  'str.replace_all': def('source, target, replacement', (_, [s, a, b]) => isNa(s) ? NA : (s as string).split(a).join(b)),
-  'str.replace': def('source, target, replacement, occurrence?', (_, [s, a, b, n = 0]) => {
-    if (isNa(s)) return NA
-    let at = -1
-    for (let i = 0; i <= n; i++) {
-      at = (s as string).indexOf(a, at + 1)
+  'str.match': str2('source, regex', (a, b) => pattern(b).exec(a)?.[0] ?? ''),
+  'str.split': str2('string, separator', (a, b) => new PineArray(a === '' ? [''] : a.split(b))),
+  'str.repeat': def('source, repeat, separator?', (_, [s, n, sep]) => new Array<string>(Math.max(0, whole(n, 0))).fill(textOf(s)).join(textOf(sep))),
+  'str.substring': def('source, begin_pos, end_pos?', (_, [source, begin, end]) => {
+    const s = textOf(source)
+    const from = whole(begin, 0)
+    const to = whole(end, s.length)
+    if (from < 0) throw new PineError('str.substring() cannot begin before the text')
+    if (to < from && !isNa(end)) throw new PineError('str.substring() cannot end before it begins')
+    return s.slice(from, to)
+  }),
+  // No target is every place in the text: before, between and after the characters.
+  'str.replace_all': def('source, target, replacement', (_, [s, a, b]) => textOf(s).replaceAll(textOf(a), () => textOf(b))),
+  'str.replace': def('source, target, replacement, occurrence?', (_, [source, a, b, occurrence]) => {
+    const s = textOf(source)
+    const target = textOf(a)
+    const n = whole(occurrence, 0)
+    // No target is a place in the text.
+    let at = target === '' ? Math.min(n, s.length) : -1
+    for (let i = 0; target !== '' && i <= n; i++) {
+      at = s.indexOf(target, at + 1)
       if (at < 0) return s
     }
-    return s.slice(0, at) + b + s.slice(at + a.length)
+    return s.slice(0, at) + textOf(b) + s.slice(at + target.length)
   }),
 
   ...Object.fromEntries(Object.entries(CALENDAR).map(([name, read]) => [name, calendar(read)])),
-  time: def('timeframe, session?, timezone?, bars_back?, timeframe_bars_back?', (rt, args) => barTime(rt, args, false)),
-  time_close: def('timeframe, session?, timezone?, bars_back?, timeframe_bars_back?', (rt, args) => barTime(rt, args, true)),
+  time: def('timeframe?, session?, timezone?, bars_back?, timeframe_bars_back?', (rt, args) => barTime(rt, args, false)),
+  time_close: def('timeframe?, session?, timezone?, bars_back?, timeframe_bars_back?', (rt, args) => barTime(rt, args, true)),
   timestamp: def(['dateString', 'year, month, day, hour?, minute?, second?', 'timezone, year, month, day, hour?, minute?, second?'], (rt, args) => {
-    if (args.length === 1) return parseDate(args[0])
-    const [tz, y, m, d, h = 0, min = 0, s = 0] = typeof args[0] === 'string' ? args : [rt.market.timezone, ...args]
-    return fromLocal(Date.UTC(y, m - 1, d, h, min, s), tz)
+    if (args.length === 1) return parseDate(textOf(args[0]))
+    const [tz, ...parts] = typeof args[0] === 'string' ? args : [rt.market.timezone, ...args]
+    const [y, m, d, h, min, s] = [0, 1, 2, 3, 4, 5].map(i => whole(parts[i], 0))
+    return fromLocal(daysTo(y, m, d) * DAY + ((h * 60 + min) * 60 + s) * 1000, tz === '' ? rt.market.timezone : tz)
   }),
   'timeframe.in_seconds': def('timeframe?', (rt, [tf]) => timeframeSeconds(timeframeArg(rt, tf))),
   'timeframe.from_seconds': def('seconds', (_, [s]) => {
@@ -515,8 +685,8 @@ export const core: Builtins = {
     if (s < 2_628_003) return formatTimeframe({ unit: 'W', n: Math.ceil(s / 604_800) })
     return formatTimeframe({ unit: 'M', n: Math.ceil(s / 2_628_003) })
   }),
-  'timeframe.change': def('timeframe', (rt, [tf], s) => {
-    const start = barStart(rt.bars.time[rt.bar], timeframeArg(rt, tf), rt.market.timezone)
+  'timeframe.change': def('timeframe?', (rt, [tf], s) => {
+    const start = rt.startOf(rt.bar, timeframeArg(rt, tf))
     const changed = !isNa(s.start) && s.start !== start
     s.start = start
     return changed
@@ -524,7 +694,7 @@ export const core: Builtins = {
 
   'ticker.new': def('prefix, ticker, session?, adjustment?, backadjustment?, settlement_as_close?', (_, [prefix, ticker]) => isNa(prefix) || prefix === '' ? ticker : `${prefix}:${ticker}`),
   'ticker.modify': def('tickerid, session?, adjustment?, backadjustment?, settlement_as_close?', (_, [id]) => id),
-  'ticker.standard': def('symbol?', (rt, [id]) => id === undefined ? tickerId(rt) : plainTicker(id)),
+  'ticker.standard': def('symbol?', (rt, [id = tickerId(rt)]) => plainTicker(id)),
   'ticker.inherit': def('from_tickerid, symbol', (_, [from, id]) => String(from).slice(0, String(from).length - plainTicker(from).length) + plainTicker(id)),
   'ticker.heikinashi': def('symbol', (_, [id]) => `heikinashi#${id}`),
   'ticker.renko': def('symbol, style?, param?, request_wicks?, source?', (_, [id, style = 'ATR', param = 14, wicks = false, source = 'Close']) => `renko(${style},${param},${wicks},${source})#${id}`),
@@ -540,6 +710,22 @@ export const core: Builtins = {
   'chart.point.from_time': def('time, price', (_, [time, price]) => point(time, NA, price)),
   'chart.point.now': def('price?', (rt, [price = rt.bars.close[rt.bar]]) => point(rt.bars.time[rt.bar], rt.bar, price)),
   'chart.point.copy': def('id', (_, [id]) => (id as PineObject).copy())
+}
+
+const patterns = new Map<string, RegExp>()
+
+/** A regular expression as Java writes it. */
+function pattern (source: string): RegExp {
+  let regex = patterns.get(source)
+  if (regex === undefined) {
+    try {
+      regex = new RegExp(source.replace(/\\([\s\S])/g, (all, c: string) => c === 'z' || c === 'Z' ? '$' : c === 'A' ? '^' : all))
+    } catch {
+      throw new PineError(`'${source}' is not a regular expression`)
+    }
+    patterns.set(source, regex)
+  }
+  return regex
 }
 
 function point (time: Value, index: Value, price: Value): PineObject {

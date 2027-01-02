@@ -131,6 +131,31 @@ export default class IndicatorView extends CandleBarView {
     return null
   }
 
+  /** Whether something in this pane is drawn behind the candles. */
+  hasBackground (): boolean {
+    return this._backgroundIndicators().length > 0
+  }
+
+  private _backgroundIndicators (): Indicator[] {
+    const pane = this.getWidget().getPane()
+    if (!pane.getAxisComponent().isInCandle()) return []
+    return pane.getChart().getChartStore().getIndicatorsByPaneId(pane.getId()).filter(indicator => indicator.visible && isFunction(indicator.drawBehindCandles))
+  }
+
+  /** Draws what indicators have behind the candles, on a canvas that lies under them. */
+  drawBackground (ctx: CanvasRenderingContext2D): void {
+    const widget = this.getWidget()
+    const pane = widget.getPane()
+    const chart = pane.getChart()
+    const params = { ctx, chart, bounding: widget.getBounding(), xAxis: chart.getXAxisPane().getAxisComponent(), yAxis: pane.getAxisComponent() }
+    for (const indicator of this._backgroundIndicators()) {
+      ctx.save()
+      ctx.setLineDash([])
+      indicator.drawBehindCandles!({ ...params, indicator })
+      ctx.restore()
+    }
+  }
+
   override drawImp (ctx: CanvasRenderingContext2D): void {
     super.drawImp(ctx)
     const widget = this.getWidget()

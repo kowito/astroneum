@@ -9,6 +9,45 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
 
 ## [Unreleased]
 
+Pine scripts now give the results they give on TradingView. Indicators, text functions and the order simulator were
+compared with values and lists of trades exported from there. `docs/pine-script.md` lists what still differs.
+
+### Upgrade notes (from 0.6.0)
+
+- **Plots and drawings of a Pine script on the price pane are behind the candles**, as on TradingView. A script that
+  says `behind_chart=false` draws in front of them.
+- **Strategies can report other trades than before**, because the order simulator was written anew.
+- Scripts in a pane of their own show as many decimals as the price of the symbol, instead of four, unless they set
+  `precision`.
+- `astroneum/script` is 94 KB instead of 74 KB.
+
+### Added
+
+- Pine: `currency` in `request.security()`, at the daily rates of your datafeed.
+- Pine: `syminfo.*` in `request.security()` tells about the symbol that is asked for, such as its tick size and time
+  zone. It is looked up with `searchSymbols()`.
+- Pine: Heikin-Ashi charts. `chart.is_heikinashi` is true there, `ticker.standard()` and the plain ticker give the real
+  prices, and `fill_orders_on_standard_ohlc` fills the orders of a strategy at them.
+- Pine: `calc_bars_count`, `behind_chart`, and `indicator(timeframe=…)` with a timeframe below that of the chart.
+- `SymbolInfo.session`, `regularSession` and `minTick`: when the market trades, and the step of the price. Pine scripts
+  take the start and end of days and bars, `session.*` and `syminfo.mintick` from them.
+- `DataLoader.requestSymbol` and `DataLoader.barStyle`, and `standard` in `requestBars`, for those who use the engine
+  without `AstroneumChart`.
+- `drawBehindCandles`, for indicators of your own that draw between the grid and the candles.
+
+### Changed
+
+- Pine: orders, trailing stops, margin calls, fees and rounding follow TradingView's broker emulator. On live bars,
+  waiting orders are filled as soon as the price gets there.
+- Pine: columns and histograms in a pane of their own always show the line they stand on.
+
+### Fixed
+
+- Pine: moving averages and other running values, `na` in calculations, rounding, number and date patterns, arrays and
+  matrices differed from TradingView in details, such as the last digits or the first bars.
+- Pine: `varip` variables count the ticks of live bars only, and not those a strategy does not run on.
+- An indicator whose values are smaller than its precision was drawn as a flat line.
+
 ## [0.6.0] — 2027-01-02
 
 ### Highlights

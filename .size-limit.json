@@ -52,7 +52,7 @@
     "name": "astroneum/script",
     "path": "dist/entries/script.js",
     "import": "*",
-    "limit": "90 KB",
+    "limit": "100 KB",
     "ignore": ["react", "react-dom"]
   },
   {

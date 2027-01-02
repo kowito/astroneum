@@ -1,7 +1,7 @@
 import type { Runtime } from '../runtime'
 import { formatTimeframe } from '../time'
 import { NA, PineArray, PineError, PineObject, isNa, type Value } from '../values'
-import { minTick, tickerId } from './core'
+import { minTick, plainTicker, tickerId } from './core'
 import { def, type Builtins } from './define'
 
 // ---------------------------------------------------------------------------
@@ -21,7 +21,7 @@ const part = (v: Value): string => String(v).replace(/^(earnings|dividends|split
 
 /** Events of a company, which a datafeed can serve as daily bars of a ticker like `EARNINGS:AAPL:actual`. */
 const events = (kind: 'earnings' | 'dividends' | 'splits', fallback: string) =>
-  (rt: Runtime, [ticker, field, gaps]: Value[]): Value => feed(rt, `${kind.toUpperCase()}:${ticker}:${isNa(field) ? fallback : part(field)}`, '1D', gaps, `data on ${kind}`)
+  (rt: Runtime, [ticker, field, gaps]: Value[]): Value => feed(rt, `${kind.toUpperCase()}:${plainTicker(ticker)}:${isNa(field) ? fallback : part(field)}`, '1D', gaps, `data on ${kind}`)
 
 // ---------------------------------------------------------------------------
 // Volume footprints
@@ -83,7 +83,7 @@ export const requests: Builtins = {
   'request.dividends': def('ticker, field?, gaps?, lookahead?, ignore_invalid_symbol?, currency?', events('dividends', 'gross')),
   'request.splits': def('ticker, field, gaps?, lookahead?, ignore_invalid_symbol?', events('splits', 'numerator')),
   'request.financial': def('symbol, financial_id, period, gaps?, ignore_invalid_symbol?, currency?', (rt, [symbol, id, period, gaps]) =>
-    feed(rt, `FINANCIAL:${symbol === '' ? tickerId(rt) : symbol}:${id}:${period}`, '1D', gaps, 'financial data')),
+    feed(rt, `FINANCIAL:${plainTicker(symbol === '' ? tickerId(rt) : symbol)}:${id}:${period}`, '1D', gaps, 'financial data')),
   'request.economic': def('country_code, field, gaps?, ignore_invalid_symbol?', (rt, [country, field, gaps]) =>
     feed(rt, `ECONOMICS:${country}${field}`, '1D', gaps, 'economic data')),
   'request.quandl': def('ticker, gaps?, index?, ignore_invalid_symbol?', (rt, [ticker, gaps, index = 0]) =>
