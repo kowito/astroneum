@@ -12,9 +12,7 @@ TradingView-class features, zero licensing fees, and MIT license.
 
 **[Website](https://kowito.github.io/astroneum/) · [Live demo](https://kowito.github.io/astroneum/demo/)**
 
-![Astroneum chart — dark theme with EMA, MACD, RSI and volume indicators](screenshort-1.png)
-
-![Astroneum chart — dark theme with multi-pane indicators](screenshort-2.png)
+![Astroneum: trading charts for React, with live prices, 51 indicators, 35 drawing tools, 8 live chart types and 18 languages. 16 live charts take 10 ms of work per frame, and one frame at 60 fps has 16.7 ms. Pine Script versions 1 to 6 run on the chart.](docs/images/infographic.png)
 
 ## What's new in 0.6
 
@@ -62,7 +60,7 @@ The [changelog](https://github.com/kowito/astroneum/blob/main/CHANGELOG.md) list
 - **Multi-chart grid** (2/4/8/16 panes) and **multi-period stacked layout** (e.g. 4H + 1H + 15m)
 
 ### Indicators & Analysis
-- **50 built-in indicators** — SMA, EMA, MACD, RSI, KDJ, Bollinger Bands, Ichimoku, SuperTrend, and more
+- **51 built-in indicators** — SMA, EMA, MACD, RSI, KDJ, Bollinger Bands, Ichimoku, SuperTrend, and more
 - **Volume Profile** — horizontal histogram with POC, Value Area, and price-level bucketing
 - **ZigZag + auto pattern detection** — swing highs/lows, support/resistance clustering
 - **Depth of Market** — bid/ask volume ladder visualization
@@ -108,9 +106,13 @@ The [changelog](https://github.com/kowito/astroneum/blob/main/CHANGELOG.md) list
 - **9 tree-shakeable subpath exports** — import only what you need
 - **18 languages** — lazy-loaded on demand, dark/light/high-contrast themes
 - **SSR-safe** — `'use client'` on every entry, Next.js App Router compatible
-- **MIT license** — no usage limits, no watermark, no "Powered by" branding
+- **MIT license** — no usage limits and no "Powered by" branding; the `watermark` prop replaces the faint logo behind the candles, and `watermark=""` removes it
 
 ---
+
+![Astroneum chart — dark theme with EMA, volume, MACD and RSI indicators](screenshort-1.png)
+
+![Astroneum chart — dark theme with Ichimoku, volume, KDJ and OBV indicators](screenshort-2.png)
 
 ### Chart type demos
 
@@ -271,3 +273,6 @@ The library ships with `'use client'` built in — no extra directive needed.
 ## License
 
 MIT — use it anywhere, no fees, no limits, no branding requirement.
+
+The chart engine and the dialogs are based on KLineChart and KLineChart Pro, and the mouse and touch handling on TradingView
+Lightweight Charts. Those parts are under the Apache License 2.0; see [NOTICE](https://github.com/kowito/astroneum/blob/main/NOTICE).

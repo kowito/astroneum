@@ -20,7 +20,6 @@ export interface LiveChartProps {
   mainIndicators?: IndicatorDef[]
   subIndicators?: string[]
   historyCache?: ComponentProps<typeof AstroneumChart>['historyCache']
-  drawingBar?: boolean
   height?: number
   /** Mount at once instead of when scrolled near the viewport. */
   eager?: boolean
@@ -34,7 +33,7 @@ const DEFAULT_PERIOD: Period = { multiplier: 1, timespan: 'minute', text: '1m' }
  * The ref is the chart's handle (setSymbol, setPeriod, ...).
  */
 const LiveChart = forwardRef<AstroneumHandle, LiveChartProps>(function LiveChart(props, ref) {
-  const { datafeed, symbol, period = DEFAULT_PERIOD, theme = 'dark', styles, mainIndicators, subIndicators, historyCache, drawingBar = false, height = 420, eager = false } = props
+  const { datafeed, symbol, period = DEFAULT_PERIOD, theme = 'dark', styles, mainIndicators, subIndicators, historyCache, height = 420, eager = false } = props
   return (
     <LazyMount className="dc-live" height={height} eager={eager}>
       <AstroneumChart
@@ -43,11 +42,12 @@ const LiveChart = forwardRef<AstroneumHandle, LiveChartProps>(function LiveChart
         period={period}
         datafeed={datafeed}
         theme={theme}
+        timezone="Etc/UTC"
         styles={styles}
         mainIndicators={mainIndicators}
         subIndicators={subIndicators}
         historyCache={historyCache}
-        drawingBarVisible={drawingBar}
+        drawingBarVisible={false}
         style={{ width: '100%', height: '100%' }}
       />
     </LazyMount>

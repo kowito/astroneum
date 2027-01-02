@@ -8,17 +8,24 @@ const MINUTE = 60_000
 const symbol: SymbolInfo = { ticker: 'DEMO', name: 'Demo market', pricePrecision: 2 }
 const period: Period = { multiplier: 1, timespan: 'minute', text: '1m' }
 
-let price = 100
-function nextBar(timestamp: number): CandleData {
-  const open = price
-  price = Math.max(1, price + (Math.random() - 0.5) * 2)
+// The price at any moment. It depends only on the time, so older bars that
+// load later fit the ones that are already there.
+function priceAt(time: number): number {
+  const minutes = time / MINUTE
+  return 100 + 5 * Math.sin(minutes / 97) + 2 * Math.sin(minutes / 23) + Math.sin(minutes / 3.7) + 0.4 * Math.sin(minutes * 31)
+}
+
+// The bar of one minute, as far as it has come by now.
+function barAt(start: number): CandleData {
+  const end = Math.min(start + MINUTE, Date.now())
+  const prices = Array.from({ length: 13 }, (_, i) => priceAt(start + (end - start) * (i / 12)))
   return {
-    timestamp,
-    open,
-    high: Math.max(open, price) + Math.random() * 0.4,
-    low: Math.min(open, price) - Math.random() * 0.4,
-    close: price,
-    volume: Math.round(Math.random() * 1000),
+    timestamp: start,
+    open: prices[0],
+    high: Math.max(...prices),
+    low: Math.min(...prices),
+    close: prices[12],
+    volume: Math.round((end - start) * (1.2 + Math.sin(start)) / 100),
   }
 }
 
@@ -31,23 +38,14 @@ const datafeed: Datafeed = {
   // Called with a time range. Return bars inside it, oldest first.
   getHistoryData: async (_symbol, _period, from, to) => {
     const bars: CandleData[] = []
-    for (let t = Math.ceil(from / MINUTE) * MINUTE; t <= to; t += MINUTE) bars.push(nextBar(t))
+    const last = Math.min(to, Date.now())
+    for (let t = Math.ceil(from / MINUTE) * MINUTE; t <= last; t += MINUTE) bars.push(barAt(t))
     return bars
   },
 
   // Send a bar every second. Same minute = update it; new minute = new bar.
   subscribe: (_symbol, _period, callback) => {
-    let last = nextBar(Math.floor(Date.now() / MINUTE) * MINUTE)
-    timer = setInterval(() => {
-      const minute = Math.floor(Date.now() / MINUTE) * MINUTE
-      if (minute > last.timestamp) {
-        last = nextBar(minute)
-      } else {
-        price = Math.max(1, price + (Math.random() - 0.5))
-        last = { ...last, close: price, high: Math.max(last.high, price), low: Math.min(last.low, price) }
-      }
-      callback(last)
-    }, 1000)
+    timer = setInterval(() => callback(barAt(Math.floor(Date.now() / MINUTE) * MINUTE)), 1000)
   },
 
   unsubscribe: () => clearInterval(timer),
@@ -58,6 +56,7 @@ export default function App() {
     <AstroneumChart
       symbol={symbol}
       period={period}
+      periods={[period]} // the datafeed only makes 1-minute bars
       datafeed={datafeed}
       theme="dark"
       style={{ width: '100%', height: 360 }}

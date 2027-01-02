@@ -76,12 +76,9 @@ export type MockEvent =
 export interface MockOptions {
   /** Called for every call the chart makes, and every bar sent back. */
   onEvent?: (event: MockEvent) => void
-  /** Milliseconds between live updates. Default 700. */
-  tickMs?: number
 }
 
 export function createMockDatafeed(options: MockOptions = {}): Datafeed {
-  const tickMs = options.tickMs ?? 700
   const emit = options.onEvent ?? (() => undefined)
   const timers = new Map<string, ReturnType<typeof setInterval>>()
   const key = (symbol: SymbolInfo, period: Period): string => `${symbol.ticker}|${period.text}`
@@ -126,7 +123,7 @@ export function createMockDatafeed(options: MockOptions = {}): Datafeed {
         bar = { ...bar, close, high: Math.max(bar.high, close), low: Math.min(bar.low, close), volume: (bar.volume ?? 0) + 6 }
         emit({ kind: 'tick', symbol: symbol.ticker, timestamp: bar.timestamp, close, newBar })
         callback(bar)
-      }, tickMs))
+      }, 700))
     },
 
     unsubscribe (symbol, period) {

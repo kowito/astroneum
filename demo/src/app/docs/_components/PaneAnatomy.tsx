@@ -12,12 +12,12 @@ interface Part {
 }
 
 const PARTS: Part[] = [
-  { id: 'period', title: 'Period bar', text: 'The timeframe buttons, plus the buttons for indicators, timezone, settings, screenshots and alerts.', code: `period={{ multiplier: 1, timespan: 'hour', text: '1H' }}\nperiods={[...]}   // which timeframes to offer` },
+  { id: 'period', title: 'Period bar', text: 'The timeframe buttons, plus the buttons for indicators, scripts, timezone, settings, screenshots, alerts and full screen.', code: `period={{ multiplier: 1, timespan: 'hour', text: '1H' }}\nperiods={[...]}   // which timeframes to offer` },
   { id: 'tools', title: 'Drawing bar', text: 'Trend lines, Fibonacci, Gann, pitchforks, the measure tool and more. Pick a tool, then click on the chart.', code: 'drawingBarVisible={false}   // hide it' },
   { id: 'main', title: 'Main pane', text: 'The price chart: candles or a line, the overlay indicators such as EMA, and the drawings you make.', code: `styles={{ candle: { type: 'line' } }}\nmainIndicators={[{ name: 'EMA' }]}` },
-  { id: 'price', title: 'Price axis', text: 'Fits itself to the prices you can see. It can be normal, logarithmic or percentage.', code: `styles={{ yAxis: { type: 'log' } }}` },
+  { id: 'price', title: 'Price axis', text: 'Fits itself to the prices you can see. It can be normal, logarithmic or percentage.', code: `priceScale="log"   // or 'linear', 'percent'` },
   { id: 'sub', title: 'Sub-panes', text: 'One pane for each sub-indicator, each with its own scale. Drag the divider between panes to resize.', code: `subIndicators={['VOL', 'RSI']}` },
-  { id: 'time', title: 'Time axis', text: 'Shared by every pane, so panning and zooming move them all together. It uses your timezone.', code: `timezone="Asia/Bangkok"\nchart.setTimezone('America/New_York')` },
+  { id: 'time', title: 'Time axis', text: 'Shared by every pane, so panning and zooming move them all together. You choose its time zone.', code: `timezone="Asia/Bangkok"\nchart.setTimezone('America/New_York')` },
 ]
 
 /** An annotated sketch of the chart. Hover or focus a part to see what it is and which prop controls it. */

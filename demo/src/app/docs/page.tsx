@@ -35,15 +35,15 @@ export default function OverviewPage() {
     <>
       <h1>Astroneum documentation</h1>
       <p className="dc-lead">
-        Astroneum is a React charting library for financial data: candlesticks and eight other chart
-        types, about 50 indicators, drawing tools and live updates. These guides use real charts you
+        Astroneum is a React charting library for financial data: candlesticks and seven other chart
+        types, about 50 indicators, <Link href="/docs/indicators/">Pine Script</Link>, drawing tools and live updates. These guides use real charts you
         can drag, zoom and click, so you see what each setting does.
       </p>
 
       <h2 id="pick-a-path">Where to start</h2>
       <DocCards pages={guides} />
 
-      <h2 id="a-chart-in-twelve-lines">A chart in twelve lines</h2>
+      <h2 id="a-chart-in-a-few-lines">A chart in a few lines</h2>
       <p>
         This is the whole component. The chart on the right is it, running on a simulated market. It
         updates every second; drag it to pan, scroll to zoom.

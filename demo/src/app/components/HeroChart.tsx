@@ -1,14 +1,14 @@
 'use client'
 
 import 'astroneum/style.css'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import {
   AstroneumChart,
-  DATAFEED_ERROR_EVENT,
-  STANDARD_CRYPTO_SYMBOLS,
   createStandardCryptoDatafeed,
   type Period,
 } from 'astroneum'
+
+import { LIVE_SYMBOL, PERIODS, useLivePricesFailed } from '../../livePrices'
 
 const PERIOD: Period = { multiplier: 1, timespan: 'minute', text: '1m' }
 const STYLES = { candle: { type: 'area' as const } }
@@ -16,19 +16,14 @@ const STYLES = { candle: { type: 'area' as const } }
 /** A live BTC area chart for the home page: no indicators, no drawing bar. */
 export default function HeroChart() {
   const datafeed = useMemo(() => createStandardCryptoDatafeed({ smoothingDuration: 320 }), [])
-  const [unavailable, setUnavailable] = useState(false)
-
-  useEffect(() => {
-    const onError = (): void => { setUnavailable(true) }
-    window.addEventListener(DATAFEED_ERROR_EVENT, onError)
-    return () => { window.removeEventListener(DATAFEED_ERROR_EVENT, onError) }
-  }, [])
+  const unavailable = useLivePricesFailed()
 
   return (
     <>
       <AstroneumChart
-        symbol={STANDARD_CRYPTO_SYMBOLS[0]}
+        symbol={LIVE_SYMBOL}
         period={PERIOD}
+        periods={PERIODS}
         datafeed={datafeed}
         theme="dark"
         styles={STYLES}

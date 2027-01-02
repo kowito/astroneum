@@ -1,0 +1,100 @@
+<!doctype html>
+<!--
+  Source of infographic.png, the picture at the top of the README. After a change of the numbers, in this folder:
+
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --hide-scrollbars \
+      --force-device-scale-factor=1.5 --window-size=1200,1469 --screenshot=infographic.png infographic.html
+
+  The times per frame are those of the table "What's new in 0.6" in the README. The download is the first line of `pnpm size`.
+-->
+<html lang="en">
+<meta charset="utf-8">
+<title>Astroneum in one picture</title>
+<style>
+  :root { --bg: #0d0e12; --panel: #161b22; --border: #30363d; --text: #e6edf3; --muted: #9aa4af; --accent: #58a6ff }
+  * { box-sizing: border-box; margin: 0 }
+  body { width: 1200px; padding: 48px; background: var(--bg); color: var(--text); font: 20px/1.45 -apple-system, 'Segoe UI', Roboto, sans-serif }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace }
+  header { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 32px }
+  .name { color: var(--accent); font-size: 30px; font-weight: 700; line-height: 1.2 }
+  h1 { font-size: 54px; line-height: 1.1; letter-spacing: -.02em; margin: 6px 0 12px }
+  .lead { color: var(--muted); font-size: 23px }
+  .install { padding: 14px 22px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); font-size: 21px; white-space: nowrap }
+  .chart { display: block; width: 100%; border: 1px solid var(--border); border-radius: 12px }
+  .counts { display: grid; grid-template-columns: repeat(4, 1fr); margin: 28px 0 30px }
+  .counts b { display: block; font-size: 50px; line-height: 1.1; font-weight: 650 }
+  .counts span { color: var(--muted) }
+  .panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px }
+  section { padding: 26px 28px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel) }
+  h2 { font-size: 25px; line-height: 1.25; margin-bottom: 4px }
+  section p { color: var(--muted); font-size: 18px }
+  /* 22 px for each millisecond. */
+  .plot { position: relative; margin: 16px 0 12px; padding: 30px 0 6px 92px }
+  .bar { display: flex; align-items: center; height: 38px; font-size: 19px; font-weight: 600 }
+  .bar i { height: 20px; margin-right: 10px; border-radius: 0 4px 4px 0; background: var(--accent) }
+  .bar span { position: absolute; left: 0; font-weight: 400; font-size: 18px }
+  .limit { position: absolute; top: 28px; bottom: 0; left: calc(92px + 16.7 * 22px); border-left: 1.5px dashed var(--muted) }
+  .limit em { position: absolute; bottom: 100%; right: 0; font-style: normal; font-size: 17px; line-height: 26px; color: var(--muted); white-space: nowrap }
+  .axis { position: absolute; top: 30px; bottom: 0; left: 92px; border-left: 1px solid var(--border) }
+  section .note { font-size: 16px; line-height: 1.4 }
+  pre { margin-top: 16px; padding: 16px 18px; border-radius: 8px; background: var(--bg); font-size: 18px; line-height: 1.65 }
+  pre b { font-weight: 400; color: var(--accent) }
+  .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; margin: 30px 0 28px }
+  .facts h3 { font-size: 20px }
+  .facts p { color: var(--muted); font-size: 18px }
+  footer { display: flex; justify-content: space-between; padding-top: 22px; border-top: 1px solid var(--border); font-size: 19px }
+  footer span { color: var(--muted) }
+</style>
+
+<header>
+  <div>
+    <div class="name">Astroneum</div>
+    <h1>Trading charts for React</h1>
+    <div class="lead">Live prices, indicators, drawing tools and Pine Script in one component</div>
+  </div>
+  <code class="install">npm install astroneum</code>
+</header>
+
+<img class="chart" src="infographic-chart.webp" alt="">
+
+<div class="counts">
+  <div><b>51</b><span>built-in indicators</span></div>
+  <div><b>35</b><span>drawing tools</span></div>
+  <div><b>8</b><span>live chart types</span></div>
+  <div><b>18</b><span>languages</span></div>
+</div>
+
+<div class="panels">
+  <section>
+    <h2>16 live charts fit in one frame</h2>
+    <p>Work per frame while every chart gets a new price</p>
+    <div class="plot">
+      <div class="axis"></div>
+      <div class="limit"><em>one frame at 60 fps: 16.7 ms</em></div>
+      <div class="bar"><span>1 chart</span><i style="width: calc(3.1 * 22px)"></i>3.1 ms</div>
+      <div class="bar"><span>16 charts</span><i style="width: calc(10 * 22px)"></i>10 ms</div>
+    </div>
+    <p class="note">Version 0.6.0 in headless Chrome on an Apple M3 Pro, 20,000 bars and 5 indicators per chart</p>
+  </section>
+  <section>
+    <h2>Runs Pine Script, versions 1 to 6</h2>
+    <p>Paste an indicator or a strategy, and it runs on the chart</p>
+<pre><b>//@version=6</b>
+indicator("My average", overlay = true)
+length = input.int(20, "Length")
+plot(ta.ema(close, length), "EMA")</pre>
+  </section>
+</div>
+
+<div class="facts">
+  <div><h3>Your data or a ready feed</h3><p>Binance, Bitget, OKX and Polygon.io, or your own with four methods.</p></div>
+  <div><h3>Drawn on the GPU</h3><p>WebGPU where the browser has it, otherwise WebGL2 or Canvas2D.</p></div>
+  <div><h3>Small and typed</h3><p>95 KB compressed, without React. Has types and works with Next.js.</p></div>
+</div>
+
+<footer>
+  <div>kowito.github.io/astroneum</div>
+  <span>Open source, MIT license</span>
+  <div>github.com/kowito/astroneum</div>
+</footer>
+</html>

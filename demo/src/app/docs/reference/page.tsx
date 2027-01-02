@@ -27,7 +27,7 @@ export default function ReferencePage() {
           <tr><td><code>symbol</code></td><td><code>SymbolInfo</code></td><td>The symbol to show. <strong>Required.</strong></td></tr>
           <tr><td><code>period</code></td><td><code>Period</code></td><td>The timeframe, e.g. <code>{'{ multiplier: 1, timespan: \'hour\', text: \'1H\' }'}</code>. <strong>Required.</strong></td></tr>
           <tr><td><code>datafeed</code></td><td><code>Datafeed</code></td><td>Where bars come from. <strong>Required.</strong> Read when the chart mounts, so use a new <code>key</code> to change it.</td></tr>
-          <tr><td><code>theme</code></td><td><code>&apos;dark&apos; | &apos;light&apos;</code></td><td>The theme. Follows the operating system if left out.</td></tr>
+          <tr><td><code>theme</code></td><td><code>&apos;dark&apos; | &apos;light&apos; | &apos;high-contrast&apos;</code></td><td>The theme. Follows the operating system if left out.</td></tr>
           <tr><td><code>styles</code></td><td><code>DeepPartial&lt;Styles&gt;</code></td><td>Style overrides, including the chart type: <code>{'{ candle: { type: \'line\' } }'}</code>. Applies live.</td></tr>
           <tr><td><code>mainIndicators</code></td><td><code>{'{ name, calcParams? }[]'}</code></td><td>Indicators drawn on the price chart. EMA 7, 25 and 99 if left out. Follows changes.</td></tr>
           <tr><td><code>subIndicators</code></td><td><code>string[]</code></td><td>Indicators in their own panes (<code>[&apos;VOL&apos;]</code> by default). Follows changes.</td></tr>
@@ -41,7 +41,7 @@ export default function ReferencePage() {
           <tr><td><code>priceScale</code></td><td><code>&apos;linear&apos; | &apos;log&apos; | &apos;percent&apos;</code></td><td>How the price axis is scaled.</td></tr>
           <tr><td><code>watermark</code></td><td><code>string | Node</code></td><td>What is drawn faintly behind the bars. The Astroneum logo if left out.</td></tr>
           <tr><td><code>ariaLabel</code></td><td><code>string</code></td><td>The label a screen reader announces for the chart. Used with <code>accessible</code>.</td></tr>
-          <tr><td><code>barStyle</code></td><td><code>&apos;candle&apos; | &apos;heikin_ashi&apos;</code></td><td>Converts <em>history</em> only. For a live Heikin-Ashi chart use <code>createTransformedDatafeed</code>.</td></tr>
+          <tr><td><code>barStyle</code></td><td><code>&apos;candle&apos; | &apos;heikin_ashi&apos;</code></td><td>Shows the bars as Heikin-Ashi, live updates included.</td></tr>
           <tr><td><code>style</code>, <code>className</code></td><td></td><td>Sizing and styling of the container. Give it a height.</td></tr>
         </tbody>
       </table>
