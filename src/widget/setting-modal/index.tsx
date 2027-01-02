@@ -61,6 +61,7 @@ const SettingModal: Component<SettingModalProps> = props => {
             case 'select': {
               component = (
                 <Select
+                  label={option.text}
                   style={{ width: '120px' }}
                   value={i18n(value as string, props.locale)}
                   dataSource={option.dataSource}
@@ -75,6 +76,7 @@ const SettingModal: Component<SettingModalProps> = props => {
               const open = !!value
               component = (
                 <Switch
+                  label={option.text}
                   open={open}
                   onChange={() => {
                     const newValue = !open

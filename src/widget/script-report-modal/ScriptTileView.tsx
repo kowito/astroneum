@@ -51,7 +51,7 @@ const TableTile: Component<{ tile: ScriptTable, precision: number }> = ({ tile, 
               {headers.map((h, c) => !h.shown ? null : (
                 <th key={c} scope="col" aria-sort={sort?.column !== c ? undefined : sort.down ? 'descending' : 'ascending'}>
                   {h.sortable
-                    ? <button onClick={() => { setSort({ column: c, down: sort?.column === c && !sort.down }) }}>{h.title}<span aria-hidden="true">{sort?.column !== c ? ' ↕' : sort.down ? ' ↓' : ' ↑'}</span></button>
+                    ? <button type="button" onClick={() => { setSort({ column: c, down: sort?.column === c && !sort.down }) }}>{h.title}<span aria-hidden="true">{sort?.column !== c ? ' ↕' : sort.down ? ' ↓' : ' ↑'}</span></button>
                     : h.title}
                 </th>
               ))}

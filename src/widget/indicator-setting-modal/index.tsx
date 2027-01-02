@@ -2,115 +2,108 @@ import { useState } from 'react'
 
 import { type Component } from '@/react-shared'
 
-import { utils } from '@/engine'
-
 import { Modal, Input, Switch } from '@/component'
 
 import i18n from '@/i18n'
 
-import data from './data'
-import type { IndicatorParamConfig } from './types'
+import { getParamConfigs, readFields } from './data'
 import type { LineStyleEntry } from '@/store/uiStore'
 
 export interface IndicatorSettingModalProps {
   locale: string
-  params: { indicatorName: string, paneId: string, calcParams: number[], lineStyles: LineStyleEntry[] }
+  /** `lineNames` has an entry for each line that the indicator draws now. */
+  params: { indicatorName: string, calcParams: unknown[], lineNames: string[], lineStyles: LineStyleEntry[] }
   onClose: () => void
-  onConfirm: (calcParams: number[], lineStyles: LineStyleEntry[]) => void
+  onConfirm: (calcParams: unknown[], lineStyles: LineStyleEntry[]) => void
 }
 
 const IndicatorSettingModal: Component<IndicatorSettingModalProps> = props => {
-  const [calcParams, setCalcParams] = useState<(number | string)[]>(utils.clone(props.params.calcParams))
-  const [lineStyles, setLineStyles] = useState<LineStyleEntry[]>(utils.clone(props.params.lineStyles))
+  const { indicatorName, lineNames } = props.params
+  const [calcParams, setCalcParams] = useState<unknown[]>([...props.params.calcParams])
+  const [lineStyles, setLineStyles] = useState<LineStyleEntry[]>(props.params.lineStyles)
+  const [configs] = useState(() => getParamConfigs(indicatorName, props.params.calcParams))
 
-  const getConfig = (name: string): IndicatorParamConfig[] => (data[name] ?? [])
+  const hasLinePeriods = configs.some(({ line }) => line)
 
-  const hasLineStyles = () => props.params.lineStyles.length > 0
+  const renderStyle = (index: number, label: string) => {
+    const lineStyle = lineStyles[index]
+    if (lineStyle === undefined) return null
+    const change = (style: Partial<LineStyleEntry>): void => {
+      setLineStyles(lineStyles.map((old, i) => i === index ? { ...old, ...style } : old))
+    }
+    return (
+      <>
+        <input
+          type="color"
+          aria-label={`${label}: ${i18n('color', props.locale)}`}
+          className="astroneum-indicator-setting-modal-color"
+          value={lineStyle.color}
+          onInput={inputEvent => { change({ color: inputEvent.currentTarget.value }) }}/>
+        <Switch
+          label={`${label}: ${i18n('show', props.locale)}`}
+          open={lineStyle.show}
+          onChange={() => { change({ show: !lineStyle.show }) }}/>
+      </>
+    )
+  }
+
+  const lineHeader = (title: string) => (
+    <div className="astroneum-indicator-setting-modal-header">
+      <span>{title}</span>
+      <span>{i18n('color', props.locale)}</span>
+      <span>{i18n('show', props.locale)}</span>
+    </div>
+  )
 
   return (
     <Modal
-      title={props.params.indicatorName}
+      title={indicatorName}
       width={360}
       buttons={[
         {
           type: 'confirm',
           children: i18n('confirm', props.locale),
           onClick: () => {
-            const config = getConfig(props.params.indicatorName)
-            const params: number[] = []
-            // Clearing the period of a line removes the line. The ones after it
-            // move up and keep their own style.
-            const keptStyles = [...lineStyles]
-            const removedStyles: LineStyleEntry[] = []
-            calcParams.forEach((param, i) => {
-              if (utils.isValid(param) && param !== '') {
-                params.push(Number(param))
-              } else if (config[i]?.default !== undefined) {
-                params.push(config[i].default)
-              } else {
-                removedStyles.push(...keptStyles.splice(params.length, 1))
-              }
-            })
-            props.onConfirm(params, [...keptStyles, ...removedStyles])
+            const fields = readFields(configs, calcParams, lineStyles)
+            props.onConfirm(fields.calcParams, fields.lineStyles)
             props.onClose()
           }
         }
       ]}
       onClose={props.onClose}>
       <div className="astroneum-indicator-setting-modal-content">
-        {hasLineStyles() && (
-          <div className="astroneum-indicator-setting-modal-header">
-            <span>{i18n('period', props.locale)}</span>
-            <span>{i18n('color', props.locale)}</span>
-            <span>{i18n('show', props.locale)}</span>
-          </div>
-        )}
-        {getConfig(props.params.indicatorName).map((configItem, configIndex) => {
-          const lineStyle = hasLineStyles() ? lineStyles[configIndex] : undefined
+        {hasLinePeriods && lineHeader(i18n('period', props.locale))}
+        {configs.map((config, index) => {
+          const label = i18n(config.paramNameKey, props.locale)
           return (
-            <div key={configIndex} className="astroneum-indicator-setting-modal-row">
-              <span className="astroneum-indicator-setting-modal-label">{i18n(configItem.paramNameKey, props.locale)}</span>
+            <div key={index} className="astroneum-indicator-setting-modal-row">
+              <span className="astroneum-indicator-setting-modal-label">{label}</span>
               <Input
-                style={{ width: hasLineStyles() ? '80px' : '200px' }}
-                value={calcParams[configIndex] ?? ''}
-                precision={configItem.precision}
-                min={configItem.min}
+                style={{ width: config.line ? '80px' : '180px' }}
+                label={label}
+                value={(calcParams[index] ?? '') as string | number}
+                precision={config.precision}
+                min={config.min}
                 onChange={value => {
-                  const params = utils.clone(calcParams)
-                  params[configIndex] = value
-                  setCalcParams(params)
+                  const next = [...calcParams]
+                  next[index] = value
+                  setCalcParams(next)
                 }}/>
-              {lineStyle && (
-                <>
-                  <input
-                    type="color"
-                    className="astroneum-indicator-setting-modal-color"
-                    value={lineStyle.color}
-                    onInput={inputEvent => {
-                      const next = utils.clone(lineStyles)
-                      const nextLineStyle = next[configIndex]
-                      if (!nextLineStyle) {
-                        return
-                      }
-                      nextLineStyle.color = inputEvent.currentTarget.value
-                      setLineStyles(next)
-                    }}/>
-                  <Switch
-                    open={lineStyle.show}
-                    onChange={() => {
-                      const next = utils.clone(lineStyles)
-                      const nextLineStyle = next[configIndex]
-                      if (!nextLineStyle) {
-                        return
-                      }
-                      nextLineStyle.show = !nextLineStyle.show
-                      setLineStyles(next)
-                    }}/>
-                </>
-              )}
+              {config.line && renderStyle(index, label)}
             </div>
           )
         })}
+        {!hasLinePeriods && lineNames.length > 0 && (
+          <>
+            {lineHeader('')}
+            {lineNames.map((name, index) => (
+              <div key={index} className="astroneum-indicator-setting-modal-row">
+                <span className="astroneum-indicator-setting-modal-label">{name}</span>
+                {renderStyle(index, name)}
+              </div>
+            ))}
+          </>
+        )}
       </div>
     </Modal>
   )

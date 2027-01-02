@@ -66,20 +66,11 @@ export default abstract class DrawPane<C extends Axis = Axis> extends Pane {
       ...this._options.axis,
       name: this._options.axis.name ?? 'normal'
     })
-    let container: Nullable<HTMLElement> = null
-    let cursor = 'default'
-    if (this.getId() === PaneIdConstants.X_AXIS) {
-      container = this.getMainWidget().getContainer()
-      cursor = 'ew-resize'
-    } else {
-      container = this.getYAxisWidget()!.getContainer()
-      cursor = 'ns-resize'
-    }
-    if (this._options.axis.scrollZoomEnabled ?? true) {
-      container.style.cursor = cursor
-    } else {
-      container.style.cursor = 'default'
-    }
+    const isXAxis = this.getId() === PaneIdConstants.X_AXIS
+    const widget = isXAxis ? this.getMainWidget() : this.getYAxisWidget()!
+    const resizable = this._options.axis.scrollZoomEnabled ?? true
+    // Through the widget, which goes back to this cursor after showing another one.
+    widget.setCursor(resizable ? (isXAxis ? 'ew-resize' : 'ns-resize') : 'default')
     return this
   }
 

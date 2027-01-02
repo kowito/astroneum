@@ -46,10 +46,11 @@
     left: 0;
     width: 100%;
     top: calc(100% + 2px);
-    transition: transform .15s, opacity .15s;
+    transition: transform .15s, opacity .15s, visibility .15s;
     transform: scaleY(0);
     transform-origin: top;
     opacity: 0;
+    visibility: hidden;
     z-index: 100;
     border-radius: 4px;
     max-height: 200px;
@@ -70,7 +71,7 @@
         transition: background-color .12s;
         &:first-child { border-top-left-radius: 4px; border-top-right-radius: 4px; }
         &:last-child { border-bottom-left-radius: 4px; border-bottom-right-radius: 4px; }
-        &:hover {
+        &:hover, &.active {
           background-color: var(--astroneum-hover-background-color);
         }
       }
@@ -108,5 +109,6 @@
   .drop-down-container {
     transform: scaleY(1) !important;
     opacity: 1 !important;
+    visibility: visible;
   }
 }

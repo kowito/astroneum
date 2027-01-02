@@ -116,7 +116,7 @@ export default defineConfig({
   minify,
   deps: { neverBundle: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime'] },
   alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
-  loader: { '.svg': 'text', '.less': 'empty' },
+  loader: { '.svg': 'text' },
   // tsconfig.json has its own JSX settings for type checking, so say that the
   // override is intended.
   inputOptions: { transform: { jsx: { runtime: 'automatic', importSource: 'react' } } },

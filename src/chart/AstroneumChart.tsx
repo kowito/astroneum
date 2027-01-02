@@ -1,4 +1,4 @@
-import { startTransition, forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { startTransition, forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, useSyncExternalStore } from 'react'
 
 import { useClockTick, useKeyboardShortcuts } from './hooks'
 
@@ -39,9 +39,15 @@ import { useUIStore, EMPTY_INDICATOR_SETTING, type LineStyleEntry } from '@/stor
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-function getSystemTheme(): 'dark' | 'light' {
+type SystemTheme = 'dark' | 'light'
+
+function getSystemTheme(): SystemTheme {
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
+
+/** The server cannot know the theme, and the first render in the browser has to match what it sent. */
+const getServerTheme = (): SystemTheme => 'light'
+const subscribeToNothing = () => () => { }
 
 function createLogoNode(): Node {
   const div = document.createElement('div')
@@ -99,7 +105,7 @@ function makeTooltipFeatures(color: string): TooltipFeatureStyle[] {
     type: 'icon_font'
   }
   const makeFeature = (id: string, code: string, marginLeft: number): TooltipFeatureStyle => ({
-    ...base, id, marginLeft, content: { family: 'icomoon', code }
+    ...base, id, marginLeft, content: { family: 'astroneum-icons', code }
   })
   return [
     makeFeature('visible', '\ue903', 8),
@@ -109,16 +115,19 @@ function makeTooltipFeatures(color: string): TooltipFeatureStyle[] {
   ]
 }
 
-const TOOLTIP_FEATURES_LIGHT = makeTooltipFeatures('#76808F')
-const TOOLTIP_FEATURES_DARK = makeTooltipFeatures('#929AA5')
+const makeTooltipStyles = (color: string) => ({ indicator: { tooltip: { features: makeTooltipFeatures(color) } } })
+
+/** The icons of each theme, which the engine has no styles for. */
+const TOOLTIP_STYLES: Record<string, ReturnType<typeof makeTooltipStyles> | undefined> = {
+  light: makeTooltipStyles('#76808F'),
+  dark: makeTooltipStyles('#929AA5'),
+  'high-contrast': makeTooltipStyles('#FFFFFF')
+}
 
 /** Opens the results of a strategy: three columns. */
 const REPORT_FEATURE: Partial<TooltipFeatureStyle> = {
   id: 'report', type: 'path', content: { style: 'stroke', lineWidth: 2, path: 'M2.5 12V7M7.5 12V1M12.5 12V4' }
 }
-
-const TOOLTIP_STYLES_LIGHT = { indicator: { tooltip: { features: TOOLTIP_FEATURES_LIGHT } } }
-const TOOLTIP_STYLES_DARK = { indicator: { tooltip: { features: TOOLTIP_FEATURES_DARK } } }
 
 /** The engine's name of the axis for each price scale. */
 const PRICE_AXIS_NAMES = { linear: 'normal', log: 'logarithm', percent: 'percentage' } as const
@@ -187,10 +196,10 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
   // ---------------------------------------------------------------------------
   // Focused stores — each slice owns a single concern
   // ---------------------------------------------------------------------------
-  const initialTheme = props.theme ?? getSystemTheme()
+  const systemTheme = useSyncExternalStore(subscribeToNothing, getSystemTheme, getServerTheme)
 
   const chart = useChartStore({
-    theme: initialTheme,
+    theme: props.theme ?? systemTheme,
     locale: props.locale ?? 'en-US',
     symbol: props.symbol,
     period: props.period,
@@ -222,6 +231,11 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
     requestedStylesRef.current = requested
     mergeStyles(styles)
   }
+
+  // Only changes after a render on the server, when the browser tells the theme of the system.
+  useEffect(() => {
+    if (props.theme === undefined) chart.setTheme(systemTheme)
+  }, [systemTheme])
 
   // Sync controlled props from parent into internal chart store.
   usePropSync(props.period, chart.setPeriod)
@@ -507,17 +521,22 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
               setScriptSetting({ name: indicator.name, paneId, inputs, values: rawParams as IndicatorParams })
               break
             }
-            const defaultLines: Array<{ color: string; show?: boolean }> = widget?.getStyles().indicator.lines ?? []
-            const indLines = ind?.styles?.lines ?? []
-            const lineStyles: LineStyleEntry[] = defaultLines.map((dl, i) => ({
-              color: indLines[i]?.color ?? dl.color,
-              show: indLines[i]?.show !== false
-            }))
+            const lineNames = (ind?.figures ?? []).filter(({ type }) => type === 'line')
+              .map(({ key, title }) => (title ?? key).replace(/:\s*$/, ''))
+            // The engine starts over with the first style when there are more lines.
+            const styles: Array<{ color: string; show?: boolean }> = widget?.getStyles().indicator.lines ?? []
+            const own = ind?.styles?.lines ?? []
+            const count = styles.length === 0 ? 0 : Math.max(styles.length, lineNames.length)
+            const lineStyles = Array.from({ length: count }, (_, i): LineStyleEntry => {
+              const style = { ...styles[i % styles.length], ...(own.length === 0 ? undefined : own[i % own.length]) }
+              return { ...style, show: style.show !== false }
+            })
             ui.setIndicatorSettingModalParams({
               visible: true,
               indicatorName: indicator.name,
               paneId,
-              calcParams: rawParams.map(p => (typeof p === 'number' ? p : Number(p))),
+              calcParams: rawParams,
+              lineNames,
               lineStyles
             })
             break
@@ -626,7 +645,7 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
     if (!widget) return
     baseStylesRef.current ??= utils.clone(widget.getStyles())
     widget.setStyles(theme)
-    widget.setStyles(theme === 'dark' ? TOOLTIP_STYLES_DARK : TOOLTIP_STYLES_LIGHT)
+    widget.setStyles((TOOLTIP_STYLES[theme] ?? TOOLTIP_STYLES.light)!)
     if (styles) widget.setStyles(styles)
   }, [theme, styles])
 
@@ -754,7 +773,7 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
           aria-atomic='true'
         />
       )}
-      <i className="icon-close astroneum-load-icon" />
+      <i className="astroneum-load-icon" aria-hidden="true" />
       {ui.symbolSearchModalVisible() && (
         <SymbolSearchModal
           locale={locale}
@@ -836,7 +855,7 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
               name: modalParams.indicatorName,
               paneId: modalParams.paneId,
               calcParams: params,
-              styles: lineStyles.length > 0 ? { lines: lineStyles.map(ls => ({ color: ls.color, show: ls.show })) } : null
+              styles: lineStyles.length > 0 ? { lines: lineStyles } : null
             })
           }}
         />
@@ -903,35 +922,34 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
         onSettingClick={() => { ui.setSettingModalVisible(v => !v) }}
         onAlertClick={() => { setAlertModalVisible(v => !v) }}
         onScreenshotClick={() => {
-          if (widgetRef.current) {
-            const url = widgetRef.current.getConvertPictureUrl(true, 'jpeg', theme === 'dark' ? '#151517' : '#ffffff')
+          if (widgetRef.current && widgetContainerRef.current) {
+            const url = widgetRef.current.getConvertPictureUrl(true, 'jpeg', getComputedStyle(widgetContainerRef.current).backgroundColor)
             ui.setScreenshotUrl(url)
           }
         }}
       />
       <div className="astroneum-content">
         {ui.loadingVisible() && <Loading />}
-        {ui.drawingBarVisible() && (
-          <DrawingBar
-            locale={locale}
-            onDrawingItemClick={overlay => { widgetRef.current?.createOverlay(overlay) }}
-            onModeChange={mode => { overrideDrawings(widgetRef.current, { mode: mode as OverlayMode }) }}
-            onLockChange={lock => { overrideDrawings(widgetRef.current, { lock }) }}
-            onVisibleChange={visible => { overrideDrawings(widgetRef.current, { visible }) }}
-            onRemoveClick={groupId => { widgetRef.current?.removeOverlay({ groupId }) }}
-            onSnapLevelsChange={active => {
-              const widget = widgetRef.current
-              if (!widget) return
-              if (!snapperRef.current) {
-                snapperRef.current = new DrawingSnapper(widget)
-              }
-              if (active) {
-                snapperRef.current.enable()
-              } else {
-                snapperRef.current.disable()
-              }
-            }} />
-        )}
+        <DrawingBar
+          locale={locale}
+          hidden={!ui.drawingBarVisible()}
+          onDrawingItemClick={overlay => { widgetRef.current?.createOverlay(overlay) }}
+          onModeChange={mode => { overrideDrawings(widgetRef.current, { mode: mode as OverlayMode }) }}
+          onLockChange={lock => { overrideDrawings(widgetRef.current, { lock }) }}
+          onVisibleChange={visible => { overrideDrawings(widgetRef.current, { visible }) }}
+          onRemoveClick={groupId => { widgetRef.current?.removeOverlay({ groupId }) }}
+          onSnapLevelsChange={active => {
+            const widget = widgetRef.current
+            if (!widget) return
+            if (!snapperRef.current) {
+              snapperRef.current = new DrawingSnapper(widget)
+            }
+            if (active) {
+              snapperRef.current.enable()
+            } else {
+              snapperRef.current.disable()
+            }
+          }} />
         <div
           ref={(el) => {
             widgetContainerRef.current = el

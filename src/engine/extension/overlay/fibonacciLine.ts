@@ -53,7 +53,6 @@ const fibonacciLine: OverlayTemplate = {
           attrs: lines
         }, {
           type: 'text',
-          isCheckEvent: false,
           attrs: texts
         }
       ]

@@ -22,10 +22,11 @@ const verticalRayLine: OverlayTemplate = {
     return []
   },
   performEventPressedMove: ({ points, performPoint }) => {
-    points[0].timestamp = performPoint.timestamp
-    points[0].dataIndex = performPoint.dataIndex
-    points[1].timestamp = performPoint.timestamp
-    points[1].dataIndex = performPoint.dataIndex
+    // A double click while drawing can leave the overlay with one point.
+    points.forEach(point => {
+      point.timestamp = performPoint.timestamp
+      point.dataIndex = performPoint.dataIndex
+    })
   },
   performEventMoveForDrawing: ({ currentStep, points, performPoint }) => {
     if (currentStep === 2) {

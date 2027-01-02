@@ -15,11 +15,11 @@ import { SymbolDefaultPrecisionConstants, type SymbolInfo } from './common/Symbo
 import Action from './common/Action'
 import type { ActionType, ActionCallback } from './common/Action'
 import { formatValue, formatTimestampByTemplate, formatBigNumber, formatThousands, formatFoldDecimal } from './common/utils/format'
-import { getDefaultStyles, type Styles, type TooltipLegend } from './common/Styles'
+import { getDefaultStyles, type Styles } from './common/Styles'
 import { isArray, isString, isValid, isNumber, isBoolean, merge } from './common/utils/typeChecks'
 import { createId } from './common/utils/id'
 import { binarySearchNearest } from './common/utils/number'
-import { isTransparent } from './common/utils/color'
+import { colorToCss, parseColor } from './common/candleShaders'
 import { logWarn } from './common/utils/logger'
 import { UpdateLevel } from './common/Updater'
 import type { DataLoader, DataLoaderGetBarsParams, DataLoadMore, DataLoadType } from './common/DataLoader'
@@ -445,10 +445,6 @@ export default class StoreImp implements Store {
       styles = value
     }
     merge(this._styles, styles)
-    // `candle.tooltip.custom` should override
-    if (isArray(styles?.candle?.tooltip?.legend?.template)) {
-      this._styles.candle.tooltip.legend.template = styles.candle.tooltip.legend.template as TooltipLegend[]
-    }
     if (isValid(styles?.candle?.priceMark?.last?.extendTexts)) {
       this._clearLastPriceMarkExtendTextUpdateTimer()
       const intervals: number[] = []
@@ -1345,17 +1341,17 @@ export default class StoreImp implements Store {
     }
   }
 
-  /** Colors of the chart, which can come from the page around it. */
+  /** Colors of the chart as `rgba()`. They can come from the page around it, in any CSS notation. */
   private _getColors (): { background: string, text: string } {
     let background = '#FFFFFF'
     for (let dom = this._chart.getDom(); dom !== null; dom = dom.parentElement) {
-      const color = getComputedStyle(dom).backgroundColor
-      if (color !== '' && !isTransparent(color)) {
-        background = color
+      const color = parseColor(getComputedStyle(dom).backgroundColor)
+      if (color[3] > 0) {
+        background = colorToCss(color)
         break
       }
     }
-    return { background, text: this._styles.yAxis.tickText.color }
+    return { background, text: colorToCss(parseColor(this._styles.yAxis.tickText.color)) }
   }
 
   addIndicator (create: PickRequired<IndicatorCreate, 'id' | 'name'>, paneId: string, isStack: boolean): boolean {

@@ -18,12 +18,8 @@ export default class YAxisView extends AxisView<YAxis> {
   override createAxisLine (bounding: Bounding, styles: AxisStyle): LineAttrs {
     const yAxis = this.getWidget().getPane().getAxisComponent()
     const size = styles.axisLine.size
-    let x = 0
-    if (yAxis.isFromZero()) {
-      x = 0
-    } else {
-      x = bounding.width - size
-    }
+    // The middle of the line, so that a thick one is inside the axis too.
+    const x = yAxis.isFromZero() ? Math.floor(size / 2) : bounding.width - Math.ceil(size / 2)
     return {
       coordinates: [
         { x, y: 0 },

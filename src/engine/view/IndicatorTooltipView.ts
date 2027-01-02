@@ -285,14 +285,13 @@ export default class IndicatorTooltipView extends View<YAxis> {
         } else {
           this.createFigure({
             name: 'rect',
-            attrs: { x: coordinate.x + marginLeft, y: coordinate.y + marginTop, width: size, height: size },
-            styles: {
-              paddingLeft,
-              paddingTop,
-              paddingRight,
-              paddingBottom,
-              color: finalBackgroundColor
-            }
+            attrs: {
+              x: coordinate.x + marginLeft,
+              y: coordinate.y + marginTop,
+              width: paddingLeft + size + paddingRight,
+              height: paddingTop + size + paddingBottom
+            },
+            styles: { borderRadius, color: finalBackgroundColor }
           }, eventHandler)?.draw(ctx)
           const path = content as FeaturePathStyle
           this.createFigure({

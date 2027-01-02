@@ -21,8 +21,8 @@ const horizontalSegment: OverlayTemplate = {
     ]
   },
   performEventPressedMove: ({ points, performPoint }) => {
-    points[0].value = performPoint.value
-    points[1].value = performPoint.value
+    // A double click while drawing can leave the overlay with one point.
+    points.forEach(point => { point.value = performPoint.value })
   },
   performEventMoveForDrawing: ({ currentStep, points, performPoint }) => {
     if (currentStep === 2) {

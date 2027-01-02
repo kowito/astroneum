@@ -143,6 +143,12 @@ export const priceLine = () => (
   </svg>
 )
 
+export const measure = () => (
+  <svg className="icon-overlay" viewBox="0 0 22 22">
+    <path d="M14.5 3.5 18.5 7.5 7.5 18.5 3.5 14.5zM12 6l1.5 1.5M9.5 8.5l2 2M7 11l1.5 1.5" fill="none" strokeWidth="1" strokeLinejoin="round" strokeLinecap="round"/>
+  </svg>
+)
+
 export const rayLine = () => (
   <svg className="icon-overlay" viewBox="0 0 22 22">
     <path d="M7.57 14.55q.15.29.15.64a1.5 1.5 0 1 1-.85-1.35l3-3q-.15-.3-.15-.65a1.5 1.5 0 0 1 2.15-1.35l3.59-3.6c.2-.19.51-.19.71 0 .19.2.19.51 0 .71l-3.6 3.6q.15.29.15.64c0 .83-.67 1.5-1.5 1.5q-.35 0-.65-.14z" strokeOpacity="0" stroke="none"/>

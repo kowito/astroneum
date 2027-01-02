@@ -3,12 +3,7 @@ node_modules/
 
 # Build outputs
 dist/
-website/
-
-# Vite / VitePress cache
-.vite/
-docs/.vitepress/cache
-docs/.vitepress/dist
+src/styles/.tmp-astroneum.css
 
 # TypeScript
 *.tsbuildinfo

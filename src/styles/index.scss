@@ -27,7 +27,7 @@
     &::placeholder {
       color: var(--astroneum-text-second-color);
     }
-    &:focus, &.is-focused {
+    &:focus {
       border-color: var(--astroneum-primary-color);
       box-shadow: 0 0 0 2px rgba(#2962ff, 0.2);
     }
@@ -109,6 +109,16 @@
       color: #000000;
     }
 
+    // Borders are white here, and the bars are drawn over the logo.
+    .logo {
+      fill: #333333;
+    }
+
+    // The track of a switch that is off is white here.
+    .astroneum-switch .thumb {
+      background-color: #000000;
+    }
+
     // Ensure focus rings are visible
     *:focus-visible {
       outline: 2px solid #ffff00 !important;
@@ -177,6 +187,11 @@
     height: 0;
     z-index: -1;
     opacity: 0;
+    // Loads the font of the icons, which the canvas can only draw once it is there.
+    font-family: 'astroneum-icons';
+    &::before {
+      content: '\e900';
+    }
   }
   &-content {
     position: relative;

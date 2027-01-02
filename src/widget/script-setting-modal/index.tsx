@@ -78,7 +78,7 @@ const ScriptSettingModal: Component<ScriptSettingModalProps> = props => {
         return (
           <input
             type="datetime-local"
-            className="input is-small script-setting-field"
+            className="input script-setting-field"
             aria-label={`${input.title} (UTC)`}
             value={new Date(Number(value)).toISOString().slice(0, 16)}
             onInput={e => {

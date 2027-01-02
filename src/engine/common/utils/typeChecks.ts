@@ -1,53 +1,51 @@
+/** Lists whose entries are complete, so that a new list takes the place of the old one. */
+const WHOLE_LISTS = new Set(['features', 'template', 'extendTexts'])
+
+/** Objects like `{}`, but not lists, maps, dates and instances of classes. */
+function isPlainObject (value: unknown): value is object {
+  if (!isObject(value)) return false
+  const prototype = Object.getPrototypeOf(value) as unknown
+  return prototype === null || Object.getPrototypeOf(prototype) === null
+}
+
+/**
+ * Writes the fields of `source` into `target`, also those of objects inside them.
+ * Lists of objects, such as the line styles of indicators, are merged entry by
+ * entry, so that `[{ color }]` changes only the first color. Other lists are replaced.
+ */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- ignore
 export function merge (target: any, source: any): void {
-  if ((!isObject(target) && !isObject(source))) {
+  if (!isObject(target) || !isObject(source)) {
     return
   }
-  for (const key in source) {
-    if (Object.prototype.hasOwnProperty.call(source, key) as boolean) {
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- ignore
-      const targetProp = target[key]
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- ignore
-      const sourceProp = source[key]
-      if (
-        isObject(sourceProp) &&
-        isObject(targetProp)
-      ) {
-        merge(targetProp, sourceProp)
-      } else {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- ignore
-        target[key] = clone(sourceProp)
-      }
+  for (const key of Object.keys(source)) {
+    // Styles can come from storage, and this name would change every object.
+    if (key === '__proto__') continue
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- ignore
+    const targetProp = (target as any)[key]
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- ignore
+    const sourceProp = (source as any)[key]
+    const into = isArray(sourceProp)
+      ? isArray(targetProp) && !WHOLE_LISTS.has(key) && (sourceProp.some(isObject) || targetProp.some(isObject))
+      : isPlainObject(sourceProp) && isObject(targetProp)
+    if (into) {
+      merge(targetProp, sourceProp)
+    } else {
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access -- ignore
+      (target as any)[key] = clone(sourceProp)
     }
   }
 }
 
+/** A copy of lists and plain objects, at every level. Anything else is passed on as it is. */
 export function clone<T> (target: T): T {
-  if (!isObject(target)) {
+  if (isArray(target)) {
+    return target.map(clone) as T
+  }
+  if (!isPlainObject(target)) {
     return target
   }
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- ignore
-  let copy: any = null
-  if (isArray(target)) {
-    copy = []
-  } else {
-    copy = {}
-  }
-  for (const key in target) {
-    if (Object.prototype.hasOwnProperty.call(target, key) as boolean) {
-      const itemValue = target[key]
-      if (isObject(itemValue)) {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access -- ignore
-        copy[key] = clone(itemValue)
-      } else {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access -- ignore
-        copy[key] = itemValue
-      }
-    }
-  }
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-return -- ignore
-  return copy
+  return Object.fromEntries(Object.entries(target).map(([key, value]) => [key, clone(value)])) as T
 }
 
 export function isArray<T = unknown> (value: unknown): value is T[] {

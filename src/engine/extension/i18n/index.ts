@@ -22,6 +22,8 @@ const locales: Record<string, Locales> = {
   'fr-FR': frFR,
   'de-DE': deDE,
   'pt-PT': ptPT,
+  // The name that the rest of the library uses.
+  'pt-BR': ptPT,
   'es-ES': esES,
   'id-ID': idID
 }

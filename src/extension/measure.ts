@@ -1,50 +1,42 @@
 import type { OverlayTemplate } from '@/types'
 
+import i18n from '@/i18n'
+
+/** Shows how far apart two points are: the difference in price, in percent and in bars. */
 const measure: OverlayTemplate = {
   name: 'measure',
   totalStep: 3,
   needDefaultPointFigure: true,
   needDefaultXAxisFigure: true,
   needDefaultYAxisFigure: true,
-  createPointFigures: ({ coordinates }) => {
+  createPointFigures: ({ chart, overlay, coordinates }) => {
     if (coordinates.length < 2) return []
-
-    const c1 = coordinates[0]
-    const c2 = coordinates[1]
-    const c3 = coordinates.length > 2 ? coordinates[2] : undefined
-
-    const dx = Math.abs(c2.x - c1.x)
-    const dy = Math.abs(c2.y - c1.y)
-    const pixelDist = Math.sqrt(dx * dx + dy * dy)
-    const labelX = c2.x > c1.x ? c2.x + 6 : c2.x - 80
-
-    const figures: Array<{ type: string; attrs: unknown; ignoreEvent?: boolean }> = [
+    const [start, end] = coordinates
+    const from = overlay.points[0].value ?? 0
+    const change = (overlay.points[1].value ?? 0) - from
+    const sign = change > 0 ? '+' : ''
+    const percent = from === 0 ? '' : ` (${sign}${(change / Math.abs(from) * 100).toFixed(2)}%)`
+    const price = chart.getDecimalFold().format(chart.getThousandsSeparator().format(change.toFixed(chart.getSymbol()?.pricePrecision ?? 2)))
+    const bars = Math.round((end.x - start.x) / chart.getBarSpace().bar)
+    const isRight = end.x >= start.x
+    return [
       {
         type: 'line',
-        attrs: { coordinates: [c1, c2] },
+        attrs: { coordinates: [start, end] }
       },
       {
         type: 'text',
         ignoreEvent: true,
         attrs: {
-          x: labelX,
-          y: c2.y + 4,
-          text: `${pixelDist.toFixed(0)}px`,
-          align: 'left' as const,
-          baseline: 'top' as const,
-        },
-      },
+          x: end.x + (isRight ? 6 : -6),
+          y: end.y + 4,
+          text: `${sign}${price}${percent}  ${i18n('bars', chart.getLocale())}: ${bars}`,
+          align: isRight ? 'left' : 'right',
+          baseline: 'top'
+        }
+      }
     ]
-
-    if (c3) {
-      figures.push({
-        type: 'line',
-        attrs: { coordinates: [c1, c3] },
-      })
-    }
-
-    return figures
-  },
+  }
 }
 
 export default measure

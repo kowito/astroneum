@@ -4,7 +4,7 @@
  * This file uses most of the logic of lightweight-charts/mouse-event-handler.ts(https://github.com/tradingview/lightweight-charts) for reference.
  * Makes some modifications to add some events.
  * The use of the source code of this file is also subject to the terms
- * and consitions of the license of "lightweight-charts" (Apache License V2, see
+ * and conditions of the license of "lightweight-charts" (Apache License V2, see
  * </licenses/LICENSE-lightweight-charts>).
  */
 

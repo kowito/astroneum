@@ -9,6 +9,12 @@ $gap: 4px;
   border-right: solid 1px var(--astroneum-border-color);
   background-color: var(--astroneum-background-color);
   padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+
+  &[hidden] {
+    display: none;
+  }
 
   .item {
     display: flex;
@@ -17,7 +23,9 @@ $gap: 4px;
     justify-content: center;
     position: relative;
     width: 100%;
-    margin-top: $gap;
+    // The gaps get smaller on a low chart, where the buttons would not fit otherwise.
+    flex: 0 1 #{32px + $gap};
+    min-height: 28px;
     cursor: pointer;
     color: var(--astroneum-text-second-color);
     fill: var(--astroneum-text-second-color);
@@ -49,7 +57,7 @@ $gap: 4px;
       align-items: center;
       justify-content: center;
       position: absolute;
-      top: 0;
+      top: calc(50% - 14px);
       right: 2px;
       height: 28px;
       width: 8px;
@@ -106,8 +114,8 @@ $gap: 4px;
   .split-line {
     display: block;
     width: 26px;
-    height: 1px;
+    flex: 0 0 1px;
     background-color: var(--astroneum-border-color);
-    margin: 6px auto;
+    margin: 4px auto;
   }
 }

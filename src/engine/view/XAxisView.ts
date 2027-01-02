@@ -14,11 +14,13 @@ export default class XAxisView extends AxisView<XAxis> {
     return styles.xAxis
   }
 
-  override createAxisLine (bounding: Bounding): LineAttrs {
+  override createAxisLine (bounding: Bounding, styles: AxisStyle): LineAttrs {
+    // The middle of the line, so that a thick one is inside the axis too.
+    const y = Math.floor(styles.axisLine.size / 2)
     return {
       coordinates: [
-        { x: 0, y: 0 },
-        { x: bounding.width, y: 0 }
+        { x: 0, y },
+        { x: bounding.width, y }
       ]
     }
   }

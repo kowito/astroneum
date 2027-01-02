@@ -30,7 +30,7 @@ const ScreenshotModal: Component<ScreenshotModalProps> = props => {
         }
       ]}
       onClose={props.onClose}>
-      <img className="astroneum-screenshot-modal-img" src={props.url}/>
+      <img className="astroneum-screenshot-modal-img" alt={i18n('screenshot', props.locale)} src={props.url}/>
     </Modal>
   )
 }

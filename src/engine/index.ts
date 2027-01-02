@@ -58,14 +58,6 @@ const charts = new Map<string, ChartImp>()
 let chartBaseId = 1
 
 /**
- * Chart version
- * @return {string}
- */
-function version (): string {
-  return '__VERSION__'
-}
-
-/**
  * Init chart instance
  * @param ds
  * @param options
@@ -148,7 +140,7 @@ const utils = {
 }
 
 export {
-  version, init, dispose,
+  init, dispose,
   registerFigure, getSupportedFigures, getFigureClass,
   registerIndicator, getSupportedIndicators,
   registerOverlay, getSupportedOverlays, getOverlayClass,

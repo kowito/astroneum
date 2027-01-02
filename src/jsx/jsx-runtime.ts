@@ -27,7 +27,7 @@ export namespace JSX {
 		onChange?: (event: any) => any
 		onBlur?: (event: any) => any
 		onKeyDown?: (event: any) => any
-		onDblClick?: (event: any) => any
+		onDoubleClick?: (event: any) => any
 	}
 	export interface IntrinsicElements {
 		[elemName: string]: CompatIntrinsicAttributes

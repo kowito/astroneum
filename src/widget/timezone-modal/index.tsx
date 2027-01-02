@@ -35,6 +35,7 @@ const TimezoneModal: Component<TimezoneModalProps> = props => {
       ]}
       onClose={props.onClose}>
       <Select
+        label={i18n('timezone', props.locale)}
         className="astroneum-select-inline"
         style={{ width: '100%' }}
         value={translateTimezone(innerTimezone, props.locale)}

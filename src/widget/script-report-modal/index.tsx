@@ -143,7 +143,7 @@ const ScriptReportModal: Component<ScriptReportModalProps> = props => {
         {tabs.length > 1 && (
           <div className="script-report-tabs" role="tablist">
             {tabs.map(({ key, title }) => (
-              <button key={key} role="tab" aria-selected={tab === key} onClick={() => { setTab(key) }}>{title}</button>
+              <button type="button" key={key} role="tab" aria-selected={tab === key} onClick={() => { setTab(key) }}>{title}</button>
             ))}
           </div>
         )}

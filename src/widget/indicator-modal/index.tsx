@@ -5,6 +5,8 @@ import { Modal, List, Checkbox } from '@/component'
 import i18n from '@/i18n'
 import type { IndicatorDef } from '@/types'
 
+import { MAIN_INDICATORS, SUB_INDICATORS } from './data'
+
 type OnIndicatorChange = (
   params: {
     name: string
@@ -23,6 +25,18 @@ export interface IndicatorModalProps {
 }
 
 const IndicatorModal: Component<IndicatorModalProps> = props => {
+  const row = (name: string, checked: boolean, change: () => void) => (
+    <li
+      key={name}
+      className="row"
+      role="checkbox"
+      aria-checked={checked}
+      tabIndex={0}
+      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); change() } }}
+      onClick={change}>
+      <Checkbox checked={checked} label={i18n(name.toLowerCase(), props.locale)}/>
+    </li>
+  )
 
   return (
     <Modal
@@ -33,48 +47,16 @@ const IndicatorModal: Component<IndicatorModalProps> = props => {
         className="astroneum-indicator-modal-list">
         <li className="title">{i18n('main_indicator', props.locale)}</li>
         {
-          [
-            'MA', 'EMA', 'SMA', 'BOLL', 'SAR', 'BBI'
-          ].map(name => {
+          MAIN_INDICATORS.map(name => {
             const checked = props.mainIndicators.some(i => i.name === name)
-            return (
-              <li
-                key={name}
-                className="row"                role="checkbox"
-                aria-checked={checked}
-                tabIndex={0}
-                onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); props.onMainIndicatorChange({ name, paneId: 'candle_pane', added: !checked }) } }}                onClick={_ => {
-                  props.onMainIndicatorChange({ name, paneId: 'candle_pane', added: !checked })
-                }}>
-                <Checkbox checked={checked} label={i18n(name.toLowerCase(), props.locale)}/>
-              </li>
-            )
+            return row(name, checked, () => { props.onMainIndicatorChange({ name, paneId: 'candle_pane', added: !checked }) })
           })
         }
         <li className="title">{i18n('sub_indicator', props.locale)}</li>
         {
-          [
-            'MA', 'EMA', 'VOL', 'MACD', 'BOLL', 'KDJ',
-            'RSI', 'BIAS', 'BRAR', 'CCI', 'DMI',
-            'CR', 'PSY', 'DMA', 'TRIX', 'OBV',
-            'VR', 'WR', 'MTM', 'EMV', 'SAR',
-            'SMA', 'ROC', 'PVT', 'BBI', 'AO', 'LINE'
-          ].map(name => {
+          SUB_INDICATORS.map(name => {
             const checked = name in props.subIndicators
-            return (
-              <li
-                key={name}
-                className="row"
-                role="checkbox"
-                aria-checked={checked}
-                tabIndex={0}
-                onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); props.onSubIndicatorChange({ name, paneId: props.subIndicators[name] ?? '', added: !checked }) } }}
-                onClick={_ => {
-                  props.onSubIndicatorChange({ name, paneId: props.subIndicators[name] ?? '', added: !checked });
-                }}>
-                <Checkbox checked={checked} label={i18n(name.toLowerCase(), props.locale)}/>
-              </li>
-            )
+            return row(name, checked, () => { props.onSubIndicatorChange({ name, paneId: props.subIndicators[name] ?? '', added: !checked }) })
           })
         }
       </List>

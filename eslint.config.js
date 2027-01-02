@@ -1,10 +1,11 @@
 // @ts-check
+import { defineConfig } from 'eslint/config'
 import tseslint from 'typescript-eslint'
 
-export default tseslint.config(
+export default defineConfig(
   // Global ignores
   {
-    ignores: ['dist/**', 'src/engine/**', 'src/__tests__/**', 'vitest.config.ts', 'docs/**']
+    ignores: ['dist/**', 'src/engine/**', 'src/__tests__/**', 'docs/**']
   },
 
   // TypeScript source files

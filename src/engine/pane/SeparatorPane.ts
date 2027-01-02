@@ -34,18 +34,8 @@ export default class SeparatorPane extends Pane {
     return this._topPane
   }
 
-  setTopPane (pane: DrawPane): Pane {
-    this._topPane = pane
-    return this
-  }
-
   getBottomPane (): DrawPane {
     return this._bottomPane
-  }
-
-  setBottomPane (pane: DrawPane): Pane {
-    this._bottomPane = pane
-    return this
   }
 
   getWidget (): SeparatorWidget { return this._separatorWidget }
