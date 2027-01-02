@@ -1,0 +1,23 @@
+Astroneum
+Copyright (c) 2026 Kowit Charoenratchatabhan
+
+Astroneum is released under the MIT license, see LICENSE. It contains code of the
+projects below, which is licensed under the Apache License, Version 2.0. That code
+has been changed for Astroneum.
+
+KLineChart
+Copyright (c) 2019 lihu
+https://github.com/klinecharts/KLineChart
+The chart engine (src/engine) is based on a pre-release of version 10.
+License: licenses/LICENSE-klinecharts
+
+KLineChart Pro
+https://github.com/klinecharts/pro
+The toolbars and dialogs (src/component, src/widget) and the texts (src/i18n) are
+based on version 0.1.1.
+License: licenses/LICENSE-klinecharts
+
+TradingView Lightweight Charts
+Copyright (c) 2019 TradingView, Inc. https://www.tradingview.com
+The handling of mouse and touch (src/engine/common/EventHandler.ts) is based on it.
+License: licenses/LICENSE-lightweight-charts
