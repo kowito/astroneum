@@ -26,8 +26,8 @@ interface Datafeed {
 ```
 
 **Key methods:**
-- `searchSymbols(search)` — Return matching symbols (used in symbol search bar).
-- `getHistoryData(symbol, period, from, to)` — Fetch bars between timestamps (Unix ms).
+- `searchSymbols(search)` — Return matching symbols (used in symbol search bar, and by [Pine scripts](./pine-script.md#other-symbols-and-timeframes) that ask for another symbol).
+- `getHistoryData(symbol, period, from, to)` — Fetch bars between timestamps (Unix ms). The chart asks for 500 bars at a time. Pine scripts ask for [thousands](./pine-script.md#how-many-bars-a-script-calculates); if that is more than you can return at once, return the newest bars of the range, and the rest is asked for again.
 - `subscribe(symbol, period, callback, onReconnect)` — Stream real-time ticks; call `callback(tick)` on each update. Call `onReconnect()` when the connection is back after it was lost: the chart then loads the bars it missed from `getHistoryData`.
 - `unsubscribe(symbol, period)` — Stop streaming for this symbol/period pair.
 
@@ -334,7 +334,7 @@ export function Chart() {
 
 1. **Start simple** — Begin with a REST API; add WebSocket if you need real-time.
 2. **Handle errors gracefully** — Return empty arrays (or throw) if data fetches fail; reconnect on socket close, and call `onReconnect()` when the connection is back. With the `historyCache` prop on, the chart then shows the cached bars.
-3. **Set `timezone` on symbols** — The IANA zone of the exchange, e.g. `'America/New_York'`. VWAP starts again at its midnight. Without it, days are UTC days, which suits crypto.
+3. **Set `timezone` on symbols** — The IANA zone of the exchange, e.g. `'America/New_York'`. VWAP starts again at its midnight. Without it, days are UTC days, which suits crypto. Pine scripts also use `session`, `minTick`, `minContract` and `priceCurrency`: see [What the symbol should tell](./pine-script.md#what-the-symbol-should-tell).
 4. **Cache symbols** — Don't re-fetch the symbol list on every search.
 5. **Timestamp precision** — Use milliseconds (Unix ms) throughout; ensure `from` and `to` are in ms.
 6. **Smooth real-time** — Emit ticks smoothly at ~100–200 ms intervals instead of burst updates.

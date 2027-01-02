@@ -9,6 +9,66 @@ once it reaches v1.0. Until then, minor releases may include breaking changes
 
 ## [Unreleased]
 
+Pine scripts now give the results they give on TradingView. Indicators, text functions and the order simulator were
+compared with values and lists of trades exported from there. `docs/pine-script.md` lists what still differs.
+
+### Upgrade notes (from 0.6.0)
+
+- **Plots and drawings of a Pine script on the price pane are behind the candles**, as on TradingView. A script that
+  says `behind_chart=false` draws in front of them.
+- **Strategies can report other trades than before**, because the order simulator was written anew.
+- **Charts with a Pine script request more history.** Scripts calculate at least 5,000 bars, and those that the chart
+  has not loaded come from `getHistoryData()`, once for all scripts of a chart. The prop `scriptBars` changes the
+  number; `0` is as before.
+- Scripts in a pane of their own show as many decimals as the price of the symbol, instead of four, unless they set
+  `precision`.
+- `astroneum/script` is 95 KB instead of 74 KB.
+
+### Added
+
+- Pine: `currency` in `request.security()`, at the daily rates of your datafeed.
+- Pine: `syminfo.*` in `request.security()` tells about the symbol that is asked for, such as its tick size and time
+  zone. It is looked up with `searchSymbols()`.
+- Pine: Heikin-Ashi charts. `chart.is_heikinashi` is true there, `ticker.standard()` and the plain ticker give the real
+  prices, and `fill_orders_on_standard_ohlc` fills the orders of a strategy at them.
+- `scriptBars`, a prop of `AstroneumChart` and a member of `DataLoader`: how many bars Pine scripts calculate at least.
+  Running totals and the trades of a strategy no longer change when you scroll back, up to that number.
+- Pine: requests for a lower timeframe inside the expression of another `request.security()`.
+- Pine: `calc_bars_count`, `behind_chart`, and `indicator(timeframe=…)` with a timeframe below that of the chart.
+- `SymbolInfo.session`, `regularSession` and `minTick`: when the market trades, and the step of the price. Pine scripts
+  take the start and end of days and bars, `session.*` and `syminfo.mintick` from them.
+- `SymbolInfo.sessionCorrections` for half days and other days with hours of their own, `minContract` for the smallest
+  quantity of an order, and `pointValue` for futures.
+- Pine: `earnings.future_*` and `dividends.future_*`, from properties of the symbol such as `earningsFutureTime`.
+- The Polygon datafeed tells the trading hours of stocks, the decimals of currency pairs, and the codes of currencies.
+- `DataLoader.requestSymbol` and `DataLoader.barStyle`, and `standard` in `requestBars`, for those who use the engine
+  without `AstroneumChart`.
+- `drawBehindCandles`, for indicators of your own that draw between the grid and the candles.
+
+### Changed
+
+- Pine: orders, trailing stops, margin calls, fees and rounding follow TradingView's broker emulator. On live bars,
+  waiting orders are filled as soon as the price gets there.
+- Pine: scripts with many `request.security()` calls are much faster, because only what a request depends on runs on its
+  bars. With 40 symbols, 5,000 bars take half a second instead of more than eight.
+- Pine: `syminfo.type` has the names that Pine uses, such as `stock` and `forex`, also if the datafeed says `CS` or `fx`.
+- Pine: columns and histograms in a pane of their own always show the line they stand on.
+- An app with one chart is 94 KB instead of 101 KB. Icons are stored in fewer bytes, and the build shortens the names of
+  internal properties and removes the comments from shaders.
+- A language other than English is a download of 2 to 2.6 KB instead of up to 3.9 KB.
+
+### Fixed
+
+- Pine: moving averages and other running values, `na` in calculations, rounding, number and date patterns, arrays and
+  matrices differed from TradingView in details, such as the last digits or the first bars.
+- Pine: `varip` variables count the ticks of live bars only, and not those a strategy does not run on.
+- Pine: `request.security()` showed a value too early when the chart had no bars for a while, and gave `na` when one
+  request got its values from another one on the same timeframe.
+- Pine: strategies with `calc_on_every_history_tick=true` saw the whole bar at each of its four prices. Now they see it
+  grow, as on TradingView.
+- Pine: requests for long ranges lost their older bars if the datafeed limits how many it returns.
+- An indicator whose values are smaller than its precision was drawn as a flat line.
+
 ## [0.6.0] — 2027-01-02
 
 ### Highlights

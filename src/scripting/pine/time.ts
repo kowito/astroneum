@@ -62,13 +62,16 @@ export function inferTimeframe (times: number[]): Timeframe {
 
 // --- time zones ------------------------------------------------------------
 
+/** Zones that are an offset: 'UTC-5', 'GMT+5:30', '+0530'. */
+const FIXED = /^(?:UTC|GMT)?([+-])(\d{1,2})(?::?(\d{2}))?$/
+
 const formatters = new Map<string, Intl.DateTimeFormat>()
 const offsets = new Map<string, number>()
 
 /** Milliseconds to add to UTC to get local time in `tz` at `t`. */
 function offsetAt (t: number, tz: string): number {
   if (/^(Etc\/)?(UTC|GMT)[+-]?0?$/.test(tz)) return 0
-  const fixed = /^(?:UTC|GMT)([+-])(\d{1,2})(?::?(\d{2}))?$/.exec(tz)
+  const fixed = FIXED.exec(tz)
   if (fixed !== null) return (fixed[1] === '-' ? -1 : 1) * (Number(fixed[2]) * 60 + Number(fixed[3] ?? 0)) * MINUTE
   // Offsets only ever change on a quarter of an hour.
   const slot = Math.floor(t / (15 * MINUTE))
@@ -105,74 +108,6 @@ export function fromLocal (wall: number, tz: string): number {
   return wall - offsetAt(guess, tz)
 }
 
-/** Start of the bar of timeframe `tf` that contains `t`. */
-export function barStart (t: number, tf: Timeframe, tz: string): number {
-  const wall = t + offsetAt(t, tz)
-  const day = Math.floor(wall / DAY) * DAY
-  switch (tf.unit) {
-    case 'S': case 'm': {
-      const size = tf.n * (tf.unit === 'S' ? 1000 : MINUTE)
-      return t - (wall - day) % size
-    }
-    case 'D': return fromLocal(tf.n === 1 ? day : Math.floor(day / DAY / tf.n) * tf.n * DAY, tz)
-    case 'W': {
-      // 1970-01-05 was a Monday.
-      const size = 7 * DAY * tf.n
-      return fromLocal(Math.floor((day - 4 * DAY) / size) * size + 4 * DAY, tz)
-    }
-    case 'M': {
-      const d = new Date(wall)
-      const months = Math.floor((d.getUTCFullYear() * 12 + d.getUTCMonth()) / tf.n) * tf.n
-      return fromLocal(Date.UTC(Math.floor(months / 12), months % 12, 1), tz)
-    }
-  }
-}
-
-/** End of a bar of timeframe `tf` that opened at `start`. */
-export function barEnd (start: number, tf: Timeframe, tz: string): number {
-  if (tf.unit === 'M') {
-    const d = local(start, tz)
-    return fromLocal(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + tf.n, d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes()), tz)
-  }
-  return start + timeframeSeconds(tf) * 1000
-}
-
-// --- sessions --------------------------------------------------------------
-
-interface Session { ranges: Array<[from: number, to: number]>, days: string }
-
-const sessions = new Map<string, Session>()
-
-function parseSession (text: string): Session {
-  let s = sessions.get(text)
-  if (s === undefined) {
-    const [hours, days = '1234567'] = text.split(':')
-    const ranges = hours === '24x7'
-      ? [[0, 1440] as [number, number]]
-      : hours.split(',').map((range): [number, number] => {
-        const m = /^(\d{2})(\d{2})-(\d{2})(\d{2})$/.exec(range.trim())
-        if (m === null) throw new PineError(`'${text}' is not a session; write it like "0930-1600" or "0930-1600:23456"`)
-        return [Number(m[1]) * 60 + Number(m[2]), Number(m[3]) * 60 + Number(m[4])]
-      })
-    s = { ranges, days }
-    sessions.set(text, s)
-  }
-  return s
-}
-
-/** Is `t` inside the session? Days are 1 (Sunday) to 7, and an overnight session belongs to the day it starts on. */
-export function inSession (t: number, session: string, tz: string): boolean {
-  const { ranges, days } = parseSession(session)
-  const d = local(t, tz)
-  const minute = d.getUTCHours() * 60 + d.getUTCMinutes()
-  const day = d.getUTCDay()
-  const on = (weekday: number): boolean => days.includes(String(weekday + 1))
-  return ranges.some(([from, to]) => {
-    if (from < to) return minute >= from && minute < to && on(day)
-    return (minute >= from && on(day)) || (minute < to && on((day + 6) % 7))
-  })
-}
-
 // --- calendar --------------------------------------------------------------
 
 export function isoWeek (d: Date): number {
@@ -181,35 +116,177 @@ export function isoWeek (d: Date): number {
   return Math.ceil(((thursday - yearStart) / DAY + 1) / 7)
 }
 
+/** 15 October 1582, the first day of the calendar of today. */
+const GREGORIAN = -141_427
+
+/** Days from 1 January 1970 to a date of any year; a month or day too many goes on in the next one. */
+export function daysTo (year: number, month: number, day: number): number {
+  // Years that start in March have the leap day at their end.
+  const months = month - 3
+  const y = year + Math.floor(months / 12)
+  const days = y * 365 + Math.floor(y / 4) + Math.floor((153 * (months - Math.floor(months / 12) * 12) + 2) / 5) + day - 1
+  const now = days - Math.floor(y / 100) + Math.floor(y / 400) - 719_468
+  return now < GREGORIAN ? days - 719_470 : now
+}
+
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+const isMonth = (word: string): boolean => MONTHS.some(m => m.slice(0, 3).toLowerCase() === word.slice(0, 3).toLowerCase())
+
+/** Zones that can stand behind a date, in hours from UTC. */
+const NAMED: Record<string, number> = { UT: 0, UTC: 0, GMT: 0, Z: 0, EST: -5, EDT: -4, CST: -6, CDT: -5, MST: -7, MDT: -6, PST: -8, PDT: -7 }
+
+const DATES: Array<[form: RegExp, order: string]> = [
+  [/^(\d{4})-(\d{2})-(\d{2})$/, 'ymd'],
+  [/^(\d{4})(?:[-/.](\d{1,2}))?$/, 'ym'],
+  [/^(\d{1,2})([-/. ])(\d{1,2})\2(\d{4})$/, 'm-dy'],
+  [/^(\d{1,2}) ([A-Z][a-z]{2}) (\d{4})$/, 'dmy'],
+  [/^([A-Z][a-z]{2}) (\d{1,2}) (\d{4})$/, 'mdy'],
+  [/^([A-Z][a-z]{2}) (\d{4})$/, 'my']
+]
+
+/**
+ * The instant a date such as '2024-02-20', '20 Feb 2024 15:30 +0200' or '02/20/2024' stands for.
+ * Without a zone it is in UTC.
+ */
+export function parseDate (source: string): number {
+  const wrong = (): PineError => new PineError(`'${source}' is not a date`)
+  let text = source.trim()
+  if (text === '') return Math.floor(Date.now() / DAY) * DAY
+  // Any word that starts like a month is that month, and the last one counts.
+  const months = [...text.matchAll(/(?<![^\s!-@])[^\s!-@]{3,}[.,]*/g)].filter(m => isMonth(m[0]))
+  months.reverse().forEach((m, i) => {
+    const month = m[0][0].toUpperCase() + m[0].slice(1, 3).toLowerCase()
+    text = `${text.slice(0, m.index)} ${i === 0 ? month : ''} ${text.slice(m.index + m[0].length)}`
+  })
+  text = text.trim().replace(/\s+/g, ' ')
+  // Other words in front, such as the weekday, say nothing.
+  let words = false
+  for (let m = /^([^\s\d+-]\S*) /.exec(text); m !== null && !isMonth(m[1]); m = /^([^\s\d+-]\S*) /.exec(text)) {
+    text = text.slice(m[0].length)
+    words = true
+  }
+  let offset = 0
+  const signed = (sign: string, hours: string, minutes = '0'): number => (sign === '-' ? -1 : 1) * (Number(hours) * 60 + Number(minutes))
+  const iso = /^(\d{4}-\d{2}-\d{2})[T :](\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(?:([+-])(\d{2}):?(\d{2}))?$/.exec(text)
+  let date = text
+  let clock = ''
+  if (iso !== null && (!words || text[10] === ' ')) {
+    [, date, clock] = iso
+    if (iso[3] !== undefined) offset = signed(iso[3], iso[4], iso[5])
+  } else {
+    const named = / ([A-Za-z]+)$/.exec(text)
+    const zone = / (UTC|GMT)?([+-])(\d{1,2})(?::?(\d{2}))?$/.exec(text)
+    if (named !== null && Object.hasOwn(NAMED, named[1].toUpperCase())) {
+      offset = NAMED[named[1].toUpperCase()] * 60
+      text = text.slice(0, named.index)
+    } else if (zone !== null) {
+      offset = signed(zone[2], zone[3], zone[4])
+      text = text.slice(0, zone.index)
+    }
+    const time = / (\d{1,2}:\d{2}(?::\d{2})?)$/.exec(text)
+    date = time === null ? text : text.slice(0, time.index)
+    clock = time?.[1] ?? ''
+    if (time === null && /[A-Za-z]/.test(text)) {
+      // The name of a month without a time is a day in UTC.
+      if (zone !== null && named === null && zone[1] === undefined) throw wrong()
+      offset = 0
+    }
+  }
+  const form = DATES.find(([form]) => form.test(date))
+  if (form === undefined || (form[1] === 'ym' && date !== source.trim())) throw wrong()
+  const parts = form[0].exec(date)!.slice(1)
+  const part = (name: string, fallback: number): number => {
+    const i = form[1].indexOf(name)
+    const v = i < 0 ? undefined : parts[i]
+    return v === undefined ? fallback : /\d/.test(v) ? Number(v) : MONTHS.findIndex(m => m.startsWith(v)) + 1
+  }
+  const [year, month, day] = [part('y', 1970), part('m', 1), part('d', 1)]
+  const [hours = 0, minutes = 0, seconds = 0] = clock === '' ? [] : clock.split(':').map(Number)
+  const d = new Date(Date.UTC(2000, month - 1, day))
+  d.setUTCFullYear(year, month - 1, day)
+  if (month < 1 || month > 12 || day < 1 || d.getUTCMonth() !== month - 1 || hours > 23 || minutes > 59 || seconds >= 60) throw wrong()
+  return d.getTime() + Math.round(((hours * 60 + minutes - offset) * 60 + seconds) * 1000)
+}
+
+/** Short names of zones whose long name does not simply start with these letters. */
+const ZONES: Record<string, string> = {
+  'Central European Standard Time': 'CET', 'Central European Summer Time': 'CEST', 'Eastern European Standard Time': 'EET', 'Eastern European Summer Time': 'EEST',
+  'Western European Standard Time': 'WET', 'Western European Summer Time': 'WEST', 'Coordinated Universal Time': 'UTC', 'Moscow Standard Time': 'MSK',
+  'Singapore Standard Time': 'SGT', 'Hong Kong Standard Time': 'HKT', 'Taipei Standard Time': 'CST', 'Pakistan Standard Time': 'PKT', 'Indochina Time': 'ICT',
+  'Western Indonesia Time': 'WIB', 'South Africa Standard Time': 'SAST', 'Brasilia Standard Time': 'BRT', 'Argentina Standard Time': 'ART'
+}
+const longNames = new Map<string, Intl.DateTimeFormat>()
+
+/** Name of a zone as Java has it: 'EST' or 'Eastern Standard Time', and 'GMT+02:00' for a zone that is an offset. */
+function zoneName (t: number, tz: string, offset: string, long: boolean): string {
+  if (FIXED.test(tz) || /^Etc\/GMT[+-]/.test(tz)) return offset === '+00:00' ? zoneName(t, 'GMT', offset, long) : `GMT${offset}`
+  if (/^(UTC|GMT|Etc\/GMT)$/.test(tz)) return long ? 'Greenwich Mean Time' : 'GMT'
+  let format = longNames.get(tz)
+  if (format === undefined) longNames.set(tz, format = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'long' }))
+  const name = format.formatToParts(t).find(p => p.type === 'timeZoneName')?.value ?? ''
+  if (/^GMT/.test(name)) return `GMT${offset}`
+  return long ? name : ZONES[name] ?? name.replace(/[^A-Z]/g, '')
+}
+
+type TimePart = string | { letter: string, n: number }
+const timePatterns = new Map<string, TimePart[]>()
+
+function parseTimePattern (pattern: string): TimePart[] {
+  let parts = timePatterns.get(pattern)
+  if (parts === undefined) {
+    parts = []
+    for (const [run, quoted, letter] of pattern.matchAll(/'((?:[^']|'')*)(?:'|$)|([A-Za-z])\2*|[^'A-Za-z]+/g)) {
+      if (quoted !== undefined) parts.push(run === "''" ? "'" : quoted.replaceAll("''", "'"))
+      else if (letter === undefined) parts.push(run)
+      else if ('GyYMLwWDdFEuaHkKhmsSzZX'.includes(letter)) parts.push({ letter, n: run.length })
+      else throw new PineError(`'${letter}' in the time format '${pattern}' needs quotes around it`)
+    }
+    if (timePatterns.size > 1000) timePatterns.clear()
+    timePatterns.set(pattern, parts)
+  }
+  return parts
+}
 
 /** Java-style date patterns, as `str.format_time` takes them. */
 export function formatTime (t: number, pattern: string, tz: string): string {
   const d = local(t, tz)
-  const pad = (v: number, n: number): string => String(v).padStart(n, '0')
-  const offset = offsetAt(t, tz) / MINUTE
-  const zone = (colon: string): string => `${offset < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(offset) / 60), 2)}${colon}${pad(Math.abs(offset) % 60, 2)}`
-  return pattern.replace(/'([^']*)'|([A-Za-z])\2*/g, (run: string, quoted: string | undefined, c: string) => {
-    if (quoted !== undefined) return quoted === '' ? "'" : quoted
-    const n = run.length
-    const h = d.getUTCHours()
-    switch (c) {
-      case 'y': return n === 2 ? pad(d.getUTCFullYear() % 100, 2) : pad(d.getUTCFullYear(), n)
-      case 'M': return n >= 4 ? MONTHS[d.getUTCMonth()] : n === 3 ? MONTHS[d.getUTCMonth()].slice(0, 3) : pad(d.getUTCMonth() + 1, n)
-      case 'd': return pad(d.getUTCDate(), n)
-      case 'E': return n >= 4 ? DAYS[d.getUTCDay()] : DAYS[d.getUTCDay()].slice(0, 3)
-      case 'H': return pad(h, n)
-      case 'h': return pad(h % 12 === 0 ? 12 : h % 12, n)
+  const pad = (v: number, n: number): string => `${v < 0 ? '-' : ''}${String(Math.abs(v)).padStart(n, '0')}`
+  const minutes = offsetAt(t, tz) / MINUTE
+  const hours = `${minutes < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(minutes) / 60), 2)}`
+  const rest = pad(Math.abs(minutes) % 60, 2)
+  const [year, month, date, weekday, hour] = [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCDay(), d.getUTCHours()]
+  const ofYear = Math.floor((d.getTime() - Date.UTC(year, 0, 1)) / DAY)
+  // Weeks start on Sunday, and the one with 1 January is the first of its year.
+  const nextYear = month === 11 && date + 6 - weekday > 31
+  const week = nextYear ? 1 : Math.floor((ofYear + new Date(Date.UTC(year, 0, 1)).getUTCDay()) / 7) + 1
+  const yearText = (v: number, n: number): string => n === 2 ? pad(v % 100, 2) : pad(v, n)
+  return parseTimePattern(pattern).map(part => {
+    if (typeof part === 'string') return part
+    const { letter, n } = part
+    switch (letter) {
+      case 'G': return year > 0 ? 'AD' : 'BC'
+      case 'y': return yearText(year, n)
+      case 'Y': return yearText(nextYear ? year + 1 : year, n)
+      case 'M': case 'L': return n >= 4 ? MONTHS[month] : n === 3 ? MONTHS[month].slice(0, 3) : pad(month + 1, n)
+      case 'w': return pad(week, n)
+      case 'W': return pad(Math.floor((date - 1 + (weekday - date + 1 + 35) % 7) / 7) + 1, n)
+      case 'D': return pad(ofYear + 1, n)
+      case 'd': return pad(date, n)
+      case 'F': return pad(Math.floor((date - 1) / 7) + 1, n)
+      case 'E': return n >= 4 ? DAYS[weekday] : DAYS[weekday].slice(0, 3)
+      case 'u': return pad(weekday === 0 ? 7 : weekday, n)
+      case 'a': return hour < 12 ? 'AM' : 'PM'
+      case 'H': return pad(hour, n)
+      case 'k': return pad(hour === 0 ? 24 : hour, n)
+      case 'K': return pad(hour % 12, n)
+      case 'h': return pad(hour % 12 === 0 ? 12 : hour % 12, n)
       case 'm': return pad(d.getUTCMinutes(), n)
       case 's': return pad(d.getUTCSeconds(), n)
-      case 'S': return pad(d.getUTCMilliseconds(), 3).slice(0, n)
-      case 'a': return h < 12 ? 'AM' : 'PM'
-      case 'w': return pad(isoWeek(d), n)
-      case 'Z': return zone('')
-      case 'X': return zone(':')
-      case 'z': return tz
+      case 'S': return pad(d.getUTCMilliseconds(), n)
+      case 'z': return zoneName(t, tz, `${hours}:${rest}`, n >= 4)
+      case 'Z': return hours + rest
+      default: return minutes === 0 ? 'Z' : n === 1 ? hours : n === 2 ? hours + rest : `${hours}:${rest}`
     }
-    return run
-  })
+  }).join('')
 }

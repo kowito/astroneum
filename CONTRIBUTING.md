@@ -60,6 +60,9 @@ stop everything.
    `indicatorWorker.entry.ts`, run `pnpm gen:worker` to regenerate the worker
    bundle (`pnpm build` does it too; a test fails when it is stale).
    Update [.size-limit.json](.size-limit.json) only with reviewer approval.
+   The build gives properties that start with an underscore short names, so
+   write `this._name` and never `this['_name']`. One that users may read has to
+   be in `PUBLIC_NAMES` in [tsdown.config.ts](tsdown.config.ts).
 5. **Update [CHANGELOG.md](CHANGELOG.md)** under `## [Unreleased]`. Use
    `Added`, `Changed`, `Fixed`, `Deprecated`, `Removed`, `Security`.
 6. **Open a PR** targeting `main`.

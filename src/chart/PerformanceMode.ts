@@ -13,7 +13,7 @@ import type { CandleData } from '@/engine/common/Data'
 // Heikin-Ashi candle transformation
 // ---------------------------------------------------------------------------
 
-/** One Heikin-Ashi candle. `previous` is the Heikin-Ashi candle before it, or null for the first. */
+/** One Heikin-Ashi candle. `previous` is the Heikin-Ashi candle before it, or null for the first. `standard` keeps the real prices. */
 export function heikinAshiBar(bar: CandleData, previous: CandleData | null): CandleData {
   const close = (bar.open + bar.high + bar.low + bar.close) / 4
   const open = previous === null ? (bar.open + bar.close) / 2 : (previous.open + previous.close) / 2
@@ -25,6 +25,7 @@ export function heikinAshiBar(bar: CandleData, previous: CandleData | null): Can
     close,
     volume: bar.volume,
     turnover: bar.turnover,
+    standard: bar
   }
 }
 
@@ -38,7 +39,7 @@ export function heikinAshiBar(bar: CandleData, previous: CandleData | null): Can
  *   ha_low   = min(low, ha_open, ha_close)
  *
  * @param data  Source candlestick data
- * @returns     New array of Heikin-Ashi candles (same timestamps, volume, turnover)
+ * @returns     New array of Heikin-Ashi candles (same timestamps, volume, turnover), each with its source bar as `standard`
  */
 export function heikinAshi(data: CandleData[]): CandleData[] {
   const result: CandleData[] = []

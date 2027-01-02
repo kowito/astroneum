@@ -226,7 +226,7 @@ if bar_index == 0
     strategy.entry("L", strategy.long, ${qty})
 plot(strategy.position_size)`, flat([4.43, 4.43, 3.9]), `initial_capital=${(4.43 - 3.9) * qty + 3.9 * qty * 0.25 - capital}, margin_long=25`, 5, { ticker: 'NASDAQ:TSLA', type: 'stock', pricePrecision: 2 })
     const call = t.trades[0]
-    assert.equal(call.exitId, 'Margin call')
+    assert.deepEqual([call.exitId, call.exitComment], ['', 'Margin call'])
     assert.equal(call.qty, 111052)
   })
 
@@ -239,9 +239,13 @@ plot(strategy.position_size)`, flat([4.43, 4.43, 3.9]), `initial_capital=${(4.43
   it('stops after too large a loss', async () => {
     const t = await test(`
 strategy.risk.max_drawdown(100, strategy.cash)
-strategy.entry("L", strategy.long, 100)
-plot(strategy.position_size)`, steps(10, 10, 8, 8, 8))
-    assert.deepEqual(t.run.plot(), [0, 100, 0, 0, 0])
+if strategy.opentrades == 0
+    strategy.entry("L", strategy.long, 100)
+if bar_index == 3
+    strategy.close_all()
+plot(strategy.position_size)`, steps(10, 10, 8, 8, 8, 8, 8))
+    // What is lost on an open trade does not count before the trade is closed.
+    assert.deepEqual(t.run.plot(), [0, 100, 100, 100, 0, 0, 0])
   })
 
   it('sums up the trades', async () => {

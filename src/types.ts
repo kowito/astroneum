@@ -68,6 +68,26 @@ export interface SymbolInfo {
    * starts at its midnight, e.g. for VWAP. Default: UTC.
    */
   timezone?: string
+  /**
+   * When the market trades, in its time zone: '0930-1600', '0900-1130,1230-1500:23456' (days
+   * 1 to 7 from Sunday on, Monday to Friday without them) or '24x7'. A session past midnight,
+   * such as '1700-1700', belongs to the day it ends on. Pine scripts take the start and end of
+   * days and bars from it. Default: every day from midnight to midnight.
+   */
+  session?: string
+  /**
+   * Days with other hours than `session` gives them, such as half days: { '2026-11-27': '0930-1300' }.
+   * Days without any trading need not be listed.
+   */
+  sessionCorrections?: Record<string, string>
+  /** The regular hours, when `session` and the bars also cover the time before and after them. */
+  regularSession?: string
+  /** Smallest step of the price, when it is not one unit of the last decimal: 0.25 for many futures. */
+  minTick?: number
+  /** Smallest quantity that can be traded, such as 0.001. Strategies round their orders down to it. */
+  minContract?: number
+  /** What a contract makes when the price rises by 1, in `priceCurrency`. Default: 1. */
+  pointValue?: number
   [key: string]: unknown
 }
 
@@ -144,6 +164,12 @@ export interface AstroneumOptions {
    * or not writable (e.g. private browsing, Safari before 26).
    */
   historyCache?: boolean | HistoryCacheOptions
+  /**
+   * How many bars Pine scripts calculate at least. Default: 5000. Bars that the
+   * chart has not loaded are requested from the datafeed once for all scripts, and only if there is one.
+   * With 0, scripts calculate the bars on the chart. Read once at mount.
+   */
+  scriptBars?: number
 }
 
 /**

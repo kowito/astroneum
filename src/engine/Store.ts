@@ -1316,8 +1316,14 @@ export default class StoreImp implements Store {
         symbol: this._symbol,
         period: this._period,
         requestBars: this._dataLoader?.requestBars,
+        requestSymbol: this._dataLoader?.requestSymbol,
+        barStyle: this._dataLoader?.barStyle?.(),
+        scriptBars: this._dataLoader?.scriptBars,
         visibleBars: () => this._visibleRange.to > this._visibleRange.from ? { from: this._visibleRange.from, to: this._visibleRange.to - 1 } : null,
-        colors: () => this._getColors()
+        colors: () => this._getColors(),
+        recalculate: indicator => {
+          if (this.getIndicatorsByFilter({}).includes(indicator as IndicatorImp)) this._calcIndicator(indicator as IndicatorImp)
+        }
       }
       this._pendingCalcMap.forEach((entry, id) => {
         tasks[id] = entry.ind.calcImp(this._dataList, entry.mode, context)

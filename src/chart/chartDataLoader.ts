@@ -5,6 +5,8 @@ import { subscribeLiveBars } from './liveBars'
 import { heikinAshi, heikinAshiBar } from './PerformanceMode'
 
 const BARS_PER_REQUEST = 500
+/** What TradingView calculates at least, so that strategies and running totals agree. */
+const DEFAULT_SCRIPT_BARS = 5000
 
 /**
  * An empty answer may be a weekend or a holiday instead of the end of the
@@ -87,10 +89,11 @@ export interface ChartDataLoaderOptions {
   /** Read for every load, so that the style can change while the chart is open. */
   getBarStyle: () => AstroneumOptions['barStyle']
   onLoadingChange: (loading: boolean) => void
+  scriptBars?: number
 }
 
 /** Connects a Datafeed to the engine: history with an optional cache, live bars, and the bar style. */
-export function createChartDataLoader({ datafeed, historyCache: cacheOption, getBarStyle, onLoadingChange }: ChartDataLoaderOptions): { loader: DataLoader; dispose: () => void } {
+export function createChartDataLoader({ datafeed, historyCache: cacheOption, getBarStyle, onLoadingChange, scriptBars = DEFAULT_SCRIPT_BARS }: ChartDataLoaderOptions): { loader: DataLoader; dispose: () => void } {
   // Loaded on first use so charts without a cache never download the module.
   let historyCache: Promise<HistoryCache | null> | null = null
   const getHistoryCache = async (): Promise<HistoryCache | null> => {
@@ -110,6 +113,18 @@ export function createChartDataLoader({ datafeed, historyCache: cacheOption, get
   let chartSymbol: SymbolInfo | null = null
   /** Start of the newest bar on the chart. */
   let newestBar = -Infinity
+  const symbols = new Map<string, Promise<SymbolInfo>>()
+  /** Finds each symbol once. One that was not found is looked for again. */
+  const requestSymbol = async (ticker: string): Promise<SymbolInfo> => {
+    if (chartSymbol !== null && isSymbol(chartSymbol, ticker)) return chartSymbol
+    let found = symbols.get(ticker)
+    if (found === undefined) {
+      found = findSymbol(datafeed, ticker)
+      symbols.set(ticker, found)
+      found.catch(() => { symbols.delete(ticker) })
+    }
+    return await found
+  }
 
   const loader: DataLoader = {
     getBars: async ({ type, timestamp, symbol, period, callback }) => {
@@ -183,13 +198,15 @@ export function createChartDataLoader({ datafeed, historyCache: cacheOption, get
       stopLiveBars?.()
       stopLiveBars = null
     },
-    requestBars: async ({ ticker, period, from, to }) => {
-      const isOwn = chartSymbol !== null && isSymbol(chartSymbol, ticker)
-      const symbol = isOwn ? chartSymbol! : await findSymbol(datafeed, ticker)
+    requestBars: async ({ ticker, period, from, to, standard }) => {
+      const symbol = await requestSymbol(ticker)
       const bars = await datafeed.getHistoryData(symbol, period, from, to)
       // They are joined to the bars of the chart, so they have to be of the same kind.
-      return isOwn && getBarStyle() === 'heikin_ashi' ? heikinAshi(bars) : bars
-    }
+      return symbol === chartSymbol && standard !== true && getBarStyle() === 'heikin_ashi' ? heikinAshi(bars) : bars
+    },
+    requestSymbol,
+    scriptBars,
+    barStyle: () => getBarStyle() ?? 'candle'
   }
 
   return {

@@ -10,8 +10,17 @@ export type Value = any
 
 export const NA = NaN
 
+/** Numbers this close to each other are equal. */
+export const EPSILON = 1e-10
+
+/** An infinite number, such as 1 / 0, counts as na too. */
 export function isNa (v: Value): boolean {
-  return v !== v || v === null || v === undefined
+  return v !== v || v === null || v === undefined || v === Infinity || v === -Infinity
+}
+
+/** `==`, with the tolerance for numbers. */
+export function equal (a: Value, b: Value): boolean {
+  return typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) <= EPSILON : a === b
 }
 
 /** An error in the script, with the line it happened on. */
@@ -32,11 +41,20 @@ export interface Mutable {
 
 export class PineArray implements Mutable {
   keep = false
-  constructor (public a: Value[]) {}
+  private own: Value[]
   /** The part of another array this is a view of: `array.slice` shares its elements. */
-  from: { array: PineArray, start: number } | null = null
-  save (): unknown { return this.a.slice() }
-  restore (saved: unknown): void { this.a = (saved as Value[]).slice() }
+  from: { array: PineArray, start: number, size: number } | null = null
+  /** The matrix this is a row of: `for row in matrix` gives the rows themselves. */
+  rowOf: PineMatrix | null = null
+  constructor (elements: Value[]) { this.own = elements }
+  /** The elements. Those of a slice are looked up, as far as the other array still reaches: see `write` in `collections.ts`. */
+  get a (): Value[] { return this.from === null ? this.own : this.from.array.a.slice(this.from.start, this.from.start + this.from.size) }
+  set a (elements: Value[]) { this.own = elements }
+  save (): unknown { return this.from === null ? this.a.slice() : this.from.size }
+  restore (saved: unknown): void {
+    if (this.from === null) this.a = (saved as Value[]).slice()
+    else this.from.size = saved as number
+  }
 }
 
 export class PineMap implements Mutable {

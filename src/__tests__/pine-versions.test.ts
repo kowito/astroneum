@@ -67,7 +67,7 @@ describe('Pine Script versions', () => {
 
   it('reads multi-line strings and negative indices', async () => {
     assert.equal(await text('"""a\nb"""'), 'a|b')
-    assert.equal(await value('array.get(a, -1) * 10 + a.get(-2)', 'a = array.from(1, 2, 3)'), 32)
+    assert.equal(await value('array.get(a, -1) * 10 + a.get(-2)', '//@version=6\nindicator("Test", overlay=true)\na = array.from(1, 2, 3)'), 32)
   })
 
   it('refuses versions that do not exist', () => {

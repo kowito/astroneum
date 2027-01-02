@@ -211,8 +211,10 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
     let realTo = range.realTo
     let realRange = range.realRange
     const minSpan = this.minSpan(precision)
+    // Values of an indicator can all be smaller than its precision shows, and still have a shape.
+    const flat = inCandle ? minSpan : Math.min(minSpan, Math.max(Math.abs(realFrom), Math.abs(realTo)) * 1e-6)
     if (
-      realFrom === realTo || realRange < minSpan
+      realFrom === realTo || realRange < flat
     ) {
       const minCheck = specifyMin === realFrom
       const maxCheck = specifyMax === realTo

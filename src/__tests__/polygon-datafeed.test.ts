@@ -219,6 +219,18 @@ describe('DefaultDatafeed (Polygon)', () => {
     assert.deepEqual(symbols.map(s => s.timezone), ['America/New_York', undefined])
   })
 
+  it('tells when stocks trade, and the currencies and decimals of pairs', async () => {
+    serveHistory([
+      { ticker: 'AAPL', market: 'stocks', currency_name: 'usd' },
+      { ticker: 'X:BTCUSD', market: 'crypto', currency_name: 'United States dollar', currency_symbol: 'USD', base_currency_symbol: 'BTC' },
+      { ticker: 'C:USDJPY', market: 'fx', currency_symbol: 'JPY', base_currency_symbol: 'USD' }
+    ])
+    const [stock, coin, pair] = await new DefaultDatafeed('key').searchSymbols('')
+    assert.deepEqual([stock.session, stock.regularSession, stock.priceCurrency], ['0400-2000', '0930-1600', 'USD'])
+    assert.deepEqual([coin.session, coin.priceCurrency, coin.baseCurrency, coin.pricePrecision], [undefined, 'USD', 'BTC', undefined])
+    assert.deepEqual([pair.priceCurrency, pair.baseCurrency, pair.pricePrecision], ['JPY', 'USD', 3])
+  })
+
   it('stops instead of retrying when the key is rejected', () => {
     mock.method(console, 'error', () => {})
     const feed = new DefaultDatafeed('key')

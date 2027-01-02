@@ -51,8 +51,13 @@ export class Run {
 
   plot (i = 0): Array<number | undefined> { return this.rows.map(r => r[`p${i}`] as number | undefined) }
 
-  /** Everything the script paints: canvas calls with the colors they used. */
-  paint (bars: CandleData[], how: 'draw' | 'drawOnCandles' = 'draw'): Array<{ call: string, args: unknown[], fill: string, stroke: string }> {
+  /** Everything the script paints in its pane, or on the candles from another pane: canvas calls with the colors they used. */
+  paint (bars: CandleData[], how: 'draw' | 'drawOnCandles' = 'draw'): ReturnType<Run['layer']> {
+    return how === 'draw' && this.template.overlay ? [...this.layer(bars, 'drawBehindCandles'), ...this.layer(bars, 'draw')] : this.layer(bars, how)
+  }
+
+  /** What one of the callbacks paints. */
+  layer (bars: CandleData[], how: 'draw' | 'drawOnCandles' | 'drawBehindCandles'): Array<{ call: string, args: unknown[], fill: string, stroke: string }> {
     const calls: Array<{ call: string, args: unknown[], fill: string, stroke: string }> = []
     const state: Record<string, unknown> = { fillStyle: '', strokeStyle: '' }
     const ctx = new Proxy({}, {
@@ -74,7 +79,7 @@ export class Run {
       indicator: this.indicator,
       bounding: { width: bars.length * 10, height: 1000 },
       xAxis: { convertToPixel: (i: number) => i * 10 },
-      yAxis: { convertToPixel: (v: number) => 1000 - v }
+      yAxis: { convertToPixel: (v: number) => 1000 - v, isInCandle: () => this.template.overlay }
     } as unknown as IndicatorDrawParams<Row, unknown, unknown>)
     return calls
   }

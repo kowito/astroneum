@@ -2,7 +2,8 @@ import type { Nullable, SymbolInfo } from '@/types'
 import type { Broker } from './broker'
 import type { InputInfo, ScriptInfo } from './compiler'
 import type { SecurityContext, SecurityHost } from './security'
-import { barEnd, timeframeSeconds, type Timeframe } from './time'
+import { isIntraday, type Hours } from './sessions'
+import { timeframeSeconds, type Timeframe } from './time'
 import { NA, PineError, type Drawing, type DrawingKind, type Mutable, type PineObject, type Value } from './values'
 
 // ---------------------------------------------------------------------------
@@ -16,6 +17,8 @@ export class Bars {
   low: number[] = []
   close: number[] = []
   volume: number[] = []
+  /** The finished bar, while a script sees it as it was at some point before. */
+  private finished: { i: number, values: readonly number[] } | null = null
 
   get n (): number { return this.time.length }
 
@@ -26,6 +29,25 @@ export class Bars {
     this.low[i] = low
     this.close[i] = close
     this.volume[i] = volume
+  }
+
+  /** Show a finished bar as it was when the price got to a point of it. */
+  rewind (i: number, ...values: [high: number, low: number, close: number, volume: number]): void {
+    const columns = [this.high, this.low, this.close, this.volume]
+    this.finished ??= { i, values: columns.map(column => column[i]) }
+    columns.forEach((column, k) => { column[i] = values[k] })
+  }
+
+  /** Show the whole bar again. Gives a function that takes that back. */
+  complete (): () => void {
+    const { finished } = this
+    if (finished === null) return () => { /* nothing was hidden */ }
+    const { i, values } = finished
+    const columns = [this.high, this.low, this.close, this.volume]
+    const before = columns.map(column => column[i]) as [number, number, number, number]
+    columns.forEach((column, k) => { column[i] = values[k] })
+    this.finished = null
+    return () => { this.rewind(i, ...before) }
   }
 
   truncate (n: number): void {
@@ -62,6 +84,27 @@ export class Hist {
   }
 }
 
+/** Earlier values of a variable, one for each bar since it got the first one. A bar that gave it none repeats the one before. */
+export class Past {
+  a: Value[] = []
+  /** Bar of the first value. */
+  private from = 0
+
+  set (bar: number, v: Value): void {
+    const { a } = this
+    if (a.length === 0) this.from = bar
+    const i = bar - this.from
+    while (a.length < i) a.push(a[a.length - 1])
+    a[i] = v
+  }
+
+  /** The value `n` bars before `bar`. */
+  back (bar: number, n: number): Value {
+    const i = bar - this.from - n
+    return i >= 0 && this.a.length > 0 ? this.a[Math.min(i, this.a.length - 1)] : NA
+  }
+}
+
 /** What the compiler knows about a function's frame. Filled while compiling, read when running. */
 export interface Layout {
   slots: number
@@ -75,16 +118,23 @@ export interface Layout {
 export class Frame {
   readonly v: Value[]
   readonly s: Value[]
-  readonly h: Hist[]
+  readonly h: Past[]
   /** Which history variables got a value since the last commit. */
   readonly seen: boolean[]
   /** Frame holding the script's global variables. */
   readonly g: Frame
 
-  constructor (readonly rt: Runtime, readonly layout: Layout, readonly path: string, globals: Frame | null) {
+  constructor (
+    readonly rt: Runtime,
+    readonly layout: Layout,
+    readonly path: string,
+    globals: Frame | null,
+    /** Is the function called from a loop, so that it can run several times on one bar? */
+    readonly looped: boolean
+  ) {
     this.v = new Array<Value>(layout.slots).fill(undefined)
     this.s = new Array<Value>(layout.sites).fill(undefined)
-    this.h = layout.hists.map(() => new Hist())
+    this.h = layout.hists.map(() => new Past())
     this.seen = layout.hists.map(() => false)
     this.g = globals ?? this
   }
@@ -94,7 +144,7 @@ export class Frame {
     const { hists } = this.layout
     for (let i = 0; i < hists.length; i++) {
       if (!this.seen[i]) continue
-      this.h[i].push(this.v[hists[i]])
+      this.h[i].set(this.rt.bar, this.v[hists[i]])
       this.seen[i] = false
     }
   }
@@ -104,7 +154,7 @@ export class Frame {
 // objects. Anything else (frames, objects of the script) is saved on its own.
 const isPlain = (s: Value): boolean => typeof s === 'object' && s !== null && Object.getPrototypeOf(s) === Object.prototype
 
-function saveState (s: Value): unknown {
+export function saveState (s: Value): unknown {
   if (s instanceof Hist) return s.a.length
   if (Array.isArray(s)) return s.slice()
   if (!isPlain(s)) return s
@@ -113,7 +163,7 @@ function saveState (s: Value): unknown {
   return out
 }
 
-function restoreState (s: Value, saved: Value): Value {
+export function restoreState (s: Value, saved: Value): Value {
   if (saved === undefined) return undefined
   if (s instanceof Hist) { s.a.length = saved as number; return s }
   if (Array.isArray(s)) return (saved as Value[]).slice()
@@ -140,6 +190,9 @@ export interface Market {
   symbol: Nullable<SymbolInfo>
   timeframe: Timeframe
   timezone: string
+  hours: Hours
+  /** What the bars were made into, or '' for real ones. */
+  chartType?: string
 }
 
 /** A symbol as TradingView names it. The tickers of some datafeeds already start with the exchange. */
@@ -175,7 +228,38 @@ export interface PineAlert {
   price: number
 }
 
-export interface Script { layout: Layout, run: (f: Frame) => void, version: number }
+export interface Script {
+  layout: Layout
+  run: (f: Frame) => void
+  version: number
+  /** What of it has to run for some of its requests. */
+  plan: (calls: ReadonlySet<object>) => Pick<Plan, 'statements' | 'answers'>
+}
+
+/** The part of a script that runs on the bars of another symbol or timeframe, for some of its requests. */
+export class Plan {
+  /** What the expressions of these requests are, bar by bar. */
+  readonly captured: ReadonlyMap<string, Value[]>
+
+  constructor (
+    /** Statements that run, and whether their values matter. */
+    readonly statements: ReadonlyMap<object, boolean>,
+    /** Requests that others get their values from. */
+    readonly answers: ReadonlySet<object>,
+    keys: Iterable<string>
+  ) {
+    this.captured = new Map(Array.from(keys, key => [key, []]))
+  }
+
+  /** Evaluate the expression of a request if it is one of these. */
+  capture (key: string, bar: number, read: () => Value): { value: Value } | undefined {
+    const list = this.captured.get(key)
+    if (list === undefined) return undefined
+    const value: Value = read()
+    list[bar] = value
+    return { value }
+  }
+}
 
 /** Longest a single loop may run on one bar, and the whole script on all bars, in ms. */
 const LOOP_LIMIT = 500
@@ -206,8 +290,8 @@ export class Runtime {
   private spent = 0
   /** The `request.security` context this is, or null on the chart itself. */
   context: SecurityContext | null = null
-  /** What each `request.security` call evaluates to here, bar by bar. */
-  captured: Map<string, Value[]> | null = null
+  /** What to run there, or null for everything. */
+  plan: Plan | null = null
   /** Bars calculated. Stays 0 after an error, so a broken run is never continued. */
   done = 0
   /** True while a script is only run to read its inputs and plots. */
@@ -272,13 +356,25 @@ export class Runtime {
   get timenow (): number { return this.host.now() }
 
   timeClose (i = this.bar): number {
-    return barEnd(this.bars.time[i], this.market.timeframe, this.market.timezone)
+    return this.market.hours.endOf(this.bars.time[i], this.market.timeframe)
+  }
+
+  /** The trading day a bar is in. One that starts shortly before the market opens belongs to the day that begins. */
+  tradingDay (i = this.bar): number {
+    const { hours, timeframe } = this.market
+    return isIntraday(timeframe) ? hours.dayAt(this.timeClose(i) - 1) : hours.dayOfBar(this.bars.time[i])
+  }
+
+  /** Start of the bar of another timeframe that a bar is in. */
+  startOf (i: number, timeframe: Timeframe): number {
+    const { hours } = this.market
+    return isIntraday(timeframe) ? hours.startOf(this.bars.time[i], timeframe) : hours.openOf(hours.daysOf(this.tradingDay(i), timeframe).first)
   }
 
   get seconds (): number { return timeframeSeconds(this.market.timeframe) }
 
-  frame (layout: Layout, path: string, globals: Frame | null): Frame {
-    const f = new Frame(this, layout, path, globals)
+  frame (layout: Layout, path: string, globals: Frame | null, looped = false): Frame {
+    const f = new Frame(this, layout, path, globals, looped)
     this.frames.push(f)
     this.framesByPath.set(path, f)
     const kept = this.kept.get(path)
@@ -319,16 +415,17 @@ export class Runtime {
       this.bar = i
       if (this.isForming) this.liveFrom = Math.min(this.liveFrom, i)
       // With calc_on_every_tick, orders are really placed and filled while the bar forms.
-      const ticking = !this.fresh && this.broker?.ticks === true && this.isRealtime
+      const ticking = !this.fresh && this.broker?.onTicks === true && this.isRealtime
       if (!this.fresh) this.rollback(this.checkpoint!, !ticking)
       const last = i === this.bars.n - 1
-      if (last || this.broker?.executesOften === true) this.save()
+      // On the first bar, it is not known yet whether the script wants to run more than once.
+      if (last || i === 0 || this.broker?.executesOften === true) this.save()
       else this.checkpoint = this.journal = null
       const { broker } = this
       if (broker === null) {
         this.execute()
         // `strategy()` ran for the first time.
-        this.brokerNow()?.endBar()
+        this.brokerNow()?.begin()
       } else {
         broker.bar(ticking)
       }
@@ -375,19 +472,21 @@ export class Runtime {
   private rollback (c: Checkpoint, withOrders: boolean): void {
     this.journal?.forEach((saved, object) => { object.restore(saved) })
     this.journal = new Map()
+    // A past bar has no ticks, and a strategy that runs once per bar does not know of them.
+    const unseen = withOrders && (this.broker !== null || !this.isRealtime)
     if (withOrders) {
       if (c.broker === undefined) this.broker = null
       else this.broker?.restore(c.broker)
     }
     for (const f of this.frames.splice(c.frames.length)) {
       this.framesByPath.delete(f.path)
-      if (f.layout.varips.length > 0) this.kept.set(f.path, f.layout.varips.map(slot => f.v[slot]))
+      if (f.layout.varips.length > 0 && !unseen) this.kept.set(f.path, f.layout.varips.map(slot => f.v[slot]))
     }
     this.frames.forEach((f, i) => {
       const saved = c.frames[i]
       const varips = f.layout.varips.map(slot => f.v[slot])
       saved.v.forEach((v, k) => { f.v[k] = v })
-      f.layout.varips.forEach((slot, k) => { f.v[slot] = varips[k] })
+      if (!unseen) f.layout.varips.forEach((slot, k) => { f.v[slot] = varips[k] })
       saved.s.forEach((s, k) => { f.s[k] = restoreState(s, saved.saved[k]) })
       saved.h.forEach((length, k) => { f.h[k].a.length = length })
       f.seen.fill(false)
