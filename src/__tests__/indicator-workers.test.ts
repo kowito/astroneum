@@ -377,7 +377,7 @@ describe('withWorkerOffload', () => {
     assert.ok(Array.isArray(wrapped.calc(bars, indicator)), 'below minBars → synchronous result')
     configureIndicatorWorkers({ enabled: true, minBars: 10 })
     // The kernels only take integer periods; anything else goes to the template's own calc.
-    const sentinel = [{ from: 'template' }]
+    const sentinel = [{ up: 1, mid: 2, dn: 3 }]
     const stubbed = withWorkerOffload({ ...bollingerBands, calc: () => sentinel }, 'BOLL')
     assert.equal(stubbed.calc(bars, mockIndicator(bollingerBands, [20.5, 2])), sentinel, 'non-integer period → template')
   })

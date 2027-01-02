@@ -53,6 +53,7 @@ const SymbolSearchModal: Component<SymbolSearchModalProps> = props => {
       onClose={props.onClose}>
       <Input
         className="astroneum-symbol-search-modal-input"
+        autoFocus
         placeholder={i18n('symbol_code', props.locale)}
         suffix={
           <svg viewBox="0 0 1024 1024">
@@ -66,12 +67,14 @@ const SymbolSearchModal: Component<SymbolSearchModalProps> = props => {
         }}/>
       <List
         className="astroneum-symbol-search-modal-list"
+        role="listbox"
         loading={loading}
         dataSource={symbolList}
         renderItem={(symbol: SymbolInfo) => (
           <li
             key={symbol.ticker}
             role="option"
+            aria-selected={false}
             tabIndex={0}
             aria-label={`${symbol.shortName ?? symbol.ticker}${symbol.name ? ` (${symbol.name})` : ''}`}
             onKeyDown={e => {
@@ -86,7 +89,7 @@ const SymbolSearchModal: Component<SymbolSearchModalProps> = props => {
               props.onClose()
             }}>
             <div>
-              {symbol.logo && <img alt="symbol" src={symbol.logo}/>}
+              {symbol.logo && <img alt="" src={symbol.logo}/>}
               <span title={symbol.name ?? ''}>{symbol.shortName ?? symbol.ticker}{`${symbol.name ? `(${symbol.name})` : ''}`}</span>
             </div>
             {symbol.exchange ?? ''}

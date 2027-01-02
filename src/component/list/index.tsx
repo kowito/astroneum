@@ -8,6 +8,7 @@ import Empty from '../empty'
 export interface ListProps<T = unknown> extends ParentProps {
   className?: string
   style?: JSX.CSSProperties | string
+  role?: string
   loading?: boolean
   dataSource?: T[]
   renderItem?: (data: T, index: number) => JSX.Element
@@ -44,6 +45,7 @@ const List: ParentComponent<ListProps<any>> = props => {
 
   return (
     <ul
+      role={props.role}
       style={props.style}
       className={`astroneum-list ${props.className ?? ''}`}>
       {children}

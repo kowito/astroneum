@@ -7,14 +7,15 @@
 
 .#{$prefix-cls}-indicator-setting-modal-header {
   display: grid;
-  grid-template-columns: 1fr 48px 52px;
+  // As wide as what is below them in the rows.
+  grid-template-columns: 1fr 28px 36px;
   column-gap: 10px;
   align-items: center;
-  padding: 0 4px 8px;
+  padding: 0 0 8px;
   font-size: 11px;
   opacity: 0.6;
   span:first-child { padding-left: 2px; }
-  span:nth-child(2), span:nth-child(3) { text-align: center; }
+  span:nth-child(2), span:nth-child(3) { justify-self: center; white-space: nowrap; }
 }
 
 .#{$prefix-cls}-indicator-setting-modal-row {

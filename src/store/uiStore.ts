@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
 
+/** The style of a line, of which the settings of an indicator change these two. */
 export interface LineStyleEntry {
   color: string
   show: boolean
@@ -9,7 +10,8 @@ export interface IndicatorSettingModalState {
   visible: boolean
   indicatorName: string
   paneId: string
-  calcParams: number[]
+  calcParams: unknown[]
+  lineNames: string[]
   lineStyles: LineStyleEntry[]
 }
 
@@ -18,6 +20,7 @@ export const EMPTY_INDICATOR_SETTING: IndicatorSettingModalState = {
   indicatorName: '',
   paneId: '',
   calcParams: [],
+  lineNames: [],
   lineStyles: []
 }
 

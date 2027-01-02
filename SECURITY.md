@@ -15,8 +15,13 @@ security fixes. Pin to a specific minor in production and read the
 
 **Please do not file public GitHub issues for security bugs.**
 
-Email the maintainer at the address listed on the
-[npm package page](https://www.npmjs.com/package/astroneum) with:
+Email the maintainer at the address that this command prints:
+
+```bash
+npm view astroneum maintainers
+```
+
+Include:
 
 - A description of the issue and its impact.
 - A minimal reproduction (code snippet, sample input, or a private repo).

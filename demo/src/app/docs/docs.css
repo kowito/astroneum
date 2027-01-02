@@ -304,8 +304,8 @@
 
 .dc-example { margin: 0 0 22px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: #131722; }
 .dc-example > .dc-example-bar { padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--panel); color: var(--muted); font-size: 12px; }
-.dc-example button { margin: 8px 0 8px 8px; padding: 5px 12px; border: 1px solid var(--border); border-radius: 7px; background: var(--panel-2); color: var(--text); font-size: 13px; cursor: pointer; }
-.dc-example button:hover { border-color: var(--accent); }
+.dc-example button:not(.astroneum *) { margin: 8px 0 8px 8px; padding: 5px 12px; border: 1px solid var(--border); border-radius: 7px; background: var(--panel-2); color: var(--text); font-size: 13px; cursor: pointer; }
+.dc-example button:not(.astroneum *):hover { border-color: var(--accent); }
 
 .dc-content h4.dc-h4 { margin: 20px 0 6px; font-size: 14px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 

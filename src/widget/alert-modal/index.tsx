@@ -73,6 +73,7 @@ const AlertModal: Component<AlertModalProps> = props => {
         {/* Tabs */}
         <div className="astroneum-alert-modal-tabs" role="tablist">
           <button
+            type="button"
             role="tab"
             aria-selected={tab === 'create'}
             className={`tab-btn ${tab === 'create' ? 'active' : ''}`}
@@ -80,6 +81,7 @@ const AlertModal: Component<AlertModalProps> = props => {
             {i18n('alert_create', props.locale)}
           </button>
           <button
+            type="button"
             role="tab"
             aria-selected={tab === 'history'}
             className={`tab-btn ${tab === 'history' ? 'active' : ''}`}
@@ -96,6 +98,7 @@ const AlertModal: Component<AlertModalProps> = props => {
             <div className="alert-condition-row" role="group" aria-label="Alert condition">
               {CONDITIONS.map(c => (
                 <button
+                  type="button"
                   key={c}
                   className={`alert-cond-btn ${condition === c ? 'active' : ''}`}
                   role="radio"
@@ -123,7 +126,8 @@ const AlertModal: Component<AlertModalProps> = props => {
               onChange={v => setNote(String(v))}/>
 
             <button
-              className="astroneum-button button is-small is-primary alert-submit-btn"
+              type="button"
+              className="astroneum-button button is-primary alert-submit-btn"
               disabled={!isFinite(parseFloat(price))}
               onClick={addAlert}
               aria-label={i18n('alert_add', props.locale)}>
@@ -144,6 +148,7 @@ const AlertModal: Component<AlertModalProps> = props => {
                     <span className="alert-price">{alert.price}</span>
                     {alert.note && <span className="alert-note">{alert.note}</span>}
                     <button
+                      type="button"
                       className="alert-delete-btn"
                       aria-label="Delete alert"
                       onClick={() => deleteAlert(alert.id)}>
@@ -175,6 +180,7 @@ const AlertModal: Component<AlertModalProps> = props => {
                       <span className="alert-time">{new Date(alert.triggeredAt).toLocaleString(props.locale)}</span>
                     )}
                     <button
+                      type="button"
                       className="alert-reactivate-btn"
                       aria-label="Re-activate alert"
                       onClick={() => reactivateAlert(alert.id)}
@@ -182,6 +188,7 @@ const AlertModal: Component<AlertModalProps> = props => {
                       ↺
                     </button>
                     <button
+                      type="button"
                       className="alert-delete-btn"
                       aria-label="Delete alert"
                       onClick={() => deleteAlert(alert.id)}>

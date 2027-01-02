@@ -14,6 +14,7 @@ import {
   type Period,
 } from 'astroneum'
 import { CHART_TYPES, DEFAULT_CHART_TYPE, findChartType } from '../../chartTypes'
+import { PERIODS } from '../../livePrices'
 import { BASE_PATH } from '../../site'
 import { CATEGORIES, INDICATOR_CATALOGUE, OVERLAY_INDICATORS } from '../../indicatorCatalogue'
 
@@ -21,16 +22,6 @@ interface IndicatorDef {
   name: string
   calcParams?: number[]
 }
-
-const PERIODS: Period[] = [
-  { multiplier: 1, timespan: 'minute', text: '1m' },
-  { multiplier: 5, timespan: 'minute', text: '5m' },
-  { multiplier: 15, timespan: 'minute', text: '15m' },
-  { multiplier: 1, timespan: 'hour', text: '1H' },
-  { multiplier: 4, timespan: 'hour', text: '4H' },
-  { multiplier: 1, timespan: 'day', text: 'D' },
-  { multiplier: 1, timespan: 'week', text: 'W' },
-]
 
 const LIVE_EXCHANGES = new Set(['BINANCE', 'BITGET', 'OKX'])
 
@@ -242,20 +233,10 @@ export default function ChartDemo() {
 
 
   useEffect(() => {
-    const target = window as unknown as { __astroneum?: AstroneumHandle | null }
-    const syncHandle = (): void => { target.__astroneum = chartRef.current }
-    syncHandle()
-    const timer = window.setInterval(syncHandle, 500)
-    return () => {
-      window.clearInterval(timer)
-      target.__astroneum = null
-    }
-  }, [])
-
-  useEffect(() => {
     const onDatafeedError = (event: Event): void => {
       const detail = (event as CustomEvent<DatafeedErrorDetail>).detail
-      if (!detail || detail.ticker !== symbol.ticker) return
+      // No bars at all is where the history of the symbol begins, not a fault.
+      if (!detail || detail.ticker !== symbol.ticker || detail.type === 'history-empty') return
       setDatafeedError(`[${detail.exchange ?? 'DATA'} ${detail.period}] ${detail.message}`)
     }
     window.addEventListener(DATAFEED_ERROR_EVENT, onDatafeedError)
@@ -376,9 +357,7 @@ export default function ChartDemo() {
                   title={`${e.description}${overlay ? ' (overlay → main pane)' : ''}`}
                   style={{
                     ...css.chip(isActive),
-                    borderColor: isActive ? (overlay ? '#d29922' : '#3fb950') : undefined,
-                    background: isActive ? (overlay ? '#3d2e00' : '#1a3a24') : undefined,
-                    color: isActive ? (overlay ? '#d29922' : '#3fb950') : undefined,
+                    ...(isActive && overlay ? { borderColor: '#d29922', background: '#3d2e00', color: '#d29922' } : {}),
                   }}
                   onClick={() => toggleIndicator(e.name)}
                 >
@@ -424,7 +403,7 @@ export default function ChartDemo() {
           </span>
         ))}
         <span style={css.count}>
-          ({mainIndicatorChips.length + subIndicatorChips.length} active · 50 total)
+          ({mainIndicatorChips.length + subIndicatorChips.length} active · {INDICATOR_CATALOGUE.length} total)
         </span>
       </div>
 

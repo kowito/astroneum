@@ -70,10 +70,10 @@ export default function ChartTypesPage() {
 
       <Callout kind="warn" title="Not in the list">
         <p>
-          The package also exports <code>generateKagi</code>, <code>generateTickBars</code> and <code>generatePointAndFigure</code>, which work on a
-          fixed array of bars. They are not shown here: <code>generateKagi</code> draws one bar per swing rather than classic Kagi lines, and the
-          Point &amp; Figure chart renderer is a placeholder. The <code>barStyle=&quot;heikin_ashi&quot;</code> prop converts history only, so for a live
-          Heikin-Ashi chart use <code>createTransformedDatafeed</code> as above.
+          The package also exports <code>generateKagi</code>, <code>generateTickBars</code> and <code>generatePointAndFigure</code>, which work
+          with <code>createTransformedDatafeed</code> too. They are not shown here: <code>generateKagi</code> draws one bar per swing rather than
+          classic Kagi lines, and the Point &amp; Figure chart renderer is a placeholder. For Heikin-Ashi there is also the
+          prop <code>barStyle=&quot;heikin_ashi&quot;</code>, which needs no extra datafeed and can scroll back.
         </p>
       </Callout>
       <PageNav slug="chart-types" />

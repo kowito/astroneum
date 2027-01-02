@@ -342,11 +342,10 @@ export function Chart() {
 
 ---
 
-## Advanced: Mock with Smooth Animation
+## A simulated market for tests
 
-For testing, the demo `mockDatafeed.ts` uses:
-- **Seeded random generation** — Reproducible fake data across reloads
-- **TickAnimator** — Smooth frame-based interpolation of real-time ticks
-- **Fallback simulation** — Local bar generation if Binance fails
-
-See `demo/src/mockDatafeed.ts` for the full implementation.
+The examples in the docs run without a network, on a datafeed that makes up its prices:
+[`demo/src/docs/mockMarket.ts`](../demo/src/docs/mockMarket.ts). Each price is calculated from
+the time alone, so the same range always gives the same bars, and older bars fit the ones
+that are already on the chart. It also shows how to send live updates and how to keep a log
+of the calls that the chart makes.

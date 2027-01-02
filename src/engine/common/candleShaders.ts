@@ -233,6 +233,11 @@ export function parseColor(color: string): Rgba {
   return hexToRgba(text) ?? rgbToRgba(text) ?? paintToRgba(text) ?? [0, 0, 0, 1]
 }
 
+/** The opposite of parseColor(): `rgba(1, 2, 3, 0.5)`. */
+export function colorToCss([r, g, b, a]: Rgba): string {
+  return `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${Math.round(a * 1000) / 1000})`
+}
+
 /** Cached colour parse — avoids repeated regex when the same colour is used across bars. */
 export function getOrCreateColor(
   color: string,

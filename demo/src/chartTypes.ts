@@ -8,7 +8,6 @@ import {
 import { CHART_TYPE_INFO, DEFAULT_CHART_TYPE, type ChartTypeInfo } from './chartTypeInfo'
 
 export { DEFAULT_CHART_TYPE }
-export type { CandleStyle } from './chartTypeInfo'
 
 export interface ChartTypeDef extends ChartTypeInfo {
   /**

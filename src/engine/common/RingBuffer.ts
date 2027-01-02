@@ -20,7 +20,7 @@ export class RingBuffer<T> {
   private readonly _capacity: number
   /** Index of the oldest item (logical position 0). */
   private _head = 0
-  /** Total items ever written — from this we derive the current fill and tail. */
+  /** How many items are stored. */
   private _size = 0
 
   constructor(capacity: number) {

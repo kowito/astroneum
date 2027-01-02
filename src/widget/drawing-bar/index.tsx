@@ -16,6 +16,8 @@ import {
 
 export interface DrawingBarProps {
   locale: string
+  /** Out of sight, but it remembers which tools are chosen and whether the drawings are locked or hidden. */
+  hidden?: boolean
   onDrawingItemClick: (overlay: OverlayCreate) => void
   onModeChange: (mode: string) => void,
   onLockChange: (lock: boolean) => void
@@ -59,6 +61,7 @@ const DrawingBar: Component<DrawingBarProps> = props => {
     <div
       role="toolbar"
       aria-label="Drawing tools"
+      hidden={props.hidden}
       className="astroneum-drawing-bar">
       {
         overlays.map(item => (

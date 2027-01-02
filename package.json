@@ -66,6 +66,8 @@
   ],
   "files": [
     "LICENSE",
+    "NOTICE",
+    "licenses",
     "README.md",
     "dist/**/*.js",
     "dist/**/*.css",
@@ -114,7 +116,7 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test src/__tests__/*.test.ts",
     "test:watch": "tsx --test --watch src/__tests__/*.test.ts",
-    "lint": "eslint src",
+    "lint": "eslint src demo/src *.config.*",
     "size": "size-limit",
     "verify": "pnpm lint && pnpm typecheck && pnpm build && pnpm test",
     "prepublishOnly": "pnpm verify"

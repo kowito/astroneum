@@ -1,40 +1,8 @@
 @font-face {
-  font-family: 'icomoon';
+  font-family: 'astroneum-icons';
   /* WOFF only: every supported browser reads it, and the build inlines it as base64 */
   src: url('fonts/icomoon.woff?f4efml') format('woff');
   font-weight: normal;
   font-style: normal;
   font-display: block;
-}
-
-[class^="icon-"], [class*=" icon-"] {
-  /* use !important to prevent issues with browser extensions that change fonts */
-  font-family: 'icomoon' !important;
-  speak: never;
-  font-style: normal;
-  font-weight: normal;
-  font-variant: normal;
-  text-transform: none;
-  line-height: 1;
-
-  /* Better Font Rendering =========== */
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
-
-.icon-icon-close:before {
-  content: "\e900";
-  color: #fff;
-}
-.icon-icon-invisible:before {
-  content: "\e901";
-  color: #fff;
-}
-.icon-icon-setting:before {
-  content: "\e902";
-  color: #fff;
-}
-.icon-icon-visible:before {
-  content: "\e903";
-  color: #fff;
 }

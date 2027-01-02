@@ -55,6 +55,3 @@ export class EventBus<TMap extends Record<string, unknown>> {
     }
   }
 }
-
-/** Singleton chart event bus — shared across panes for crosshair sync. */
-export { EventBus as default }

@@ -84,7 +84,7 @@ export default class CrosshairFeatureView extends View<YAxis> {
             color, activeColor, backgroundColor, activeBackgroundColor,
             borderRadius, size = 0, type, content
           } = feature
-          let width = size
+          let width = paddingLeft + size + paddingRight
           if (type === 'icon_font') {
             const iconFont = content as FeatureIconFontStyle
             width = paddingLeft + calcTextWidth(iconFont.code, size, 'normal', iconFont.family) + paddingRight
@@ -131,19 +131,13 @@ export default class CrosshairFeatureView extends View<YAxis> {
           } else {
             this.createFigure({
               name: 'rect',
-              attrs: { x, y: y + marginTop - size / 2, width: size, height: size },
-              styles: {
-                paddingLeft,
-                paddingTop,
-                paddingRight,
-                paddingBottom,
-                color: finalBackgroundColor
-              }
+              attrs: { x, y: y + marginTop - size / 2, width, height: paddingTop + size + paddingBottom },
+              styles: { borderRadius, color: finalBackgroundColor }
             }, eventHandler)?.draw(ctx)
             const path = content as FeaturePathStyle
             this.createFigure({
               name: 'path',
-              attrs: { path: path.path, x, y: y + marginTop + paddingTop - size / 2, width: size, height: size },
+              attrs: { path: path.path, x: x + paddingLeft, y: y + marginTop + paddingTop - size / 2, width: size, height: size },
               styles: {
                 style: path.style,
                 lineWidth: path.lineWidth,

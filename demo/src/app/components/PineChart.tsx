@@ -1,16 +1,15 @@
 'use client'
 
 import 'astroneum/style.css'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import {
   AstroneumChart,
-  DATAFEED_ERROR_EVENT,
-  STANDARD_CRYPTO_SYMBOLS,
   ScriptEngine,
   createStandardCryptoDatafeed,
   type Period,
 } from 'astroneum'
 
+import { LIVE_SYMBOL, PERIODS, useLivePricesFailed } from '../../livePrices'
 import { PINE_EXAMPLE } from '../../pineExample'
 
 const PERIOD: Period = { multiplier: 1, timespan: 'hour', text: '1H' }
@@ -19,19 +18,14 @@ const PERIOD: Period = { multiplier: 1, timespan: 'hour', text: '1H' }
 export default function PineChart() {
   const datafeed = useMemo(() => createStandardCryptoDatafeed({ smoothingDuration: 320 }), [])
   const indicators = useMemo(() => [{ name: ScriptEngine.getInstance().compile(PINE_EXAMPLE).name }], [])
-  const [unavailable, setUnavailable] = useState(false)
-
-  useEffect(() => {
-    const onError = (): void => { setUnavailable(true) }
-    window.addEventListener(DATAFEED_ERROR_EVENT, onError)
-    return () => { window.removeEventListener(DATAFEED_ERROR_EVENT, onError) }
-  }, [])
+  const unavailable = useLivePricesFailed()
 
   return (
     <>
       <AstroneumChart
-        symbol={STANDARD_CRYPTO_SYMBOLS[0]}
+        symbol={LIVE_SYMBOL}
         period={PERIOD}
+        periods={PERIODS}
         datafeed={datafeed}
         theme="dark"
         drawingBarVisible={false}

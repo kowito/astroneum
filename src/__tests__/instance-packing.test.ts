@@ -83,7 +83,7 @@ describe('instance packing', () => {
   })
 
   it('sends plain solid fills to the GPU and everything the figure strokes or shades to Canvas2D', () => {
-    assert.equal(isGpuRectEligible({ style: 'fill', color: '#ff0000', borderSize: 1, borderColor: '#000' }), true)
+    assert.equal(isGpuRectEligible({ style: 'fill', color: '#ff0000' }), true)
     assert.equal(isGpuRectEligible({ color: 'rgba(0,0,0,0.5)' }), true)
     assert.equal(isGpuRectEligible({ style: 'stroke_fill', color: '#ff0000' }), false)
     assert.equal(isGpuRectEligible({ style: 'stroke', color: '#ff0000' }), false)

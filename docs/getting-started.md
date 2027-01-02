@@ -134,7 +134,7 @@ sequenceDiagram
 |---|---|---|
 | `searchSymbols(search?)` | you type in the symbol search box | `Promise<SymbolInfo[]>` |
 | `getHistoryData(symbol, period, from, to)` | it loads the first bars, and when you scroll back | `Promise<CandleData[]>`, oldest first |
-| `subscribe(symbol, period, callback)` | history has loaded | nothing; call `callback(bar)` for each live update |
+| `subscribe(symbol, period, callback, onReconnect?)` | history has loaded | nothing; call `callback(bar)` for each live update, and `onReconnect()` after a lost connection is back, so that the chart loads what it missed |
 | `unsubscribe(symbol, period)` | the symbol or period changes | nothing; stop sending updates |
 
 A **bar** (`CandleData`) is `{ timestamp, open, high, low, close, volume? }`, with
@@ -156,8 +156,8 @@ flowchart TD
 
 ## Step 5. Use your own data
 
-This is a complete datafeed that needs no server. It makes up a random price and keeps it
-moving, which is handy for testing. Replace `src/App.tsx` with:
+This is a complete datafeed that needs no server. It makes up a price that keeps moving,
+which is handy for testing. Replace `src/App.tsx` with:
 
 ```tsx
 import { AstroneumChart } from 'astroneum'
@@ -168,17 +168,24 @@ const MINUTE = 60_000
 const symbol: SymbolInfo = { ticker: 'DEMO', name: 'Demo market', pricePrecision: 2 }
 const period: Period = { multiplier: 1, timespan: 'minute', text: '1m' }
 
-let price = 100
-function nextBar(timestamp: number): CandleData {
-  const open = price
-  price = Math.max(1, price + (Math.random() - 0.5) * 2)
+// The price at any moment. It depends only on the time, so older bars that
+// load later fit the ones that are already there.
+function priceAt(time: number): number {
+  const minutes = time / MINUTE
+  return 100 + 5 * Math.sin(minutes / 97) + 2 * Math.sin(minutes / 23) + Math.sin(minutes / 3.7) + 0.4 * Math.sin(minutes * 31)
+}
+
+// The bar of one minute, as far as it has come by now.
+function barAt(start: number): CandleData {
+  const end = Math.min(start + MINUTE, Date.now())
+  const prices = Array.from({ length: 13 }, (_, i) => priceAt(start + (end - start) * (i / 12)))
   return {
-    timestamp,
-    open,
-    high: Math.max(open, price) + Math.random() * 0.4,
-    low: Math.min(open, price) - Math.random() * 0.4,
-    close: price,
-    volume: Math.round(Math.random() * 1000),
+    timestamp: start,
+    open: prices[0],
+    high: Math.max(...prices),
+    low: Math.min(...prices),
+    close: prices[12],
+    volume: Math.round((end - start) * (1.2 + Math.sin(start)) / 100),
   }
 }
 
@@ -191,23 +198,14 @@ const datafeed: Datafeed = {
   // Called with a time range. Return bars inside it, oldest first.
   getHistoryData: async (_symbol, _period, from, to) => {
     const bars: CandleData[] = []
-    for (let t = Math.ceil(from / MINUTE) * MINUTE; t <= to; t += MINUTE) bars.push(nextBar(t))
+    const last = Math.min(to, Date.now())
+    for (let t = Math.ceil(from / MINUTE) * MINUTE; t <= last; t += MINUTE) bars.push(barAt(t))
     return bars
   },
 
   // Send a bar every second. Same minute = update it; new minute = new bar.
   subscribe: (_symbol, _period, callback) => {
-    let last = nextBar(Math.floor(Date.now() / MINUTE) * MINUTE)
-    timer = setInterval(() => {
-      const minute = Math.floor(Date.now() / MINUTE) * MINUTE
-      if (minute > last.timestamp) {
-        last = nextBar(minute)
-      } else {
-        price = Math.max(1, price + (Math.random() - 0.5))
-        last = { ...last, close: price, high: Math.max(last.high, price), low: Math.min(last.low, price) }
-      }
-      callback(last)
-    }, 1000)
+    timer = setInterval(() => callback(barAt(Math.floor(Date.now() / MINUTE) * MINUTE)), 1000)
   },
 
   unsubscribe: () => clearInterval(timer),
@@ -218,6 +216,7 @@ export default function App() {
     <AstroneumChart
       symbol={symbol}
       period={period}
+      periods={[period]} // the datafeed only makes 1-minute bars
       datafeed={datafeed}
       theme="dark"
       style={{ width: '100%', height: 560 }}
@@ -366,6 +365,8 @@ MACD panes beneath it.
 - There are about 50 indicators. `getSupportedIndicators()` lists every name.
 - `subIndicators={['LINE']}` adds a live close-price line chart in its own pane.
 - You can also let users pick indicators from the toolbar; `calcParams` sets the defaults.
+- Indicators and strategies from TradingView run too: paste the Pine Script into the script
+  editor, or compile it in code. See [Pine Script](./pine-script.md).
 
 ## Step 8. Control the chart from code
 
@@ -487,8 +488,8 @@ import 'astroneum/style.css'
 // ...
 ```
 
-The package is safe to import on the server (it does not touch `window` at import time),
-so server-side rendering will not crash. The chart itself draws in the browser.
+The package is safe to import and to render on the server. The chart itself draws in the
+browser.
 
 ### Everything else
 
@@ -504,6 +505,10 @@ for them:
 | `astroneum/datafeeds/crypto` | the crypto datafeed on its own |
 | `astroneum/datafeeds/polygon` | Polygon.io datafeeds |
 | `astroneum/datafeeds/webtransport` | experimental WebTransport datafeed |
+| `astroneum/script` | Pine Script and JavaScript indicators |
+| `astroneum/alerts` | price alerts |
+| `astroneum/watchlist` | symbol lists |
+| `astroneum/portfolio` | positions with profit and loss |
 
 ---
 
@@ -513,7 +518,7 @@ for them:
 |---|---|---|
 | Nothing renders, no error | The container has no height | Set `style={{ height: 560 }}` or give the parent a height |
 | The chart looks broken or unstyled | The CSS is missing | `import 'astroneum/style.css'` once in your app |
-| `window is not defined` | Rendering on the server | In Next.js, put the chart in a component marked `'use client'` |
+| `window is not defined` | An older version rendered on the server without a `theme` | Update the package, or set the `theme` prop |
 | Empty chart, no bars | `getHistoryData` returned nothing or threw | Log what it returns; times are in **milliseconds**, oldest first |
 | Chart never updates live | `subscribe` never calls `callback` | Call `callback(bar)` with the same or a newer timestamp |
 | A new bar shows up in the wrong place | Timestamps are in seconds | Multiply by 1000 |

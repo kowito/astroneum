@@ -11,9 +11,13 @@ export interface InputProps {
   min?: number
   max?: number
   placeholder?: string
+  /** What the field is for, for screen readers. */
+  label?: string
   value: string | number
   disabled?: boolean
-  onChange?: (value: string | number) => void 
+  /** Takes the focus when the dialog around it opens. */
+  autoFocus?: boolean
+  onChange?: (value: string | number) => void
 }
 
 const Input: Component<InputProps> = p => {
@@ -41,12 +45,14 @@ const Input: Component<InputProps> = p => {
   return (
     <div
       style={props.style}
-      className={`astroneum-input control ${props.prefix ? 'has-icons-left' : ''} ${props.suffix ? 'has-icons-right' : ''} ${props.className ?? ''}`}
+      className={`astroneum-input ${props.prefix ? 'has-icons-left' : ''} ${props.suffix ? 'has-icons-right' : ''} ${props.className ?? ''}`}
       data-status={status}
       onClick={() => { inputRef.current?.focus() }}>
       <input
         ref={el => { inputRef.current = el }}
-        className="input is-small"
+        className="input"
+        data-autofocus={props.autoFocus ? '' : undefined}
+        aria-label={props.label}
         placeholder={props.placeholder ?? ''}
         value={draft ?? props.value}
         onFocus={() => { setStatus('focus') }}

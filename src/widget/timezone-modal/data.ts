@@ -25,11 +25,21 @@ const timezones: [string, string][] = [
 
 const i18nKeyByTz = new Map(timezones.map(([tz, key]) => [tz, key]))
 
-export function translateTimezone (timezone: string, locale: string): string {
+/** The difference to UTC at a moment, such as `UTC+1`. It changes with daylight saving time. */
+function getOffset (timeZone: string, at: number): string {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'shortOffset' }).formatToParts(at)
+  const offset = parts.find(({ type }) => type === 'timeZoneName')?.value.slice('GMT'.length)
+  return `UTC${offset || '+0'}`
+}
+
+export function translateTimezone (timezone: string, locale: string, at = Date.now()): string {
   const key = i18nKeyByTz.get(timezone)
-  return key ? i18n(key, locale) : timezone
+  if (key === undefined) return timezone
+  // Texts that an application registered can still start with an offset of their own.
+  const name = i18n(key, locale).replace(/^\(UTC[^)]*\)\s*/, '')
+  return key === 'utc' ? name : `(${getOffset(timezone, at)}) ${name}`
 }
 
 export function createTimezoneSelectOptions (locale: string): SelectDataSourceItem[] {
-  return timezones.map(([tz, key]) => ({ key: tz, text: i18n(key, locale) }))
+  return timezones.map(([key]) => ({ key, text: translateTimezone(key, locale) }))
 }

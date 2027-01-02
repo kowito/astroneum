@@ -135,7 +135,7 @@ export default function GettingStartedPage() {
             <tbody>
               <tr><td><code>searchSymbols(search?)</code></td><td>you type in the symbol search box</td><td><code>Promise&lt;SymbolInfo[]&gt;</code></td></tr>
               <tr><td><code>getHistoryData(symbol, period, from, to)</code></td><td>it loads the first bars, and when you scroll back</td><td><code>Promise&lt;CandleData[]&gt;</code>, oldest first</td></tr>
-              <tr><td><code>subscribe(symbol, period, callback)</code></td><td>history has loaded</td><td>nothing; call <code>callback(bar)</code> for each live update</td></tr>
+              <tr><td><code>subscribe(symbol, period, callback, onReconnect?)</code></td><td>history has loaded</td><td>nothing; call <code>callback(bar)</code> for each live update, and <code>onReconnect()</code> after a lost connection is back, so that the chart loads what it missed</td></tr>
               <tr><td><code>unsubscribe(symbol, period)</code></td><td>the symbol or period changes</td><td>nothing; stop sending updates</td></tr>
             </tbody>
           </table>
@@ -153,7 +153,7 @@ export default function GettingStartedPage() {
 
         <Step id="step-5" title="Use your own data">
           <p>
-            This is a complete datafeed that needs no server. It makes up a random price and keeps it moving, which is
+            This is a complete datafeed that needs no server. It makes up a price that keeps moving, which is
             handy for testing. It is the code below, running:
           </p>
           <SourceCode file="docs/examples/OwnData.tsx" title="src/App.tsx" />
@@ -214,7 +214,10 @@ export default function GettingStartedPage() {
           <p>
             <strong>You should see:</strong> the EMA lines and a Bollinger band on the price chart, plus VOL, RSI and MACD panes
             beneath it. The props follow changes: add or remove a name and the chart updates without remounting. There are about 50
-            indicators; the <Link href="/docs/indicators/">Indicators</Link> page lets you toggle them.
+            indicators; the <Link href="/docs/indicators/">Indicators</Link> page lets you toggle them. Indicators and strategies
+            from TradingView run too: paste the{' '}
+            <a href="https://github.com/kowito/astroneum/blob/main/docs/pine-script.md" target="_blank" rel="noreferrer">Pine Script</a>{' '}
+            into the script editor.
           </p>
         </Step>
 
@@ -257,7 +260,7 @@ export default function GettingStartedPage() {
           />
           <h4 className="dc-h4">Indicator workers</h4>
           <p>For very long histories (tens of thousands of bars), this moves heavy indicator maths off the main thread so scrolling stays smooth.</p>
-          <CodeBlock code={`import { configureIndicatorWorkers } from 'astroneum'\n\nconfigureIndicatorWorkers({ enabled: true }) // MA, EMA, RSI and BOLL, 20,000+ bars`} />
+          <CodeBlock code={`import { configureIndicatorWorkers } from 'astroneum'\n\nconfigureIndicatorWorkers({ enabled: true }) // MA, EMA, RSI, BOLL, VOL and MACD, 20,000+ bars`} />
           <Diagram
             doc="getting-started.md"
             id="worker-paths"
@@ -272,8 +275,7 @@ export default function GettingStartedPage() {
           <CodeBlock lang="ts" code={NEXT_CONFIG} />
           <CodeBlock code={NEXT_COMPONENT} />
           <p>
-            The package is safe to import on the server (it does not touch <code>window</code> at import time), so server-side
-            rendering will not crash. The chart itself draws in the browser.
+            The package is safe to import and to render on the server. The chart itself draws in the browser.
           </p>
           <h4 className="dc-h4">Everything else</h4>
           <p>
@@ -289,6 +291,10 @@ export default function GettingStartedPage() {
               <tr><td><code>astroneum/datafeeds/crypto</code></td><td>the crypto datafeed on its own</td></tr>
               <tr><td><code>astroneum/datafeeds/polygon</code></td><td>Polygon.io datafeeds</td></tr>
               <tr><td><code>astroneum/datafeeds/webtransport</code></td><td>experimental WebTransport datafeed</td></tr>
+              <tr><td><code>astroneum/script</code></td><td>Pine Script and JavaScript indicators</td></tr>
+              <tr><td><code>astroneum/alerts</code></td><td>price alerts</td></tr>
+              <tr><td><code>astroneum/watchlist</code></td><td>symbol lists</td></tr>
+              <tr><td><code>astroneum/portfolio</code></td><td>positions with profit and loss</td></tr>
             </tbody>
           </table>
         </Step>
@@ -300,7 +306,7 @@ export default function GettingStartedPage() {
         <tbody>
           <tr><td>Nothing renders, no error</td><td>The container has no height</td><td>Set <code>style={'{{ height: 560 }}'}</code> or give the parent a height</td></tr>
           <tr><td>The chart looks broken or unstyled</td><td>The CSS is missing</td><td><code>import &apos;astroneum/style.css&apos;</code> once in your app</td></tr>
-          <tr><td><code>window is not defined</code></td><td>Rendering on the server</td><td>In Next.js, put the chart in a component marked <code>&apos;use client&apos;</code></td></tr>
+          <tr><td><code>window is not defined</code></td><td>An older version rendered on the server without a <code>theme</code></td><td>Update the package, or set the <code>theme</code> prop</td></tr>
           <tr><td>Empty chart, no bars</td><td><code>getHistoryData</code> returned nothing or threw</td><td>Log what it returns; times are in <strong>milliseconds</strong>, oldest first</td></tr>
           <tr><td>Chart never updates live</td><td><code>subscribe</code> never calls <code>callback</code></td><td>Call <code>callback(bar)</code> with the same or a newer timestamp</td></tr>
           <tr><td>A new bar shows up in the wrong place</td><td>Timestamps are in seconds</td><td>Multiply by 1000</td></tr>

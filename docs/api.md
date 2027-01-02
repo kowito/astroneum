@@ -13,10 +13,10 @@
 | `symbol` | `SymbolInfo` | ✓ | — | Symbol to display on load |
 | `period` | `Period` | ✓ | — | Initial timeframe |
 | `datafeed` | `Datafeed` | ✓ | — | Data source implementation |
-| `theme` | `'light' \| 'dark'` | | `getSystemTheme()` | UI theme. Omit to auto-detect OS color scheme. |
+| `theme` | `'light' \| 'dark' \| 'high-contrast'` | | `getSystemTheme()` | UI theme. Omit to auto-detect OS color scheme. |
 | `locale` | `string` | | `'en-US'` | Language of the UI. The chart loads the built-in ones itself, see [Languages](#languages) |
 | `timezone` | `string` | | `'Asia/Shanghai'` | IANA timezone identifier for the X-axis |
-| `watermark` | `string \| Node` | | Astroneum logo SVG | Watermark rendered in the chart center |
+| `watermark` | `string \| Node` | | Astroneum logo SVG | Watermark rendered in the chart center; `""` for none |
 | `styles` | `DeepPartial<Styles>` | | `{}` | Deep-partial engine style override |
 | `drawingBarVisible` | `boolean` | | `true` | Whether the left-side drawing toolbar is shown |
 | `periods` | `Period[]` | | `[1m,5m,15m,1H,2H,4H,D,W,M,Y]` | Timeframes available in the period bar |
@@ -32,7 +32,7 @@
 
 ### `setTheme(theme)`
 ```typescript
-setTheme(theme: 'light' | 'dark'): void
+setTheme(theme: 'light' | 'dark' | 'high-contrast'): void
 ```
 Sets the UI theme. Updates both the `data-theme` attribute and the internal chart styles.
 
@@ -161,8 +161,9 @@ changing visuals:
 
 For users who require a high-contrast UI, set `theme="high-contrast"`
 (or call `setTheme('high-contrast')`). The bundled theme uses a
-black background, white candles/grid, and yellow accents with strong
-focus rings.
+black background, white text and axis lines, and yellow accents with
+strong focus rings. The candles keep their colors, which you can change
+with `styles`.
 
 ---
 

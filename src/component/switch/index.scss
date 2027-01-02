@@ -6,8 +6,15 @@
   position: relative;
   width: 36px;
   height: 18px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
   border-radius: 9px;
   cursor: pointer;
+  // Stays round inside the focus ring, which all elements have.
+  &#{&}:focus-visible {
+    border-radius: 9px;
+  }
   .thumb {
     display: inline-block;
     position: absolute;

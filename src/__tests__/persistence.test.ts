@@ -1,36 +1,45 @@
-import test from 'node:test'
 import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
 
-import type { SerializedChartState } from '../types'
+import { captureDrawing, getDrawings, restoreDrawing } from '../chart/overlayState'
+import type { Overlay } from '../engine/component/Overlay'
+import type { Chart, OverlayCreate } from '../types'
 
-// Pure-shape tests for the SerializedChartState contract. The full
-// roundtrip is exercised in the demo app; here we just lock the
-// format so unrelated refactors can't silently drop a field.
-
-test('SerializedChartState is JSON-safe', () => {
-  const state: SerializedChartState = {
-    version: 1,
-    theme: 'dark',
-    locale: 'en-US',
-    timezone: 'Etc/UTC',
-    symbol: { ticker: 'BTC-USD' },
-    period: { multiplier: 1, timespan: 'minute', text: '1m' },
-    styles: { candle: { type: 'candle_solid' } },
-    mainIndicators: [{ name: 'EMA', calcParams: [21] }],
-    subIndicators: ['MACD'],
-    overlays: [
-      { name: 'horizontalStraightLine', points: [{ value: 100 }], lock: false, visible: true },
-    ],
+// What serializeState() saves of a drawing, and what loadState() makes of it again.
+describe('saved drawings', () => {
+  const drawing = (overlay: Partial<Overlay>): Overlay => ({
+    id: 'drawing_1', name: 'segment', currentStep: -1, groupId: 'drawing_tools', lock: false, visible: true, mode: 'normal', zLevel: 0,
+    points: [{ timestamp: 1, value: 100 }, { timestamp: 2, value: 200 }],
+    styles: { line: { color: '#ff0000' } },
+    ...overlay
+  } as Overlay)
+  const createChart = (overlays: Overlay[]): { chart: Chart, created: OverlayCreate[] } => {
+    const created: OverlayCreate[] = []
+    const chart = {
+      getOverlays: () => overlays,
+      createOverlay: (overlay: OverlayCreate) => { created.push(overlay); return 'id' }
+    } as unknown as Chart
+    return { chart, created }
   }
-  const round = JSON.parse(JSON.stringify(state)) as SerializedChartState
-  assert.deepEqual(round, state)
-  assert.equal(round.version, 1)
-})
 
-test('Unknown future versions are silently ignored by the contract', () => {
-  // We document the rule: callers must only feed v1 payloads to v1
-  // loaders. A `version` mismatch is a no-op in the implementation; this
-  // test just records the agreement.
-  const v2 = { version: 2 } as unknown as SerializedChartState
-  assert.notEqual(v2.version, 1)
+  it('leave out unfinished drawings and what the library draws for itself', () => {
+    const { chart } = createChart([drawing({ id: 'a' }), drawing({ id: 'b', currentStep: 2 }), drawing({ id: 'c', groupId: '__snap__' })])
+    assert.deepEqual(getDrawings(chart).map(({ id }) => id), ['a'])
+  })
+
+  it('come back complete after a round trip through JSON', () => {
+    const original = drawing({ lock: true, visible: false, mode: 'weak_magnet', extendData: { text: 'note' } })
+    const saved = JSON.parse(JSON.stringify(captureDrawing(original))) as ReturnType<typeof captureDrawing>
+    const { chart, created } = createChart([])
+    restoreDrawing(chart, saved)
+    const { id, zLevel, ...kept } = original
+    assert.deepEqual(created, [kept])
+  })
+
+  it('do not change when the drawing is moved afterwards', () => {
+    const original = drawing({})
+    const saved = captureDrawing(original)
+    original.points[0].value = 999
+    assert.equal(saved.points?.[0].value, 100)
+  })
 })

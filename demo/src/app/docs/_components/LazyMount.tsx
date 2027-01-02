@@ -29,7 +29,7 @@ export default function LazyMount({ children, height, className, style, eager = 
   }, [visible])
 
   return (
-    <div ref={host} className={className} style={{ height, ...style }}>
+    <div ref={host} className={className} style={{ position: 'relative', height, ...style }}>
       {visible ? children : <span className="dc-live-wait">Loads when scrolled into view</span>}
     </div>
   )

@@ -2,8 +2,8 @@ export interface IndicatorParamConfig {
   paramNameKey: string
   precision: number
   min: number
+  /** Used when the field is left empty. */
   default?: number
-  styleKey?: string
+  /** The parameter is the period of the line with the same number. Without it, the line goes. */
+  line?: boolean
 }
-
-export type IndicatorConfigMap = Readonly<Record<string, IndicatorParamConfig[]>>

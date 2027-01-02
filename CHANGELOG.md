@@ -44,6 +44,11 @@ compared with values and lists of trades exported from there. `docs/pine-script.
 - `DataLoader.requestSymbol` and `DataLoader.barStyle`, and `standard` in `requestBars`, for those who use the engine
   without `AstroneumChart`.
 - `drawBehindCandles`, for indicators of your own that draw between the grid and the candles.
+- A measure tool in the drawing bar: the difference of two prices, in percent too, and the number of bars between them.
+- All 51 built-in indicators are in the indicator dialog, which had 27. Each has settings, with a color and a switch for
+  every line.
+- The high-contrast theme colors the chart as well, and not only the bars and dialogs around it.
+- Dialogs, lists and switches work with the keyboard and with screen readers.
 
 ### Changed
 
@@ -53,9 +58,14 @@ compared with values and lists of trades exported from there. `docs/pine-script.
   bars. With 40 symbols, 5,000 bars take half a second instead of more than eight.
 - Pine: `syminfo.type` has the names that Pine uses, such as `stock` and `forex`, also if the datafeed says `CS` or `fx`.
 - Pine: columns and histograms in a pane of their own always show the line they stand on.
-- An app with one chart is 94 KB instead of 101 KB. Icons are stored in fewer bytes, and the build shortens the names of
+- An app with one chart is 95 KB instead of 101 KB. Icons are stored in fewer bytes, and the build shortens the names of
   internal properties and removes the comments from shaders.
 - A language other than English is a download of 2 to 2.6 KB instead of up to 3.9 KB.
+- Styles: a list of plain values, such as the dashes of a line, replaces the earlier list instead of being mixed with it.
+  The same goes for a list in `extendData` of a drawing.
+- The font of the icons is called `astroneum-icons`. The style sheet no longer has rules for `icon-*` classes, which also
+  changed icons of the page around the chart.
+- The time zone list shows the offsets of today, with daylight saving time.
 
 ### Fixed
 
@@ -68,6 +78,25 @@ compared with values and lists of trades exported from there. `docs/pine-script.
   grow, as on TradingView.
 - Pine: requests for long ranges lost their older bars if the datafeed limits how many it returns.
 - An indicator whose values are smaller than its precision was drawn as a flat line.
+- A double click on the first point of a drawing left one that nobody could see, and dragging it threw an error. Now the
+  double click counts as one click, and the drawing goes on.
+- Thick axis lines were cut in half, and the highest and lowest price had a black shadow.
+- A page that renders the chart on the server without `theme` no longer gets an error about different markup.
+- The drawing bar forgot its lock, magnet and visibility when it was hidden, and did not fit on low charts.
+- Buttons of the chart no longer send a form that the chart is in.
+- `chart.bg_color` in Pine was wrong on pages that use newer color notations.
+- iPads that present themselves as a Macintosh are recognized as touch devices.
+- The package contains the license texts of KLineChart and TradingView Lightweight Charts, on which parts of it are based,
+  and a `NOTICE` that says which.
+
+### Removed
+
+- The styles and texts of a watchlist panel that no chart showed (`.astroneum-watchlist` and the texts `watchlist*`).
+  `WatchlistManager` is not affected.
+
+### Security
+
+- Styles that come from JSON could change the prototype of all objects through a `__proto__` key. It is ignored now.
 
 ## [0.6.0] — 2027-01-02
 

@@ -13,7 +13,7 @@ export default function Example({ label = 'Running example', height = 360, extra
   return (
     <div className="dc-example">
       <div className="dc-example-bar">{label}</div>
-      <LazyMount height={height + extra}>{children}</LazyMount>
+      <LazyMount height={height + extra} style={{ height: 'auto', minHeight: height + extra }}>{children}</LazyMount>
     </div>
   )
 }

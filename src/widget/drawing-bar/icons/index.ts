@@ -3,7 +3,7 @@ import { type Component } from '@/react-shared'
 import {
   horizontalStraightLine, horizontalRayLine, horizontalSegment,
   verticalStraightLine, verticalRayLine, verticalSegment,
-  straightLine, rayLine, segment, arrow, priceLine,
+  straightLine, rayLine, segment, arrow, priceLine, measure,
   priceChannelLine, parallelStraightLine,
   fibonacciLine, fibonacciSegment, fibonacciCircle, fibonacciSpiral,
   fibonacciSpeedResistanceFan, fibonacciExtension, gannBox, gannFan, pitchfork,
@@ -32,6 +32,7 @@ export const mapping = {
   segment,
   arrow,
   priceLine,
+  measure,
   priceChannelLine,
   parallelStraightLine,
   fibonacciLine,
@@ -76,7 +77,8 @@ export function createSingleLineOptions (locale: string): SelectDataSourceItem[]
     { key: 'rayLine', text: i18n('ray_line', locale) },
     { key: 'segment', text: i18n('segment', locale) },
     { key: 'arrow', text: i18n('arrow', locale) },
-    { key: 'priceLine', text: i18n('price_line', locale) }
+    { key: 'priceLine', text: i18n('price_line', locale) },
+    { key: 'measure', text: i18n('measure', locale) }
   ]
 }
 

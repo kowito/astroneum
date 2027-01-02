@@ -211,7 +211,7 @@ describe('indicator formulas', () => {
       assert.ok(Indicator !== null)
       const defaults = new Indicator().calcParams as number[]
       for (let i = 0; i < defaults.length; i++) {
-        const indicator = new Indicator()
+        const indicator: InstanceType<typeof Indicator> = new Indicator()
         indicator.override({ calcParams: defaults.map((p, k) => k === i ? 1 : p) })
         assert.equal(await indicator.calcImp(walk(150)), true, `${name} param ${i}`)
       }
