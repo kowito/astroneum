@@ -24,6 +24,7 @@
 | `subIndicators` | `string[]` | | `['VOL']` | Indicator names rendered in sub-panes below the chart. Changes after mount add/remove panes. Add `'LINE'` for a live close-price line chart pane |
 | `plugins` | `ChartPlugin[]` | | `[]` | Plugins mounted with chart lifecycle hooks (`onInit` / disposer) |
 | `historyCache` | `boolean \| { namespace?: string; maxBars?: number }` | | off | Cache loaded history per symbol and period in the browser's Origin Private File System, so reloads fetch only the newest bars and cached bars show when the datafeed is down. Read once at mount; silently off where OPFS isn't writable. `namespace` separates datafeeds that share tickers; `maxBars` (default 20 000) caps each series |
+| `scriptBars` | `number` | | `5000` | How many bars Pine scripts calculate at least. Those that the chart has not loaded are requested with `getHistoryData()`, once for all scripts of the chart, and only if there is one. With `0`, scripts calculate the bars on the chart. Read once at mount. See [Pine Script](./pine-script.md#how-many-bars-a-script-calculates) |
 
 ---
 

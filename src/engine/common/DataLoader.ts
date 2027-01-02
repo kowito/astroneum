@@ -45,6 +45,11 @@ export interface DataLoader {
   requestBars?: (params: DataLoaderRequestBarsParams) => Promise<CandleData[]>
   /** What is known of a symbol, by its ticker with or without the exchange. Fails for a symbol that does not exist. */
   requestSymbol?: (ticker: string) => Promise<SymbolInfo>
+  /**
+   * How many bars Pine scripts calculate at least, so that values which build up over time do not depend on
+   * how many bars the chart has loaded. The ones it lacks come from `requestBars`. Default: those of the chart.
+   */
+  scriptBars?: number
   /** How the bars of the chart are made. Heikin-Ashi bars carry the real ones as `standard`. */
   barStyle?: () => 'candle' | 'heikin_ashi'
 }

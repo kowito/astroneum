@@ -17,6 +17,8 @@ export class Bars {
   low: number[] = []
   close: number[] = []
   volume: number[] = []
+  /** The finished bar, while a script sees it as it was at some point before. */
+  private finished: { i: number, values: readonly number[] } | null = null
 
   get n (): number { return this.time.length }
 
@@ -27,6 +29,25 @@ export class Bars {
     this.low[i] = low
     this.close[i] = close
     this.volume[i] = volume
+  }
+
+  /** Show a finished bar as it was when the price got to a point of it. */
+  rewind (i: number, ...values: [high: number, low: number, close: number, volume: number]): void {
+    const columns = [this.high, this.low, this.close, this.volume]
+    this.finished ??= { i, values: columns.map(column => column[i]) }
+    columns.forEach((column, k) => { column[i] = values[k] })
+  }
+
+  /** Show the whole bar again. Gives a function that takes that back. */
+  complete (): () => void {
+    const { finished } = this
+    if (finished === null) return () => { /* nothing was hidden */ }
+    const { i, values } = finished
+    const columns = [this.high, this.low, this.close, this.volume]
+    const before = columns.map(column => column[i]) as [number, number, number, number]
+    columns.forEach((column, k) => { column[i] = values[k] })
+    this.finished = null
+    return () => { this.rewind(i, ...before) }
   }
 
   truncate (n: number): void {
@@ -207,7 +228,38 @@ export interface PineAlert {
   price: number
 }
 
-export interface Script { layout: Layout, run: (f: Frame) => void, version: number }
+export interface Script {
+  layout: Layout
+  run: (f: Frame) => void
+  version: number
+  /** What of it has to run for some of its requests. */
+  plan: (calls: ReadonlySet<object>) => Pick<Plan, 'statements' | 'answers'>
+}
+
+/** The part of a script that runs on the bars of another symbol or timeframe, for some of its requests. */
+export class Plan {
+  /** What the expressions of these requests are, bar by bar. */
+  readonly captured: ReadonlyMap<string, Value[]>
+
+  constructor (
+    /** Statements that run, and whether their values matter. */
+    readonly statements: ReadonlyMap<object, boolean>,
+    /** Requests that others get their values from. */
+    readonly answers: ReadonlySet<object>,
+    keys: Iterable<string>
+  ) {
+    this.captured = new Map(Array.from(keys, key => [key, []]))
+  }
+
+  /** Evaluate the expression of a request if it is one of these. */
+  capture (key: string, bar: number, read: () => Value): { value: Value } | undefined {
+    const list = this.captured.get(key)
+    if (list === undefined) return undefined
+    const value: Value = read()
+    list[bar] = value
+    return { value }
+  }
+}
 
 /** Longest a single loop may run on one bar, and the whole script on all bars, in ms. */
 const LOOP_LIMIT = 500
@@ -238,8 +290,8 @@ export class Runtime {
   private spent = 0
   /** The `request.security` context this is, or null on the chart itself. */
   context: SecurityContext | null = null
-  /** What each `request.security` call evaluates to here, bar by bar. */
-  captured: Map<string, Value[]> | null = null
+  /** What to run there, or null for everything. */
+  plan: Plan | null = null
   /** Bars calculated. Stays 0 after an error, so a broken run is never continued. */
   done = 0
   /** True while a script is only run to read its inputs and plots. */

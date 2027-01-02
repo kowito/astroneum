@@ -12,7 +12,10 @@ interface PolygonTickerResult {
   name: string
   market: string
   primary_exchange: string
-  currency_name: string
+  currency_name?: string
+  /** Codes of the two currencies of a pair. */
+  currency_symbol?: string
+  base_currency_symbol?: string
   type: string
 }
 
@@ -198,10 +201,15 @@ export default class DefaultDatafeed implements Datafeed {
       shortName: data.ticker,
       market: data.market,
       exchange: data.primary_exchange,
-      priceCurrency: data.currency_name,
+      priceCurrency: (data.currency_symbol ?? data.currency_name)?.toUpperCase(),
+      ...(data.base_currency_symbol !== undefined ? { baseCurrency: data.base_currency_symbol } : {}),
       type: data.type,
       // Crypto and forex trade around the clock and go by UTC.
-      ...(NEW_YORK_MARKETS.has(data.market) ? { timezone: 'America/New_York' } : {})
+      ...(NEW_YORK_MARKETS.has(data.market) ? { timezone: 'America/New_York' } : {}),
+      // Currency pairs are quoted in tenths of a pip.
+      ...(data.market === 'fx' ? { pricePrecision: data.currency_symbol === 'JPY' ? 3 : 5 } : {}),
+      // Intraday bars also cover the time before and after the regular hours.
+      ...(data.market === 'stocks' ? { session: '0400-2000', regularSession: '0930-1600' } : {})
     }))
   }
 

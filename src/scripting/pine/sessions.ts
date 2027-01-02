@@ -14,6 +14,9 @@ const WEEKDAYS = [1, 2, 3, 4, 5]
 /** Trading without a pause: minutes after midnight, more than 1440 on the next day, and the weekdays of its last minute (0 is Sunday). */
 interface Run { from: number, to: number, days: number[] }
 
+/** The hours of single days that differ from those of the week. */
+type Corrections = ReadonlyMap<number, Array<Pick<Run, 'from' | 'to'>>>
+
 export type Span = [open: number, close: number]
 
 export const isIntraday = ({ unit }: Timeframe): boolean => unit === 'S' || unit === 'm'
@@ -75,12 +78,14 @@ export class Hours {
   private readonly weekdays: number[]
 
   /** `given` tells that these are the real hours, and not just days from midnight to midnight. */
-  constructor (private readonly runs: Run[], readonly timezone: string, readonly given: boolean) {
+  constructor (private readonly runs: Run[], readonly timezone: string, readonly given: boolean, private readonly corrections: Corrections = new Map()) {
     this.weekdays = EVERY_DAY.filter(day => runs.some(run => run.days.includes(day)))
   }
 
   /** The same times of the day in another zone. */
-  in (timezone: string): Hours { return new Hours(this.runs, timezone, this.given) }
+  in (timezone: string): Hours { return new Hours(this.runs, timezone, this.given, this.corrections) }
+
+  corrected (corrections: Corrections): Hours { return new Hours(this.runs, this.timezone, this.given, corrections) }
 
   // --- days ----------------------------------------------------------------
 
@@ -89,7 +94,7 @@ export class Hours {
     let spans = this.spans.get(day)
     if (spans === undefined) {
       const at = (minute: number): number => fromLocal((day * MINUTES + minute) * MINUTE, this.timezone)
-      spans = this.runs.filter(run => run.days.includes(weekdayOf(day))).map(({ from, to }): Span => {
+      spans = (this.corrections.get(day) ?? this.runs.filter(run => run.days.includes(weekdayOf(day)))).map(({ from, to }): Span => {
         const shift = to > MINUTES ? MINUTES : 0
         // The clocks can change between the last minute and the end.
         return [at(from - shift), at(to - shift - 1) + MINUTE]
@@ -299,11 +304,31 @@ function read (session: string, timezone: string, lone: number[]): Hours | null 
   return hours
 }
 
-/** The hours of a symbol. Without a session, a day is one from midnight to midnight. */
-export function hoursOf (session: unknown, timezone: string): Hours {
-  const own = typeof session === 'string' ? read(session, timezone, WEEKDAYS) : null
-  return own ?? new Hours([{ from: 0, to: MINUTES, days: EVERY_DAY }], timezone, false)
+/** Read single days with other hours, such as { '2026-11-27': '0930-1300' }. Days without trading have no bars anyway, and count like the others. */
+function parseCorrections (corrections: unknown): Corrections {
+  const days: Array<[number, Array<Pick<Run, 'from' | 'to'>>]> = []
+  for (const [date, text] of Object.entries(corrections as Record<string, unknown>)) {
+    const day = Date.parse(date) / DAY
+    const ranges = String(text).split(',').map(range => parseRange(range.trim())).filter(range => range !== null)
+    if (Number.isInteger(day) && ranges.length > 0) days.push([day, ranges])
+  }
+  return new Map(days)
 }
+
+/** The hours of a symbol. Without a session, a day is one from midnight to midnight. */
+export function hoursOf (session: unknown, timezone: string, corrections?: unknown): Hours {
+  const own = typeof session === 'string' ? read(session, timezone, WEEKDAYS) : null
+  if (own === null) return new Hours([{ from: 0, to: MINUTES, days: EVERY_DAY }], timezone, false)
+  if (typeof corrections !== 'object' || corrections === null) return own
+  let corrected = exceptions.get(corrections)
+  if (corrected?.own !== own) {
+    corrected = { own, hours: own.corrected(parseCorrections(corrections)) }
+    exceptions.set(corrections, corrected)
+  }
+  return corrected.hours
+}
+
+const exceptions = new WeakMap<object, { own: Hours, hours: Hours }>()
 
 const moved = new WeakMap<Hours, Map<string, Hours>>()
 

@@ -156,6 +156,8 @@ interface Point {
   raw: number
   /** 0 for an open, 1 and 2 for high and low, 3 for a close. */
   node: number
+  /** What was traded in the bar so far. */
+  volume: number
   /** The price got here without passing what is in between. */
   jump: boolean
 }
@@ -278,7 +280,8 @@ export class Broker extends Account {
     super(rt, settings, new Ticks(tick.minmove, tick.pricescale), new Lots(minQty), pointValue, rate)
     this.b.dayEquity = settings.capital
     this.b.day = rt.tradingDay()
-    this.mark(settings.calcOnEveryHistoryTick && !rt.isForming ? quotes.open[rt.bar] : quotes.close[rt.bar])
+    this.mark(this.onEveryPoint ? quotes.open[rt.bar] : quotes.close[rt.bar])
+    if (this.onEveryPoint) this.show(this.path(rt.bar), 0)
   }
 
   get halted (): boolean { return this.b.halted !== '' }
@@ -726,7 +729,9 @@ export class Broker extends Account {
       this.endBar()
       return
     }
-    const { rt: { bar }, ticks, quotes } = this
+    const { rt, ticks, quotes } = this
+    const { bar } = rt
+    rt.bars.complete()
     const path = this.path(bar)
     Object.assign(this.b, { bar, open: path[0].at, high: ticks.seen(quotes.high[bar]), low: ticks.seen(quotes.low[bar]) })
     this.mark(path[0].raw)
@@ -737,7 +742,19 @@ export class Broker extends Account {
   /** Does the script run on every point that the price is taken to pass in a finished bar? */
   private get onEveryPoint (): boolean { return this.settings.calcOnEveryHistoryTick && !this.rt.isForming }
 
-  /** Follow the path of a bar from one of its points on. Each time the script runs, it sees the whole bar, as on TradingView. */
+  /** Let the script see the bar as it was at a point of its path. */
+  private show (path: Point[], k: number): void {
+    const { rt, quotes } = this
+    // Bars of another chart type are not made of these prices.
+    if (quotes !== rt.bars) return
+    const seen = path.slice(0, k + 1).map(p => p.raw)
+    quotes.rewind(rt.bar, Math.max(...seen), Math.min(...seen), path[k].raw, path[k].volume)
+  }
+
+  /**
+   * Follow the path of a bar from one of its points on. A script that runs on every point sees the bar grow.
+   * One that runs after a fill sees the whole bar each time, as on TradingView.
+   */
   private walk (path: Point[], start: number, goesOn: boolean): void {
     const { rt, b, settings, onEveryPoint } = this
     let ran = start
@@ -749,7 +766,9 @@ export class Broker extends Account {
       if (k === path.length - 1 || goesOn || !(onEveryPoint || (settings.calcOnOrderFills && b.filled !== filled))) continue
       filled = b.filled
       this.mark(point.raw)
+      if (onEveryPoint) this.show(path, k)
       this.run(ran++ === 0)
+      rt.bars.complete()
       // What the script ordered meets this price at once.
       this.jump(point)
     }
@@ -786,13 +805,12 @@ export class Broker extends Account {
     this.equity[i] = this.equityNow
   }
 
-  private point (raw: number, node: number, jump: boolean): Point { return { at: this.ticks.seen(raw), raw, node, jump } }
-
   private path (i: number): Point[] {
     const inside = this.settings.barMagnifier ? this.inside() : null
-    const { open, high, low, close } = this.quotes
-    const list = inside !== null && inside.length > 0 ? inside : [[open[i], high[i], low[i], close[i]]]
-    return list.flatMap(([o, h, l, c]) => this.pathOf(o, h, l, c))
+    const { open, high, low, close, volume } = this.quotes
+    const list = inside !== null && inside.length > 0 ? inside : [[open[i], high[i], low[i], close[i], volume[i]]]
+    let traded = 0
+    return list.flatMap(([o, h, l, c, v]) => this.pathOf(o, h, l, c, v, (traded += v) - v))
   }
 
   /** What is new on a bar that was seen before. */
@@ -804,9 +822,9 @@ export class Broker extends Account {
   }
 
   /** The path the price is taken to follow inside a bar. */
-  private pathOf (o: number, h: number, l: number, c: number): Point[] {
-    const [near, far] = h - o < o - l ? [h, l] : [l, h]
-    return [this.point(o, 0, true), this.point(near, 1, false), this.point(far, 2, false), this.point(c, 3, false)]
+  private pathOf (o: number, h: number, l: number, c: number, volume = 0, before = 0): Point[] {
+    const way = h - o < o - l ? [o, h, l, c] : [o, l, h, c]
+    return way.map((raw, node) => ({ at: this.ticks.seen(raw), raw, node, volume: before + volume * (node + 1) / 4, jump: node === 0 }))
   }
 
   // --- moving the price ----------------------------------------------------

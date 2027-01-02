@@ -449,6 +449,7 @@ const AstroneumChart = forwardRef<AstroneumHandle, AstroneumChartProps>((props, 
       datafeed: props.datafeed,
       historyCache: props.historyCache,
       getBarStyle: () => barStyleRef.current,
+      scriptBars: props.scriptBars,
       onLoadingChange: ui.setLoadingVisible
     })
     widget?.setDataLoader(dataLoader.loader)

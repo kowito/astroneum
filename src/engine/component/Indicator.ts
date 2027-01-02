@@ -96,10 +96,14 @@ export interface IndicatorCalcContext {
   requestSymbol?: DataLoader['requestSymbol']
   /** How the bars of the chart are made, when the loader says so. */
   barStyle?: 'candle' | 'heikin_ashi'
+  /** How many bars a script should calculate at least. */
+  scriptBars?: number
   /** First and last bar in view. */
   visibleBars?: () => Nullable<{ from: number, to: number }>
   /** Colors of the chart, as CSS gives them. */
   colors?: () => { background: string, text: string }
+  /** Calculate this indicator again, for one that got more data after it gave its result. */
+  recalculate?: (indicator: Indicator) => void
 }
 
 export type IndicatorCalcCallback<D, C, E> = (dataList: CandleData[], indicator: Indicator<D, C, E>, context?: IndicatorCalcContext) => Promise<D[]> | D[]

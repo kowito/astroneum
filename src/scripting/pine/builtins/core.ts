@@ -39,12 +39,30 @@ const isChartOf = (kind: string) => (rt: Runtime): boolean => (rt.host.market.ch
 
 const text = (v: unknown): string => typeof v === 'string' ? v : ''
 
+/** What datafeeds call the kinds of symbols that Pine has other names for. */
+const KINDS: Record<string, string> = {
+  cs: 'stock', os: 'stock', pfd: 'stock', stocks: 'stock', otc: 'stock', equity: 'stock',
+  etf: 'fund', etn: 'fund', etv: 'fund', ets: 'fund', adrc: 'dr', adrp: 'dr', gdr: 'dr',
+  indices: 'index', fx: 'forex', future: 'futures'
+}
+
+/** The kind of a symbol, such as 'stock' or 'crypto', or '' when nothing is known. */
+export function kindOfSymbol (symbol: Runtime['market']['symbol']): string {
+  const name = symbol?.type ?? symbol?.market ?? ''
+  const lower = name.toLowerCase()
+  return KINDS[lower] ?? (/^(stock|fund|dr|right|bond|warrant|structured|index|forex|futures|spread|economic|fundamental|crypto|spot|swap|option|commodity)$/.test(lower) ? lower : name)
+}
+
+/** When the market of a symbol trades, as far as that is known. */
+export const marketHours = (symbol: Runtime['market']['symbol'], timezone: string): Hours =>
+  hoursOf(symbol?.session ?? (kindOfSymbol(symbol) === 'crypto' ? '24x7' : undefined), timezone, symbol?.sessionCorrections)
+
 /** Smallest quantity of the symbol that can be traded. Without a word from the datafeed, shares are whole and coins are not. */
 export function minQty (rt: Runtime): number {
   const { symbol } = rt.market
   const own: unknown = symbol?.minContract
   if (typeof own === 'number' && own > 0) return own
-  const digits = symbol?.volumePrecision ?? (/stock|equity|fund|index|future/i.test(symbol?.type ?? symbol?.market ?? '') ? 0 : 6)
+  const digits = symbol?.volumePrecision ?? (/^(stock|fund|dr|right|warrant|index|futures)$/.test(kindOfSymbol(symbol)) ? 0 : 6)
   return Number((10 ** -digits).toFixed(digits))
 }
 
@@ -255,7 +273,7 @@ function openedAt (rt: Runtime, back: number): number {
 
 /** Markets that pause on weekends at most. Others have holidays, which show in the bars. */
 const noHolidays = (rt: Runtime): boolean =>
-  /crypto|spot|swap|forex|cfd/i.test(rt.market.symbol?.type ?? rt.market.symbol?.market ?? '') || [0, 1, 2, 3, 4, 5, 6].every(day => rt.market.hours.trades(day))
+  /crypto|spot|swap|forex|cfd/i.test(kindOfSymbol(rt.market.symbol)) || [0, 1, 2, 3, 4, 5, 6].every(day => rt.market.hours.trades(day))
 
 /** The first day of a week or month on which there are bars, when the chart reaches back that far. */
 function firstWithBars (rt: Runtime, first: number, next: number): number {
@@ -361,13 +379,13 @@ export const variables: Record<string, (rt: Runtime) => Value> = {
   'syminfo.description': rt => rt.market.symbol?.name ?? nameSymbol(rt.market.symbol).ticker,
   'syminfo.currency': rt => (rt.market.symbol?.priceCurrency ?? '').toUpperCase(),
   'syminfo.basecurrency': rt => text(rt.market.symbol?.baseCurrency),
-  'syminfo.type': rt => rt.market.symbol?.type ?? rt.market.symbol?.market ?? '',
+  'syminfo.type': rt => kindOfSymbol(rt.market.symbol),
   'syminfo.timezone': rt => rt.market.timezone,
   'syminfo.session': rt => regularHours(rt) === null ? 'regular' : 'extended',
   'syminfo.mintick': minTick,
   'syminfo.minmove': rt => tickSize(rt).minmove,
   'syminfo.pricescale': rt => tickSize(rt).pricescale,
-  'syminfo.pointvalue': about('pointvalue', 1),
+  'syminfo.pointvalue': about('pointValue', 1),
   'syminfo.mincontract': minQty,
   ...Object.fromEntries([
     ...facts('country industry sector isin current_contract', ''),
@@ -375,18 +393,13 @@ export const variables: Record<string, (rt: Runtime) => Value> = {
       recommendations_buy recommendations_buy_strong recommendations_date recommendations_hold recommendations_sell recommendations_sell_strong recommendations_total
       target_price_average target_price_date target_price_estimates target_price_high target_price_low target_price_median`, NA)
   ]),
-  // Quotes and events a chart's datafeed does not have.
+  // These are for charts of single trades.
   bid: () => NA,
   ask: () => NA,
   aggressor_side: () => NA,
-  'dividends.future_amount': () => NA,
-  'dividends.future_ex_date': () => NA,
-  'dividends.future_pay_date': () => NA,
-  'earnings.future_eps': () => NA,
-  'earnings.future_period_end_time': () => NA,
-  'earnings.future_revenue': () => NA,
-  'earnings.future_time': () => NA,
-  'syminfo.volumetype': () => 'base',
+  ...Object.fromEntries('dividends.future_amount dividends.future_ex_date dividends.future_pay_date earnings.future_eps earnings.future_period_end_time earnings.future_revenue earnings.future_time'
+    .split(' ').map(name => [name, about(name.replace('.', '_'), NA)])),
+  'syminfo.volumetype': about('volumetype', 'base'),
   'session.ismarket': rt => sideOfRegular(rt) === 0,
   'session.ispremarket': rt => sideOfRegular(rt) < 0,
   'session.ispostmarket': rt => sideOfRegular(rt) > 0,

@@ -12,7 +12,7 @@ import { tiles } from './builtins/tile'
 import { ALERT, ALERT_CONDITION, DECLARATIONS, INPUTS, LOWER_TF, PLOTS, SECURITY, SEED } from './declarations'
 import { elementOf, fit, joined, keyOf, returnOf, variableKind, type Kind } from './kinds'
 import { parse } from './parser'
-import { restoreState, saveState, type Frame, type Layout, type PlotOutput, type Runtime, type Script } from './runtime'
+import { restoreState, saveState, type Frame, type Layout, type Plan, type PlotOutput, type Runtime, type Script } from './runtime'
 import type { Site } from './security'
 import { formatTimeframe, parseTimeframe, timeframeSeconds } from './time'
 import { SOURCES } from './sources'
@@ -178,99 +178,151 @@ function assignedIn (node: unknown, out = new Set<string>()): Set<string> {
   return out
 }
 
+/** Names the script gives to something itself, unlike `close` or `ta`. */
+function declaredIn (node: unknown, out = new Set<string>()): Set<string> {
+  if (Array.isArray(node)) {
+    for (const n of node) declaredIn(n, out)
+  } else if (typeof node === 'object' && node !== null) {
+    const s = node as Stmt
+    if (s.k === 'decl' || s.k === 'func') out.add(s.name)
+    if (s.k === 'tupledecl') for (const name of s.names) out.add(name)
+    if (s.k === 'func') for (const p of s.params) out.add(p.name)
+    for (const n of Object.values(node)) declaredIn(n, out)
+  }
+  return out
+}
+
 const SECURITY_CALLS = new Set(['security', 'request.security', 'request.security_lower_tf', 'request.seed'])
 
 type CallExpr = Expr & { k: 'call' }
 
-interface Needs {
-  /** Requests whose results another one asks for. */
-  nested: Set<Expr>
-  /** Statements that decide what the requests evaluate to. */
-  needed: Set<Stmt>
-  /** Statements that make a request, directly or through a function. */
-  asking: Set<Stmt>
+const isRequest = (x: CallExpr): boolean => SECURITY_CALLS.has(dotted(x.callee) ?? '')
+
+function callsIn (node: unknown, out: CallExpr[] = []): CallExpr[] {
+  if (Array.isArray(node)) {
+    for (const n of node) callsIn(n, out)
+  } else if (typeof node === 'object' && node !== null) {
+    const x = node as Expr
+    if (x.k === 'call') out.push(x)
+    for (const n of Object.values(node)) callsIn(n, out)
+  }
+  return out
 }
+
+/** A piece of the script that gives names their values: what it uses, and the requests it makes on the way. */
+interface Source { uses: Set<string>, requests: CallExpr[], stmt: Stmt | null }
+
+/** What the expression of a request gets its value from. */
+interface Slice { needed: Set<Stmt>, nested: Set<Expr> }
 
 /**
  * What matters when a script runs on the bars of another symbol or timeframe. It
- * only does so for the expressions of its `request.security` calls: those, and
+ * only does so for the expressions of some `request.security` calls: those, and
  * what they get their values from through variables, functions and collections.
  */
-function needsOf (stmts: Stmt[]): Needs {
-  const callsIn = (node: unknown, out: CallExpr[] = []): CallExpr[] => {
-    if (Array.isArray(node)) {
-      for (const n of node) callsIn(n, out)
-    } else if (typeof node === 'object' && node !== null) {
-      const x = node as Expr
-      if (x.k === 'call') out.push(x)
-      for (const n of Object.values(node)) callsIn(n, out)
-    }
-    return out
-  }
-  const isRequest = (x: CallExpr): boolean => SECURITY_CALLS.has(dotted(x.callee) ?? '')
-  const functions = new Map<string, { params: string[], changes: Set<string>, asks: boolean }>()
-  const aliases = new Set<string>()
-  /** Names of the script itself, unlike `close` or `ta`. */
-  const declared = new Set(stmts.flatMap(s => s.k === 'decl' ? [s.name] : s.k === 'tupledecl' ? s.names : s.k === 'func' ? [s.name, ...s.params.map(p => p.name)] : []))
-  const calledIn = (x: CallExpr): string => x.callee.k === 'id' || x.callee.k === 'member' ? x.callee.name : ''
-  /** Names a piece of the script may change what is behind them: `a.push(1)`, `array.push(a, 1)`, `f(a)`. */
-  const changedIn = (node: unknown): Set<string> => {
-    const out = assignedIn(node)
-    for (const x of callsIn(node)) {
-      if (x.callee.k === 'member') { const root = rootOf(x.callee.obj); if (root.k === 'id') out.add(root.name) }
-      const fn = functions.get(calledIn(x))
-      fn?.changes.forEach(name => out.add(name))
-      // Collections and drawings are all that a built-in function can change.
-      const changing = fn !== undefined ? (fn.changes.size > 0 ? x.args : []) : x.callee.k === 'member' && METHOD_NAMESPACES.includes(dotted(x.callee.obj) ?? '') ? x.args.slice(0, 1) : []
-      for (const { value } of changing) if (value.k === 'id') out.add(value.name)
-    }
-    return out
-  }
-  const asksIn = (node: unknown): boolean =>
-    callsIn(node).some(x => isRequest(x) || functions.get(calledIn(x))?.asks === true || (x.callee.k === 'member' && aliases.has(dotted(x.callee.obj) ?? '')))
+class Needs {
+  /** The requests that a statement makes, directly or through functions. Null stands for one in a library. */
+  private readonly asking = new Map<Stmt, Set<CallExpr | null>>()
+  private readonly sources = new Map<string, Source[]>()
+  private readonly slices = new Map<Expr, Slice>()
+  /** Functions of which a request may need only a part. */
+  readonly partial = new Set<Stmt>()
 
-  /** What gives names their values. */
-  const sources: Array<{ names: Iterable<string>, node: unknown, stmt: Stmt | null }> = []
-  for (const s of stmts) {
-    if (s.k === 'import') aliases.add(s.alias)
-    if (s.k === 'func') {
+  constructor (stmts: Stmt[]) {
+    const functions = new Map<string, { params: string[], changes: Set<string>, asks: Set<CallExpr | null> }>()
+    const aliases = new Set<string>()
+    const declared = declaredIn(stmts)
+    const calledIn = (x: CallExpr): string => x.callee.k === 'id' || x.callee.k === 'member' ? x.callee.name : ''
+    /** Names a piece of the script may change what is behind them: `a.push(1)`, `array.push(a, 1)`, `f(a)`. */
+    const changedIn = (node: unknown): Set<string> => {
+      const out = assignedIn(node)
+      for (const x of callsIn(node)) {
+        if (x.callee.k === 'member') { const root = rootOf(x.callee.obj); if (root.k === 'id') out.add(root.name) }
+        const fn = functions.get(calledIn(x))
+        fn?.changes.forEach(name => out.add(name))
+        // Collections and drawings are all that a built-in function can change.
+        const changing = fn !== undefined ? (fn.changes.size > 0 ? x.args : []) : x.callee.k === 'member' && METHOD_NAMESPACES.includes(dotted(x.callee.obj) ?? '') ? x.args.slice(0, 1) : []
+        for (const { value } of changing) if (value.k === 'id') out.add(value.name)
+      }
+      return out
+    }
+    const asksIn = (node: unknown): Set<CallExpr | null> => {
+      const out = new Set<CallExpr | null>()
+      for (const x of callsIn(node)) {
+        if (isRequest(x)) out.add(x)
+        functions.get(calledIn(x))?.asks.forEach(call => out.add(call))
+        if (x.callee.k === 'member' && aliases.has(dotted(x.callee.obj) ?? '')) out.add(null)
+      }
+      return out
+    }
+    const add = (names: Iterable<string>, node: unknown, stmt: Stmt | null, other: string[] = []): void => {
+      const source: Source = { uses: new Set([...namesIn(node), ...other]), requests: callsIn(node).filter(isRequest), stmt }
+      for (const name of new Set(names)) if (declared.has(name)) this.sources.set(name, [...(this.sources.get(name) ?? []), source])
+    }
+    const addStatement = (s: Stmt): void => {
+      const own = s.k === 'decl' ? [s.name] : s.k === 'tupledecl' ? s.names : []
+      // Two names for one collection: what changes it under one of them counts for the other.
+      const other = (s.k === 'decl' || s.k === 'assign') && s.value.k === 'id' ? [s.value.name] : []
+      add([...own, ...other, ...changedIn(s)], s, s, other.length > 0 ? [...own, ...changedIn(s)] : [])
+      const asks = asksIn(s)
+      if (asks.size > 0) this.asking.set(s, asks)
+    }
+    for (const s of stmts) {
+      if (s.k === 'import') aliases.add(s.alias)
+      if (s.k !== 'func') { addStatement(s); continue }
       const known = functions.get(s.name)
+      const asks = asksIn(s.body)
       functions.set(s.name, {
         params: [...(known?.params ?? []), ...s.params.map(p => p.name)],
         changes: new Set([...(known?.changes ?? []), ...changedIn(s.body)]),
-        asks: known?.asks === true || asksIn(s.body)
+        asks: new Set([...(known?.asks ?? []), ...asks])
       })
-      sources.push({ names: [s.name], node: s, stmt: s })
-    } else {
-      sources.push({ names: [...(s.k === 'decl' ? [s.name] : s.k === 'tupledecl' ? s.names : []), ...changedIn(s)], node: s, stmt: s })
+      add([s.name], s, s)
+      if (asks.size > 0) {
+        this.partial.add(s)
+        s.body.forEach(addStatement)
+      }
     }
-  }
-  const calls = callsIn(stmts)
-  for (const x of calls) {
-    const fn = functions.get(calledIn(x))
-    if (fn !== undefined) sources.push({ names: fn.params, node: [x.args, x.callee.k === 'member' ? x.callee.obj : null], stmt: null })
+    for (const x of callsIn(stmts)) {
+      const fn = functions.get(calledIn(x))
+      if (fn !== undefined) add(fn.params, [x.args, x.callee.k === 'member' ? x.callee.obj : null], null)
+      if (isRequest(x)) this.slices.set(x, { needed: new Set(), nested: new Set() })
+    }
+    this.slices.forEach((slice, call) => { this.follow(call as CallExpr, slice) })
   }
 
-  const names = new Set<string>()
-  const nested = new Set<Expr>()
-  const needed = new Set<Stmt>()
-  const need = (node: unknown): void => {
-    namesIn(node, names)
-    for (const x of callsIn(node)) if (isRequest(x)) nested.add(x)
-  }
-  for (const { args } of calls.filter(isRequest)) {
-    const unnamed: Array<Arg | undefined> = args.filter(a => a.name === null)
-    need((args.find(a => a.name === 'expression') ?? unnamed[2])?.value)
-  }
-  for (let size = -1; size !== sources.length;) {
-    size = sources.length
-    for (const source of sources.splice(0)) {
-      if (![...source.names].some(name => declared.has(name) && names.has(name))) { sources.push(source); continue }
-      need(source.node)
-      if (source.stmt !== null) needed.add(source.stmt)
+  private follow ({ args }: CallExpr, { needed, nested }: Slice): void {
+    const unnamed = args.filter(a => a.name === null)
+    const expression = (args.find(a => a.name === 'expression') ?? unnamed.at(2))?.value
+    const names = new Set<string>()
+    const seen = new Set<Source>()
+    const need = ({ uses, requests, stmt }: Source): void => {
+      uses.forEach(name => names.add(name))
+      requests.forEach(x => nested.add(x))
+      if (stmt !== null) needed.add(stmt)
+    }
+    need({ uses: namesIn(expression), requests: callsIn(expression).filter(isRequest), stmt: null })
+    // Names found on the way are visited as well.
+    for (const name of names) {
+      for (const source of this.sources.get(name) ?? []) {
+        if (seen.has(source)) continue
+        seen.add(source)
+        need(source)
+      }
     }
   }
-  return { nested, needed, asking: new Set(stmts.filter(asksIn)) }
+
+  /** What to run for these requests. One in a library could depend on anything. */
+  plan (calls: ReadonlySet<object>): Pick<Plan, 'statements' | 'answers'> {
+    const own = [...calls].map(call => this.slices.get(call as Expr))
+    const slices = own.includes(undefined) ? [...this.slices.values()] : own as Slice[]
+    const statements = new Map<object, boolean>()
+    this.asking.forEach((asks, s) => {
+      if ([...asks].some(call => call === null ? own.includes(undefined) : calls.has(call))) statements.set(s, false)
+    })
+    for (const { needed } of slices) needed.forEach(s => { statements.set(s, true) })
+    return { statements, answers: new Set(slices.flatMap(s => [...s.nested])) }
+  }
 }
 
 /** Turn a script into a function that calculates one bar. Throws a PineError with the line of the first mistake. */
@@ -314,15 +366,15 @@ class Compiler {
 
   program (stmts: Stmt[]): Program {
     this.reassigned = assignedIn(stmts)
-    this.needs = needsOf(stmts)
-    const script = this.block(stmts, this.globals)
+    const needs = this.needs = new Needs(stmts)
+    const script = this.block(stmts, this.globals, true)
     if (this.declared === null) throw new PineError('The script needs a call to indicator() or strategy()', 1)
     const { tracked } = this.shared
     const run = (f: Frame): void => {
       for (const name of tracked) f.rt.track(name, ALL_VARIABLES[name](f.rt))
       script(f)
     }
-    return { layout: this.layout, run, version: this.version, kind: this.declared, inputs: this.shared.inputs }
+    return { layout: this.layout, run, version: this.version, kind: this.declared, inputs: this.shared.inputs, plan: calls => needs.plan(calls) }
   }
 
   // --- libraries -----------------------------------------------------------
@@ -479,7 +531,8 @@ class Compiler {
 
   // --- statements ----------------------------------------------------------
 
-  private block (stmts: Stmt[], scope: Scope): Eval {
+  /** `part` tells that this is all of the script, or a function a request may need only a part of. */
+  private block (stmts: Stmt[], scope: Scope, part: Stmt | boolean = false): Eval {
     if (this.version < 3) {
       // A variable can be used above the line declaring it, as in `x = nz(x[1]) + 1`.
       for (const s of stmts) for (const name of s.k === 'decl' ? [s.name] : s.k === 'tupledecl' ? s.names : []) this.declare(name, scope, s.line).ahead = true
@@ -490,7 +543,7 @@ class Compiler {
     for (const s of stmts) {
       const step = this.located(s.line, () => this.statement(s, scope))
       if (step === null) continue
-      steps.push(scope === this.globals ? this.onlyIfNeeded(s, step) : step)
+      steps.push(part === false ? step : this.onlyIfNeeded(s, step, part))
       lines.push(s.line)
     }
     const n = steps.length
@@ -507,13 +560,15 @@ class Compiler {
   }
 
   /** On the bars of another symbol or timeframe, leave out what the requests do not depend on. */
-  private onlyIfNeeded (s: Stmt, step: Eval): Eval {
-    const { needs } = this
-    if (needs === null || s.k === 'import' || needs.needed.has(s)) return step
-    if (!needs.asking.has(s)) return f => f.rt.context === null ? step(f) : NA
-    // The request in it is reached this way, but what comes of its result does not matter.
+  private onlyIfNeeded (s: Stmt, step: Eval, part: Stmt | boolean): Eval {
+    if (s.k === 'import') return step
     return f => {
-      if (f.rt.context === null) return step(f)
+      const { plan } = f.rt
+      if (plan === null) return step(f)
+      const matters = plan.statements.get(s)
+      if (matters === true || (typeof part === 'object' && plan.statements.get(part) === true)) return step(f)
+      if (matters === undefined) return NA
+      // The request in it is reached this way, but what comes of its result does not matter.
       try {
         return step(f)
       } catch (e) {
@@ -663,7 +718,7 @@ class Compiler {
         const value = p.value === null ? null : this.expr(p.value, this.globals)
         return { name: p.name, type, value, variable: this.declare(p.name, scope, s.line, type ?? (p.value === null || this.kindOf(p.value) === 'na' ? null : this.kindOf(p.value))) }
       })
-      fn.body = this.block(s.body, this.inner(scope))
+      fn.body = this.block(s.body, this.inner(scope), this.needs?.partial.has(s) === true && s)
       fn.kind = this.last
     } catch (e) {
       // Functions of a library that nobody calls may use things that are not supported.
@@ -1526,7 +1581,7 @@ class Compiler {
   private security (name: string, specs: string[], x: Expr & { k: 'call' }, scope: Scope): Eval {
     const lower = name === 'request.security_lower_tf'
     const named = this.named(name, specs, x.args, scope)
-    const answered = this.needs === null || this.needs.nested.has(x)
+    const inLibrary = this.needs === null
     const symbol = named.symbol!.eval
     const source = named.source?.eval
     const timeframe = named.timeframe?.eval ?? (() => '')
@@ -1544,30 +1599,23 @@ class Compiler {
       const lookahead = named.lookahead === undefined ? early : is(named.lookahead.eval(f), 'barmerge.lookahead_on')
       // The same object for the life of the frame: its key is used on every bar.
       const site: Site = f.s[index] ??= new SiteRef(
-        `${f.path}#${index}`, f.path, expression, named.ignore_invalid_symbol?.eval(f) === true, currencyOf(named.currency?.eval(f)), Math.max(0, Math.trunc(Number(named.calc_bars_count?.eval(f))) || 0)
+        `${f.path}#${index}`, f.path, x, expression, named.ignore_invalid_symbol?.eval(f) === true, currencyOf(named.currency?.eval(f)), Math.max(0, Math.trunc(Number(named.calc_bars_count?.eval(f))) || 0)
       )
-      const capture = (): Value => {
-        const value: Value = expression(f)
-        if (rt.captured !== null) {
-          let list = rt.captured.get(site.key)
-          if (list === undefined) rt.captured.set(site.key, list = [])
-          list[rt.bar] = value
-        }
-        return value
-      }
-      const id: Value = source === undefined ? symbol(f) : `SEED_${source(f)}:${symbol(f)}`
-      const skip = rt.context !== null && !answered
-      if (skip) capture()
+      const { plan } = rt
+      const captured = plan?.capture(site.key, rt.bar, () => expression(f))
+      // Nothing that was asked for here depends on what this one gives.
+      const skip = plan !== null && !inLibrary && !plan.answers.has(x)
+      const id: Value = skip ? NA : source === undefined ? symbol(f) : `SEED_${source(f)}:${symbol(f)}`
       const period: Value = timeframe(f)
       if (lower && !isNa(period) && period !== '' && timeframeSeconds(parseTimeframe(period)) > rt.seconds) {
-        if (rt.context === null && named.ignore_invalid_timeframe?.eval(f) !== true) {
+        if (plan === null && named.ignore_invalid_timeframe?.eval(f) !== true) {
           throw new PineError(`request.security_lower_tf cannot load timeframe '${period}', which is higher than the '${formatTimeframe(rt.market.timeframe)}' of the script`)
         }
         return arity === 0 ? NA : Array.from({ length: arity }, () => NA)
       }
       const context = skip ? null : rt.host.context(rt, id, period, site)
       if (context === 'self') {
-        const value = capture()
+        const value = captured === undefined ? expression(f) : captured.value
         return !lower ? value : arity === 0 ? new PineArray([value]) : (value as Value[]).map(v => new PineArray([v]))
       }
       if (context === null) return !lower ? none : arity === 0 ? new PineArray([]) : Array.from({ length: arity }, () => new PineArray([]))
@@ -1586,6 +1634,7 @@ class SiteRef implements Site {
   constructor (
     readonly key: string,
     readonly path: string,
+    readonly call: object,
     readonly expression: Eval,
     readonly ignoreInvalid: boolean,
     readonly currency: string,

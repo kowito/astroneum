@@ -201,6 +201,7 @@ The pages below are the plain-Markdown versions, for reading on GitHub:
 | `subIndicators` | `string[]` | Sub-pane indicators (`['VOL', 'MACD', 'RSI']`); add `'LINE'` for a live close-price line chart pane under the candles |
 | `plugins` | `ChartPlugin[]` | Custom plugins with lifecycle hooks |
 | `historyCache` | `boolean \| { namespace?, maxBars? }` | Cache loaded history in the browser (OPFS); off by default |
+| `scriptBars` | `number` | How many bars Pine scripts calculate at least (default: 5000); `0` for the bars on the chart |
 | `accessible` | `boolean` | Screen-reader support |
 | `style` / `className` | | Container styling |
 

@@ -5,6 +5,8 @@ import { subscribeLiveBars } from './liveBars'
 import { heikinAshi, heikinAshiBar } from './PerformanceMode'
 
 const BARS_PER_REQUEST = 500
+/** What TradingView calculates at least, so that strategies and running totals agree. */
+const DEFAULT_SCRIPT_BARS = 5000
 
 /**
  * An empty answer may be a weekend or a holiday instead of the end of the
@@ -87,10 +89,11 @@ export interface ChartDataLoaderOptions {
   /** Read for every load, so that the style can change while the chart is open. */
   getBarStyle: () => AstroneumOptions['barStyle']
   onLoadingChange: (loading: boolean) => void
+  scriptBars?: number
 }
 
 /** Connects a Datafeed to the engine: history with an optional cache, live bars, and the bar style. */
-export function createChartDataLoader({ datafeed, historyCache: cacheOption, getBarStyle, onLoadingChange }: ChartDataLoaderOptions): { loader: DataLoader; dispose: () => void } {
+export function createChartDataLoader({ datafeed, historyCache: cacheOption, getBarStyle, onLoadingChange, scriptBars = DEFAULT_SCRIPT_BARS }: ChartDataLoaderOptions): { loader: DataLoader; dispose: () => void } {
   // Loaded on first use so charts without a cache never download the module.
   let historyCache: Promise<HistoryCache | null> | null = null
   const getHistoryCache = async (): Promise<HistoryCache | null> => {
@@ -202,6 +205,7 @@ export function createChartDataLoader({ datafeed, historyCache: cacheOption, get
       return symbol === chartSymbol && standard !== true && getBarStyle() === 'heikin_ashi' ? heikinAshi(bars) : bars
     },
     requestSymbol,
+    scriptBars,
     barStyle: () => getBarStyle() ?? 'candle'
   }
 

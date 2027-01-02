@@ -1,13 +1,12 @@
-import type { CandleData, Period, SymbolInfo } from '@/types'
+import type { CandleData, SymbolInfo } from '@/types'
+import { marketHours } from './builtins/core'
 import { insideTimeframe } from './builtins/request'
-import { Bars, Runtime, lastAtOrBefore, nameSymbol, type Frame, type Market, type Script } from './runtime'
+import { loadRange, type RequestBars } from './history'
+import { Bars, Plan, Runtime, lastAtOrBefore, nameSymbol, type Frame, type Market, type Script } from './runtime'
 import { parseTicker, synthesize, type Ticker } from './synthetic'
-import { hoursOf, isIntraday } from './sessions'
+import { isIntraday } from './sessions'
 import { DAY, formatTimeframe, parseTimeframe, periodOf, timeframeSeconds, type Timeframe } from './time'
 import { NA, PineArray, PineError, isNa, type Value } from './values'
-
-/** Loads bars the chart does not have: another symbol, or another timeframe. */
-export type RequestBars = (request: { ticker: string, period: Period, from: number, to: number, standard?: boolean }) => Promise<CandleData[]>
 
 /** Tells what is known of a symbol. */
 export type RequestSymbol = (ticker: string) => Promise<SymbolInfo>
@@ -17,6 +16,8 @@ export interface Site {
   /** Identifies the call, including the chain of functions it was reached through. */
   key: string
   path: string
+  /** The call in the script, which several places can share through a function. */
+  call: object
   expression: (f: Frame) => Value
   ignoreInvalid: boolean
   /** Currency to convert prices to, or ''. */
@@ -81,11 +82,15 @@ const namesOf = (currency: string): string[] => DOLLARS.has(currency) ? [...new 
 export class Security implements SecurityHost {
   private readonly contexts = new Map<string, SecurityContext>()
   private readonly data = new Map<string, Fetched>()
+  /** The requests that were made of each context. */
+  private readonly asked = new Map<string, Map<string, Site>>()
   private readonly symbols = new Map<string, { info: SymbolInfo | null, loading: boolean }>()
   /** Requests the current run has to wait for. */
   readonly waiting = new Set<Promise<void>>()
   /** Changes whenever bars arrive, so results computed without them are dropped. */
   version = 0
+  /** The script has asked for other bars. */
+  used = false
   chart = new Bars()
   standard: Bars | null = null
   inputs: readonly Value[] = []
@@ -95,7 +100,9 @@ export class Security implements SecurityHost {
     readonly market: Market,
     private readonly requestBars: RequestBars | null,
     readonly now: () => number,
-    private readonly requestSymbol?: RequestSymbol
+    private readonly requestSymbol?: RequestSymbol,
+    /** For a run before the older bars of the chart are there. It ends as soon as the script asks for others. */
+    private readonly early = false
   ) {}
 
   get timeframe (): Timeframe { return this.market.timeframe }
@@ -104,6 +111,8 @@ export class Security implements SecurityHost {
   reset (chart: Bars, inputs: readonly Value[], standard: Bars | null = null): void {
     this.chart = chart
     this.standard = standard
+    // Other inputs can ask for other timeframes.
+    if (inputs.length !== this.inputs.length || inputs.some((v, i) => v !== this.inputs[i])) this.asked.clear()
     this.inputs = inputs
     this.contexts.clear()
     this.waiting.clear()
@@ -120,19 +129,19 @@ export class Security implements SecurityHost {
     return id === '' || name === own.ticker.toUpperCase() || name === own.id.toUpperCase()
   }
 
-  context (rt: Runtime, symbol: Value, timeframe: Value, site: Options): SecurityContext | 'self' | null {
+  context (rt: Runtime, symbol: Value, timeframe: Value, site: Options | Site): SecurityContext | 'self' | null {
     const ticker = this.wanted(symbol, site)
     const tf = isNa(timeframe) || timeframe === '' ? rt.market.timeframe : parseTimeframe(timeframe)
     const own = rt.context?.key ?? keyOf(this.wanted(''), rt.market.timeframe)
     if (keyOf(ticker, tf) === own) return 'self'
 
-    // Only requests for the same or a higher timeframe are followed from another
-    // context, which keeps contexts from waiting for each other.
-    if (rt.context !== null && timeframeSeconds(tf) < rt.seconds) return null
-    if (rt.context !== null && !this.contexts.has(keyOf(ticker, tf)) && this.contexts.size >= MAX_CONTEXTS) return null
-
-    const context = this.open(ticker, tf, site.ignoreInvalid, rt.isLast && rt.context === null)
-    return context === null || context.running ? null : context
+    const key = keyOf(ticker, tf)
+    if (rt.context !== null && !this.contexts.has(key) && this.contexts.size >= MAX_CONTEXTS) return null
+    if ('key' in site) {
+      const sites = this.asked.get(key) ?? new Map<string, Site>()
+      if (!sites.has(site.key)) this.asked.set(key, sites.set(site.key, site))
+    }
+    return this.open(ticker, tf, site.ignoreInvalid, rt.isLast && rt.context === null)
   }
 
   private wanted (symbol: Value, { currency = '', limit = 0 }: Partial<Options> = {}): Wanted {
@@ -194,8 +203,13 @@ export class Security implements SecurityHost {
     return null
   }
 
+  /** All requests made of a context so far, also during runs that were not finished. */
+  askedOf (key: string): Iterable<Site> { return this.asked.get(key)?.values() ?? [] }
+
   /** The context for a ticker and timeframe, or null without one. With `refresh`, bars that may be outdated are loaded again. */
   private open (wanted: Wanted, tf: Timeframe, ignoreInvalid: boolean, refresh: boolean): SecurityContext | null {
+    this.used = true
+    if (this.early) throw new PineError('The bars of the chart are not complete yet')
     const { id, standard } = wanted
     const key = keyOf(wanted, tf)
     const isChart = id === '' && formatTimeframe(tf) === formatTimeframe(this.timeframe)
@@ -286,10 +300,9 @@ export class Security implements SecurityHost {
     this.data.set(key, entry)
     const ticker = id === '' ? this.market.symbol?.ticker ?? '' : id
     const loading = Promise.resolve()
-      .then(() => this.requestBars!({ ticker, period: periodOf(tf), from, to: Math.max(end, this.now()), ...(standard ? { standard } : {}) }))
+      .then(() => loadRange(this.requestBars!, { ticker, period: periodOf(tf), from, to: Math.max(end, this.now()), ...(standard ? { standard } : {}) }))
       .then(bars => {
-        const sorted = bars.slice().sort((a, b) => a.timestamp - b.timestamp).filter((b, i, all) => i === 0 || b.timestamp !== all[i - 1].timestamp)
-        if (sorted.length > 0) entry.bars = sorted
+        if (bars.length > 0) entry.bars = bars
         else if (entry.bars === null) entry.error = 'the datafeed returned no bars'
       }, (error: unknown) => {
         // A failed refresh leaves the bars loaded before in place.
@@ -305,16 +318,25 @@ export class Security implements SecurityHost {
   }
 }
 
+/** A run of the parts of a script that some of its requests need. */
+interface Pass {
+  readonly sites: Map<string, Site>
+  /** Requests that the script does not reach here. They are evaluated after every bar. */
+  readonly unreached: Map<string, Site>
+  rt: Runtime
+  running: boolean
+  /** It has not run on the newest bars yet. */
+  behind: boolean
+}
+
 /** The script running on the bars of another symbol or timeframe. */
 export class SecurityContext {
   stale = true
-  running = false
   readonly bars = new Bars()
   /** Bars that those of another chart type are made from; the same object for ordinary bars. */
   private readonly raw: Bars
   readonly market: Market
-  private rt: Runtime
-  private readonly sites = new Map<string, Site>()
+  private readonly passes: Pass[] = []
   /** Where to go on aggregating: the chart bar and the length of `raw` at which its last bar starts. */
   private resume: { chartBar: number, length: number, seed: CandleData | null } | null = null
   /** Time of the first bar, when only some of them are calculated. */
@@ -325,8 +347,6 @@ export class SecurityContext {
   private outdated = false
   /** How often that happened. */
   restarts = 0
-  /** The script has not run on the newest bars yet. */
-  private behind = true
 
   constructor (
     private readonly host: Security,
@@ -349,22 +369,23 @@ export class SecurityContext {
       symbol: links.length === 0 ? symbol : { ...symbol, priceCurrency: currency },
       timeframe,
       timezone,
-      hours: id === '' ? market.hours : hoursOf(about?.session, timezone),
+      hours: id === '' ? market.hours : marketHours(about, timezone),
       chartType: kind !== '' ? `${kind}${params.length === 0 ? '' : `(${params.join(',')})`}` : id === '' && !standard ? market.chartType : ''
     }
     this.load(loaded)
-    this.rt = this.start()
   }
 
   private get seconds (): number { return timeframeSeconds(this.timeframe) }
   /** The bars of the chart that this context follows. */
   private get source (): Bars { return (this.wanted.standard ? this.host.standard : null) ?? this.host.chart }
 
-  private start (): Runtime {
+  private start (sites: Iterable<Site>): Runtime {
+    const all = [...sites]
+    const { statements, answers } = this.program.plan(new Set(all.map(site => site.call)))
     const rt = new Runtime(this.program, this.bars, this.market, this.host.inputs, this.host,
       () => this.host.now() < this.market.hours.endOf(this.bars.time[this.bars.n - 1], this.timeframe))
     rt.context = this
-    rt.captured = new Map()
+    rt.plan = new Plan(statements, answers, all.map(site => site.key))
     return rt
   }
 
@@ -407,6 +428,7 @@ export class SecurityContext {
     const { host: { market: { hours } }, source: chart, raw, timeframe } = this
     const same = formatTimeframe(timeframe) === formatTimeframe(this.host.timeframe)
     const { chartBar, length, seed } = this.resume
+    const hide = chart.complete()
     raw.truncate(length)
     // Chart bars that cover the whole bar are better than the copy loaded earlier.
     if (seed !== null && chart.time[0] > seed.timestamp) raw.set(length, seed.timestamp, seed.open, seed.high, seed.low, seed.close, seed.volume ?? 0)
@@ -427,6 +449,7 @@ export class SecurityContext {
         raw.volume[b] += chart.volume[i]
       }
     }
+    hide()
     this.transform()
   }
 
@@ -450,7 +473,7 @@ export class SecurityContext {
       next = new Bars()
       for (let i = first; i < all.n; i++) next.set(i - first, all.time[i], all.open[i], all.high[i], all.low[i], all.close[i], all.volume[i])
     }
-    const settled = Math.min(bars.n, (this.rt as Runtime | undefined)?.done ?? 0) - 1
+    const settled = Math.min(bars.n, Math.max(0, ...this.passes.map(pass => pass.rt.done))) - 1
     for (let i = 0; i < settled; i++) {
       if (bars.time[i] !== next.time[i] || bars.open[i] !== next.open[i] || bars.close[i] !== next.close[i] || bars.high[i] !== next.high[i] || bars.low[i] !== next.low[i]) {
         this.outdated = true
@@ -470,45 +493,58 @@ export class SecurityContext {
     if (this.outdated) {
       this.outdated = false
       this.restarts++
-      this.rt = this.start()
+      for (const pass of this.passes) pass.rt = this.start(pass.sites.values())
     }
-    this.behind = true
+    for (const pass of this.passes) pass.behind = true
     return true
   }
 
   /** What the call evaluates to on each bar of this context. */
   values (site: Site): Value[] {
     this.sync()
-    if (this.behind) this.run()
-    const captured = this.rt.captured!
-    if (this.bars.n > 0 && !complete(captured.get(site.key), this.bars.n)) {
-      // The script does not reach this call here, as with `tf == period ? x :
-      // request.security(...)`, so evaluate it after every bar.
-      this.sites.set(site.key, site)
-      this.rt = this.start()
-      this.run()
+    let pass = this.passes.find(p => p.sites.has(site.key))
+    if (pass?.running === true) {
+      // A request that depends on itself gets nothing. One that only shares the run with others gets a run of its own.
+      if (pass.sites.size === 1) return []
+      pass.sites.delete(site.key)
+      pass = this.add([site])
     }
-    return this.rt.captured!.get(site.key) ?? []
+    pass ??= this.add([...this.host.askedOf(this.key), site].filter(s => !this.passes.some(p => p.sites.has(s.key))))
+    if (pass.behind) this.run(pass)
+    return pass.rt.plan!.captured.get(site.key)!
   }
 
-  private run (): void {
-    const { rt } = this
-    const captured = rt.captured!
-    this.behind = false
-    captured.forEach(list => { if (list.length >= rt.done) list.length = Math.max(0, rt.done - 1) })
-    this.running = true
-    try {
-      rt.advance(bar => {
-        this.sites.forEach(({ key, path, expression }) => {
-          let list = captured.get(key)
-          if (list === undefined) captured.set(key, list = [])
-          if (list.length > bar) return
-          const frame = rt.framesByPath.get(path)
-          list[bar] = frame === undefined ? NA : expression(frame)
+  private add (sites: Site[]): Pass {
+    const pass: Pass = { sites: new Map(sites.map(s => [s.key, s])), unreached: new Map(), rt: this.start(sites), running: false, behind: true }
+    this.passes.push(pass)
+    return pass
+  }
+
+  private run (pass: Pass): void {
+    const { unreached } = pass
+    for (;;) {
+      const { rt } = pass
+      const { captured } = rt.plan!
+      pass.behind = false
+      pass.running = true
+      try {
+        captured.forEach(list => { if (list.length >= rt.done) list.length = Math.max(0, rt.done - 1) })
+        rt.advance(unreached.size === 0 ? undefined : bar => {
+          unreached.forEach(({ key, path, expression }) => {
+            const list = captured.get(key)!
+            if (list.length > bar) return
+            const frame = rt.framesByPath.get(path)
+            list[bar] = frame === undefined ? NA : expression(frame)
+          })
         })
-      })
-    } finally {
-      this.running = false
+      } finally {
+        pass.running = false
+      }
+      // The script does not reach such a call here, as with `tf == period ? x : request.security(...)`.
+      const missing = [...pass.sites.values()].filter(({ key }) => !unreached.has(key) && !complete(captured.get(key), this.bars.n))
+      if (missing.length === 0) return
+      for (const site of missing) unreached.set(site.key, site)
+      pass.rt = this.start(pass.sites.values())
     }
   }
 
@@ -525,8 +561,10 @@ export class SecurityContext {
     const b = lastAtOrBefore(time, t)
     // The last bar follows the developing value. Before that, a value shows once its bar has closed.
     if (b < 0 || lookahead || i === rt.n - 1) return b
-    const closed = this.market.hours.endOf(time[b], this.timeframe) <= end || lastAtOrBefore(time, rt.bars.time[i + 1]) > b
-    return closed ? b : b - 1
+    const { hours } = this.market
+    if (hours.endOf(time[b], this.timeframe) <= end) return b
+    // A day can end early, which shows in the next bar of the chart. Within a day, that is only a time without trades.
+    return !(hours.given && isIntraday(this.timeframe)) && lastAtOrBefore(time, rt.bars.time[i + 1]) > b ? b : b - 1
   }
 
   valueAt (rt: Runtime, site: Site, gaps: boolean, lookahead: boolean): Value {

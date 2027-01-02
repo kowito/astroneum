@@ -32,6 +32,7 @@ export default function ReferencePage() {
           <tr><td><code>mainIndicators</code></td><td><code>{'{ name, calcParams? }[]'}</code></td><td>Indicators drawn on the price chart. EMA 7, 25 and 99 if left out. Follows changes.</td></tr>
           <tr><td><code>subIndicators</code></td><td><code>string[]</code></td><td>Indicators in their own panes (<code>[&apos;VOL&apos;]</code> by default). Follows changes.</td></tr>
           <tr><td><code>historyCache</code></td><td><code>boolean | {'{ namespace?, maxBars? }'}</code></td><td>Save loaded bars in the browser. Off by default.</td></tr>
+          <tr><td><code>scriptBars</code></td><td><code>number</code></td><td>How many bars Pine scripts calculate at least. 5000 by default.</td></tr>
           <tr><td><code>periods</code></td><td><code>Period[]</code></td><td>The timeframes offered in the period bar.</td></tr>
           <tr><td><code>drawingBarVisible</code></td><td><code>boolean</code></td><td>Show the drawing tools on the left. <code>true</code> by default.</td></tr>
           <tr><td><code>locale</code>, <code>timezone</code></td><td><code>string</code></td><td>Language (18 built in) and IANA time zone.</td></tr>
