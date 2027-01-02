@@ -53,6 +53,9 @@ compared with values and lists of trades exported from there. `docs/pine-script.
   bars. With 40 symbols, 5,000 bars take half a second instead of more than eight.
 - Pine: `syminfo.type` has the names that Pine uses, such as `stock` and `forex`, also if the datafeed says `CS` or `fx`.
 - Pine: columns and histograms in a pane of their own always show the line they stand on.
+- An app with one chart is 94 KB instead of 101 KB. Icons are stored in fewer bytes, and the build shortens the names of
+  internal properties and removes the comments from shaders.
+- A language other than English is a download of 2 to 2.6 KB instead of up to 3.9 KB.
 
 ### Fixed
 

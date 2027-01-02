@@ -258,7 +258,7 @@ const RUN_LIMIT_MS = 2_000
 
 function buildSandboxWrapper(scriptBody: string): string {
   const forbidden = FORBIDDEN.map(k => `const ${k} = undefined;`).join(' ')
-  return `
+  return /* js */`
     "use strict";
     ${forbidden}
 

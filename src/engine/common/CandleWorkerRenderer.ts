@@ -36,7 +36,7 @@ import { getPixelRatio } from './utils/canvas'
 // JSON.stringify embeds the shader strings safely (handles newlines, quotes…).
 // ---------------------------------------------------------------------------
 function _buildWorkerSrc(): string {
-  return `'use strict';
+  return /* js */`'use strict';
 const BYTES_PER_BAR  = ${BYTES_PER_BAR};
 const VERTS_PER_BAR  = ${VERTS_PER_BAR};
 const VERT_SRC = ${JSON.stringify(VERT_SRC)};
